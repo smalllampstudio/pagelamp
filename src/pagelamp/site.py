@@ -82,10 +82,10 @@ async def sitemap_urls(reader: Reader, start: str) -> list[str]:
             continue
         for m in _LOC.finditer(body.decode("utf-8", "replace")):
             loc = urljoin(url, m.group(1).replace("&amp;", "&"))
-            if "{0.scheme}://{0.netloc}".format(urlsplit(loc)) != origin:
+            if "{0.scheme}://{0.netloc}".format(urlsplit(loc)).lower() != origin.lower():
                 continue  # sitemaps and pages on other sites are not followed
             if loc.lower().endswith(".xml") or "sitemap" in urlsplit(loc).path.lower():
-                if loc not in seen:
+                if loc not in seen and len(seen) < 6:
                     seen.add(loc)
                     todo.append(loc)
             else:

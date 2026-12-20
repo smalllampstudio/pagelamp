@@ -109,7 +109,9 @@ def _check_zip_size(body: bytes) -> None:
                 while chunk := fh.read(1 << 20):
                     member += len(chunk)
                     total += len(chunk)
-                    if member > MAX_MEMBER or total > MAX_UNZIPPED:
+                    if member > MAX_MEMBER:
+                        raise ValueError("one part of the file expands to more than 25 MB")
+                    if total > MAX_UNZIPPED:
                         raise ValueError("the file expands to more than 50 MB")
 
 

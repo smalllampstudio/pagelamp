@@ -513,3 +513,14 @@ async def test_fake_ip_range_is_blocked_unless_asked(monkeypatch):
     async with Reader(Settings(per_host_delay=0, respect_robots=False)) as r:
         page = await r.read("https://example.com/")
     assert not page.ok and "--allow-fake-ip" in page.error
+
+
+async def test_fake_ip_flag_end_to_end(monkeypatch):
+    from pagelamp import core
+
+    async def fake_resolve(host, port=None):
+        return ["198.18.0.7"]
+    monkeypatch.setattr(core, "_resolve", fake_resolve)
+    monkeypatch.setenv("PAGELAMP_ALLOW_FAKE_IP", "1")
+    assert Settings().allow_fake_ip
+    assert not await core.is_private_host("https://example.com/", Settings().allow_fake_ip)

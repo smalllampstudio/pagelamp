@@ -38,11 +38,7 @@ async def check(reader: Reader, urls: list[str], store: Path, *, context: int = 
     index_path = store / "index.json"
     index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
     results = []
-    saved, reader.settings.cache_seconds = reader.settings.cache_seconds, 0  # always fetch afresh
-    try:
-        pages = await reader.read_many(urls, **read_kw)
-    finally:
-        reader.settings.cache_seconds = saved
+    pages = await reader.read_many(urls, fresh=True, **read_kw)
     for url, page in zip(urls, pages):
         if not page.ok:
             results.append(Change(url, "failed", error=page.error))

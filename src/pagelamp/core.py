@@ -321,7 +321,12 @@ async def only_fake_ips(url: str) -> bool:
         addrs = await _resolve(urlsplit(url).hostname or "")
     except (OSError, UnicodeError):
         return False
-    return bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]) in FAKE_IP_RANGE for a in addrs)
+    def fake(a: str) -> bool:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        return ip in FAKE_IP_RANGE
+
+    return bool(addrs) and all(fake(a) for a in addrs)
 
 
 class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
@@ -925,7 +930,7 @@ class Reader:
                 if res.success and res.html and "<pre" in res.html:
                     # Redo the Markdown from the rendered HTML with code lines kept apart.
                     again = await (await self._get_http()).arun(
-                        "raw:" + _fix_code_lines(res.html),
+                        "raw:" + await asyncio.to_thread(_fix_code_lines, res.html),
                         config=_run_config(timeout, browser=False, base_url=res.url, want=want))
                     if again.success:
                         res.markdown = again.markdown
@@ -943,8 +948,9 @@ class Reader:
 
     async def read(self, url: str, mode: str = "auto", raw: bool = False,
                    max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
-                   selector: str | None = None, wait_for: str | None = None) -> Page:
-        """Read one page.
+                   selector: str | None = None, wait_for: str | None = None,
+                   fresh: bool = False) -> Page:
+        """Read one page. fresh=True skips the cache (the result still refreshes it).
 
         start and max_chars cut the Markdown: read a long page in pieces by passing
         page.next_start as start. Pieces come from a short-lived cache, so the page
@@ -965,7 +971,7 @@ class Reader:
         want = Want(raw=raw, selector=(selector or "").strip() or None,
                     wait_for=(wait_for or "").strip() or None)
         key = (url.strip(), mode, want)
-        page = self._cache_get(key)
+        page = None if fresh else self._cache_get(key)
         if page is None:
             # A long list is read a few pages at a time; the timeout counts from
             # when a page's turn comes, not from when it was queued.

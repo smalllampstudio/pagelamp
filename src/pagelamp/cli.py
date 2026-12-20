@@ -265,7 +265,10 @@ _FILE_EXT = (".pdf", ".docx", ".pptx", ".xlsx", ".xlsm", ".epub", ".json", ".csv
 
 def _read_file(path: str) -> bytes:
     with open(path, "rb") as fh:
-        return fh.read()
+        data = fh.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise ValueError(f"larger than {MAX_FILE_BYTES // 1_000_000} MB")
+    return data
 
 
 def _is_local_file(arg: str) -> bool:
