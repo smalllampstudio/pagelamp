@@ -1112,28 +1112,45 @@ class Reader:
         if self.settings.respect_robots and not await self.allowed_by_robots(url):
             return None, "robots.txt asks automated readers not to fetch this page"
         await self._wait_turn(url)
+        if url.lower().split("?")[0].endswith(".pdf"):
+            return None, "this address is a file, not a web page; screenshots work only on pages"
+        from playwright.async_api import async_playwright
+
         async with self._browser_slots:
-            self._busy += 1
             try:
-                crawler = await self._get_browser()
-                cfg = _run_config(timeout, browser=True).clone(screenshot=True)
-                res = await crawler.arun(url, config=cfg)
-                if not res.success or not res.screenshot:
-                    if "ACS-GOTO" in (res.error_message or "") or url.lower().split("?")[0].endswith(".pdf"):
-                        return None, "this address is a file, not a web page; screenshots work only on pages"
-                    return None, _short_error(Exception(res.error_message or "no screenshot"))
-                if res.status_code and res.status_code >= 400:
-                    return None, f"the site answered HTTP {res.status_code}"
-                if looks_like_challenge(getattr(res.markdown, "raw_markdown", "") or "", res.status_code):
-                    return None, "the site asked for a human check; PageLamp does not get around these"
-                return base64.b64decode(res.screenshot), None
+                async with async_playwright() as pw:
+                    browser = await pw.chromium.launch(headless=True)
+                    try:
+                        context = await browser.new_context(
+                            viewport={"width": 1280, "height": 900},
+                            user_agent=self.settings.user_agent)
+                        if not self.settings.allow_private_hosts:
+                            await _guard_context(None, context, self.settings.allow_fake_ip)
+                        page = await context.new_page()
+                        resp = await page.goto(url, wait_until="load", timeout=timeout * 1000)
+                        if resp is None:
+                            return None, "this address is a file, not a web page; screenshots work only on pages"
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if ctype and "html" not in ctype:
+                            return None, "this address is a file, not a web page; screenshots work only on pages"
+                        if resp.status >= 400:
+                            return None, f"the site answered HTTP {resp.status}"
+                        try:
+                            await page.wait_for_load_state("networkidle", timeout=5000)
+                        except Exception:
+                            pass
+                        text = await page.inner_text("body")
+                        if looks_like_challenge(text, resp.status):
+                            return None, "the site asked for a human check; PageLamp does not get around these"
+                        return await page.screenshot(full_page=True, type="png"), None
+                    finally:
+                        await browser.close()
             except Exception as e:
                 if "ERR_BLOCKED_BY_CLIENT" in str(e):
                     return None, PRIVATE_ERROR
+                if "Download is starting" in str(e):
+                    return None, "this address is a file, not a web page; screenshots work only on pages"
                 return None, _short_error(e)
-            finally:
-                self._busy -= 1
-                self._last_browser_use = time.monotonic()
 
     async def read_bytes(self, data: bytes, name: str, raw: bool = False,
                          max_chars: int | None = None, start: int = 0) -> Page:

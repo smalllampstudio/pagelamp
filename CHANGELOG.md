@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `pagelamp shot` captures the whole page from the top, at 1280 pixels wide. Before, it could return only the last screen of a long page.
+- Sites that ask automated readers to say who they are (such as SEC.gov) now get a hint to use `--user-agent`.
+
 ## 0.1.1
 
 - Listed in the official MCP Registry as `io.github.smalllampstudio/pagelamp`.
