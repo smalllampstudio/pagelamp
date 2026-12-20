@@ -521,7 +521,34 @@ def looks_like_article(html: str) -> bool:
     return kind == "article" or bool(re.search(r'"@type"\s*:\s*"(News)?Article|"BlogPosting"', html[:400_000]))
 
 
-def choose_content(article_md: str, pruned_md: str, raw_md: str, is_article: bool) -> str:
+_LINKS = re.compile(r"\[([^\]]*)\]\([^)]*\)|[ \t]+")
+
+
+def long_document_share(html: str, article_md: str) -> bool:
+    """True when the page is one long document (an RFC, a spec, a one-page manual) and the
+    article extractor kept only a small part of it. Judged by one main container holding
+    nearly all of the page's text, so long comment threads under news stories do not count."""
+    if len(html) < 60_000:
+        return False
+    import lxml.html
+
+    try:
+        doc = lxml.html.fromstring(html)
+    except Exception:
+        return False
+    for bad in doc.xpath("//script|//style|//noscript"):
+        bad.drop_tree()
+    total = len(" ".join(doc.text_content().split()))
+    if total < 30_000 or len(article_md) > 0.15 * total:
+        return False
+    for el in doc.xpath("//main|//article|//*[@role='main']|//*[@id='content']|//*[@class='content']"):
+        if len(" ".join(el.text_content().split())) > 0.8 * total:
+            return True
+    return False
+
+
+def choose_content(article_md: str, pruned_md: str, raw_md: str, is_article: bool,
+                   long_doc: bool = False) -> str:
     """Pick the best Markdown for the page.
 
     Articles: the article extractor wins (it is far more precise).
@@ -530,6 +557,8 @@ def choose_content(article_md: str, pruned_md: str, raw_md: str, is_article: boo
     clearly more text.
     """
     article_md, pruned_md, raw_md = article_md.strip(), pruned_md.strip(), raw_md.strip()
+    if long_doc:
+        return pruned_md if len(pruned_md) > 0.5 * len(raw_md) else raw_md
     if not is_article and len(pruned_md) > 1.6 * len(article_md) and len(pruned_md) >= 250:
         return pruned_md
     return pick_markdown(raw_md, article_md, raw=False)
@@ -732,18 +761,20 @@ class Reader:
         if raw or selector:
             text = raw_md.strip()
         else:
-            text = choose_content(extract_main(html, page_url),
-                                  getattr(md, "fit_markdown", None) or "", raw_md,
-                                  looks_like_article(html))
+            article = extract_main(html, page_url)
+            text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
+                                  looks_like_article(html), long_document_share(html, article))
         text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
         links = same_site_links(html, page_url)
         meta = page_metadata(html, page_url)
         return Page(
             links=links, **meta,
-            url=page_url, ok=bool(res.success), markdown=text, title=title, mode=mode,
+            url=page_url, ok=bool(res.success and text), markdown=text, title=title, mode=mode,
             status=res.status_code, chars=len(text),
-            error=None if res.success else _short_error(Exception(res.error_message or "fetch failed")),
+            error=None if res.success and text else
+            "the page has no readable text" if res.success else
+            _short_error(Exception(res.error_message or "fetch failed")),
         )
 
     def _make_client(self) -> httpx.AsyncClient:
@@ -943,7 +974,8 @@ class Reader:
             # Crawl4AI labels a near-empty page "blocked (minimal_text)"; with a 200
             # status that is just a page whose content is drawn by JavaScript.
             empty_shell = (not page.ok and page.status == 200
-                           and "minimal_text" in (page.error or ""))
+                           and ("minimal_text" in (page.error or "")
+                                or page.error == "the page has no readable text"))
             thin = empty_shell or (page.ok and (
                 page.chars < MIN_CHARS
                 or (page.chars < 3000 and JS_SHELL_HINTS.search(page.markdown))))

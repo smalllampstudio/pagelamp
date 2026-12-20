@@ -428,3 +428,15 @@ async def test_screenshot_png(site):
     if error and "pagelamp setup" in error:
         pytest.skip("headless browser not installed")
     assert error is None and png[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_long_single_page_document_is_kept_whole():
+    from pagelamp.core import choose_content, long_document_share
+    sections = "".join(f"<section><h2>Section {i}</h2><p>{'Requirement text for this part. ' * 40}</p></section>"
+                       for i in range(60))
+    html = f"<html><head><meta property='og:type' content='article'></head><body><main>{sections}</main></body></html>"
+    assert long_document_share(html, "Section 3 only")
+    news = (f"<html><body><article><p>{'Story text. ' * 300}</p></article>"
+            f"<div id='comments'>{'<p>' + 'A reader comment here. ' * 50 + '</p>' * 1}" * 40 + "</div></body></html>")
+    assert not long_document_share(news, "Story text. " * 300)
+    assert choose_content("tiny", "pruned " * 10, "raw " * 100, True, long_doc=True).startswith("raw")
