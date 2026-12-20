@@ -80,6 +80,17 @@ def _zip_kind(body: bytes) -> str | None:
     return None
 
 
+MAX_UNZIPPED = 200_000_000
+
+
+def _check_zip_size(body: bytes) -> None:
+    """Refuse archives that expand to more than MAX_UNZIPPED bytes (zip bombs)."""
+    with zipfile.ZipFile(io.BytesIO(body)) as z:
+        total = sum(i.file_size for i in z.infolist())
+        if total > MAX_UNZIPPED or len(z.infolist()) > 20_000:
+            raise ValueError("the file expands to more than 200 MB")
+
+
 def _looks_like_text(body: bytes) -> bool:
     sample = body[:4096]
     return b"\x00" not in sample and len(sample) > 0
@@ -118,6 +129,8 @@ def _meta_charset(body: bytes) -> str | None:
 
 def convert(kind: str, body: bytes, text_charset: str | None = None) -> tuple[str, str]:
     """Markdown and a title for a non-HTML kind. Raises ValueError when it cannot."""
+    if kind in ("docx", "pptx", "xlsx", "epub"):
+        _check_zip_size(body)
     if kind == "docx":
         return _docx(body)
     if kind == "pptx":

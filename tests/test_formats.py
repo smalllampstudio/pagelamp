@@ -154,3 +154,11 @@ async def test_end_to_end_docx_and_gbk(site):
     assert doc.ok and doc.mode == "docx" and "Hello from Word" in doc.markdown
     assert gbk.ok and "番茄工作法" in gbk.markdown
     assert feed.ok and feed.mode == "feed" and "First post" in feed.markdown
+
+
+def test_zip_bomb_is_refused():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", b"0" * 210_000_000)
+    with pytest.raises(ValueError):
+        convert("docx", buf.getvalue())
