@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.smalllampstudio/pagelamp",
+  "title": "PageLamp",
+  "description": "Read web pages, PDFs and Office files as clean Markdown on your own machine. Respects robots.txt.",
+  "repository": {
+    "url": "https://github.com/smalllampstudio/pagelamp",
+    "source": "github"
+  },
+  "version": "0.1.1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "pagelamp",
+      "version": "0.1.1",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" }
+      ]
+    }
+  ]
+}

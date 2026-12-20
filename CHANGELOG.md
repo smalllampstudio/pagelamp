@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Listed in the official MCP Registry as `io.github.smalllampstudio/pagelamp`.
+
 ## 0.1.0
 
 - `pagelamp read`: one or more pages as Markdown, JSON or a file. Plain HTTP first, headless Chromium only for pages drawn by JavaScript. PDFs are read as text.

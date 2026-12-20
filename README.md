@@ -1,5 +1,7 @@
 # PageLamp
 
+<!-- mcp-name: io.github.smalllampstudio/pagelamp -->
+
 Read web pages as clean Markdown on your own machine. For you, your scripts and your AI assistant.
 
 ```bash
