@@ -147,3 +147,10 @@ async def test_mcp_read_page(site):
         assert "at most 10" in too_many
     finally:
         await server._pagelamp_reader.close()
+
+
+async def test_same_site_links_are_listed(site):
+    async with Reader(Settings(per_host_delay=0)) as r:
+        page = await r.read(f"{site}/article")
+    assert f"{site}/about" in page.links
+    assert all(link.startswith(site) for link in page.links)

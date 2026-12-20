@@ -17,7 +17,7 @@ import os
 import re
 import time
 import urllib.robotparser
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from urllib.parse import urlsplit
 
 os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
@@ -73,6 +73,7 @@ class Page:
     chars: int = 0
     truncated: bool = False
     error: str | None = None
+    links: list[str] = field(default_factory=list)  # same-site links found on the page
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -136,6 +137,28 @@ def _short_error(e: Exception) -> str:
 def error_status(error: str | None) -> int | None:
     m = _STATUS_IN_ERROR.search(error or "")
     return int(m.group(1)) if m else None
+
+
+def same_site_links(html: str, base_url: str) -> list[str]:
+    """Every link on the page (menus included) that stays on the same host."""
+    from urllib.parse import urljoin
+
+    import lxml.html
+
+    if not html.strip():
+        return []
+    try:
+        hrefs = lxml.html.fromstring(html).xpath("//a/@href")
+    except Exception:
+        return []
+    host = urlsplit(base_url).netloc
+    out: dict[str, None] = {}
+    for href in hrefs:
+        url = urljoin(base_url, str(href).strip()).split("#")[0]
+        parts = urlsplit(url)
+        if parts.scheme in ("http", "https") and parts.netloc == host:
+            out[url] = None
+    return list(out)
 
 
 def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
@@ -273,7 +296,9 @@ class Reader:
         fit_md = getattr(md, "fit_markdown", None) or ""
         text = pick_markdown(raw_md, fit_md, raw)
         title = ((res.metadata or {}).get("title") or "").strip()
+        links = same_site_links(res.html or "", res.url)
         return Page(
+            links=links,
             url=res.url, ok=bool(res.success), markdown=text, title=title, mode=mode,
             status=res.status_code, chars=len(text),
             error=None if res.success else _short_error(Exception(res.error_message or "fetch failed")),

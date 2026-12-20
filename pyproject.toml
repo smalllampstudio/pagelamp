@@ -27,6 +27,7 @@ dependencies = [
   "aiohttp>=3.9",
   "httpx>=0.27",
   "certifi",
+  "lxml>=5",
 ]
 
 [project.optional-dependencies]

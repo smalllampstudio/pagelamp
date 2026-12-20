@@ -49,7 +49,7 @@ pagelamp URL --mode http                          # never open a browser
 ```
 
 `--json` gives `url`, `ok`, `title`, `mode` (`http` or `browser`), `status`, `chars`,
-`truncated`, `markdown` and `error`.
+`truncated`, `markdown`, `error` and `links` (links to other pages on the same site).
 
 The exit code is 1 only when every page failed.
 
