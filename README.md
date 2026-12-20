@@ -152,10 +152,7 @@ the Sponsor button at the top of this page. It pays for the time spent on fixes 
 
 ## About
 
-PageLamp is made by **[Small Lamp Studio](https://github.com/smalllampstudio)**, a small studio
-that makes iPhone apps, including **[MeltTime: Kids Visual Timer](https://apps.apple.com/app/id6843288804)**,
-a visual timer for kids' routines, designed for ADHD. We also publish
-[MeltDial](https://github.com/smalllampstudio/MeltDial), the SwiftUI countdown dial behind it.
+PageLamp is made by **[Small Lamp Studio](https://github.com/smalllampstudio)**.
 
 Issues and pull requests are welcome.
 
