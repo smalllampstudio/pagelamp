@@ -121,8 +121,9 @@ async def read_site(reader: Reader, start: str, max_pages: int = 50, *, batch: i
     """
     if max_pages < 1:
         raise ValueError("max_pages must be 1 or more")
-    start = canonical(_normalise(start))
-    scope = scope_of(start)
+    raw_start = _normalise(start)
+    scope = scope_of(raw_start)  # before canonical(), which drops the folder's trailing slash
+    start = canonical(raw_start)
     queue = [start]
     seen = {start}
     if use_sitemap:

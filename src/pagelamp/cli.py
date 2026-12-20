@@ -152,11 +152,12 @@ async def _map(args) -> int:
 
     async with Reader(_settings(args)) as reader:
         try:
-            start = canonical(_normalise(args.url))
+            raw_start = _normalise(args.url)
+            start = canonical(raw_start)
         except ValueError as e:
             print(f"pagelamp: {e}", file=sys.stderr)
             return 2
-        scope = scope_of(start)
+        scope = scope_of(raw_start)
         found = {canonical(u): None for u in await sitemap_urls(reader, start)}
         page = await reader.read(start, max_chars=1000)
         for link in page.links:

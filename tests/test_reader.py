@@ -524,3 +524,11 @@ async def test_fake_ip_flag_end_to_end(monkeypatch):
     monkeypatch.setenv("PAGELAMP_ALLOW_FAKE_IP", "1")
     assert Settings().allow_fake_ip
     assert not await core.is_private_host("https://example.com/", Settings().allow_fake_ip)
+
+
+async def test_site_scope_keeps_the_folder(site):
+    from pagelamp.site import read_site
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        result = await read_site(r, f"{site}/docs/", max_pages=10, use_sitemap=False)
+    assert all("/docs/" in p.url or p.url.endswith("/docs") for p in result.pages + result.failed)
+    assert not any(p.url.endswith("/outside") for p in result.pages + result.failed)
