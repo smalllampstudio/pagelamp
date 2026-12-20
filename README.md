@@ -35,7 +35,7 @@ same Mac that renders video and runs app tests, so it is written to stay out of 
 - You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a
   small HTTP API on localhost.
 
-Python 3.11+ · tested on macOS · Apache-2.0
+Python 3.11+ · tested on macOS · Apache-2.0 · [Project page](https://smalllampstudio.github.io/pagelamp/)
 
 ## Compared with hosted services
 
