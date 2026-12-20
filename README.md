@@ -16,11 +16,14 @@ same Mac that renders video and runs app tests, so it is written to stay out of 
   request. Headless Chromium starts only when that comes back empty or nearly empty because the page is drawn
   by JavaScript. At most two browser pages run at once, and the browser closes after five idle
   minutes.
-- PageLamp lowers its own CPU priority, so renders, builds and tests come first.
+- The command lowers its own CPU priority where the system allows it (`os.nice(10)`).
 - It reads robots.txt and skips pages the site asks bots not to read. It
   waits a second between requests to the same site and names itself in the User-Agent.
-- If a site shows a CAPTCHA or a "checking your browser" page, PageLamp
-  stops and tells you. It does not try to get past those checks.
+- If a site shows a CAPTCHA or a "checking your browser" page, or refuses the request
+  (403, 429), PageLamp stops and tells you. It does not try to get past those checks.
+- It does not fetch localhost, private network or cloud metadata addresses unless you pass
+  `--allow-private`, so an agent or a web request cannot use it to reach your own machine.
+- PDFs are read as text.
 - You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a
   small HTTP API on localhost.
 
@@ -48,7 +51,7 @@ pagelamp URL --mode browser                       # always render JavaScript
 pagelamp URL --mode http                          # never open a browser
 ```
 
-`--json` gives `url`, `ok`, `title`, `mode` (`http` or `browser`), `status`, `chars`,
+`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `pdf`, `text`, `robots`, `blocked` or `invalid`), `status`, `chars`,
 `truncated`, `markdown`, `error` and `links` (links to other pages on the same site).
 
 The exit code is 1 only when every page failed.
@@ -92,8 +95,9 @@ curl -X POST http://127.0.0.1:8787/read -H 'Content-Type: application/json' \
 ```
 
 `/read` takes `url`, `mode`, `full_page`, `max_chars`, `timeout` and `format` (`json` or `md`).
-It answers 200 when the page was read and 502 when it was not. `/health` reports whether the
-browser is open. It listens on 127.0.0.1 only. Put it behind your own authentication before
+It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the
+private-address rule refused it, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the
+browser is open. It listens on 127.0.0.1 and answers only requests addressed to localhost. Put it behind your own authentication before
 you expose it anywhere else.
 
 ## Python
@@ -112,11 +116,11 @@ asyncio.run(main())
 ```
 
 `Settings` changes the limits: `max_concurrent` (pages read at once, default 4), `max_browser_pages`, `browser_idle_seconds`, `per_host_delay`,
-`respect_robots` and `user_agent`.
+`respect_robots`, `allow_private_hosts` (default False) and `user_agent`.
 
 ## What it will not do
 
-PageLamp reads public pages the way a careful person with a browser would. It has no CAPTCHA
+PageLamp reads public pages without getting around bot checks. It has no CAPTCHA
 solving, no fingerprint spoofing and no proxy rotation, and those will not be added. Use
 `--ignore-robots` only on sites you run yourself.
 
@@ -163,8 +167,7 @@ browser are skipped when it is not installed.
 
 ## Support the project
 
-PageLamp is free and will stay free. If it saves you money or time, you can support it through
-the Sponsor button at the top of this page. It pays for the time spent on fixes and updates.
+PageLamp is free and will stay free. Bug reports and pull requests are welcome.
 
 ## About
 

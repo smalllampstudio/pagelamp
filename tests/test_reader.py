@@ -2,6 +2,8 @@ import time
 
 import pytest
 
+import pytest
+
 from pagelamp.core import Reader, Settings, looks_like_challenge, pick_markdown, truncate
 from pagelamp.mcp_server import build_server
 
@@ -34,14 +36,14 @@ def test_truncate_cuts_on_a_line_and_says_so():
 
 def test_challenge_detection():
     assert looks_like_challenge("Just a moment... Checking your browser", 200)
-    assert looks_like_challenge("", 403)
+    assert not looks_like_challenge("", 403)  # a plain 403 is reported as HTTP 403
     assert not looks_like_challenge("A normal article about captcha design. " * 200, 200)
 
 
 # ---- against the local test site ----
 
 async def test_plain_page_uses_http_and_drops_menus(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/article")
         assert page.ok, page.error
         assert page.mode == "http"
@@ -53,26 +55,27 @@ async def test_plain_page_uses_http_and_drops_menus(site):
 
 
 async def test_full_page_keeps_more(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         cleaned = await r.read(f"{site}/article")
         full = await r.read(f"{site}/article", raw=True)
-    assert full.chars >= cleaned.chars
+    assert full.chars > cleaned.chars
+    assert "MenuOnlyLink" in full.markdown and "FooterText" in full.markdown
 
 
 async def test_robots_txt_is_respected(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/private/page")
     assert not page.ok and page.mode == "robots"
 
 
 async def test_robots_txt_can_be_ignored_for_own_sites(site):
-    async with Reader(Settings(per_host_delay=0, respect_robots=False)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0, respect_robots=False)) as r:
         page = await r.read(f"{site}/private/page")
     assert page.ok
 
 
 async def test_challenge_page_is_reported_not_bypassed(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/challenge")
         assert not r.browser_open  # it did not try harder with a browser
     assert not page.ok
@@ -80,16 +83,16 @@ async def test_challenge_page_is_reported_not_bypassed(site):
 
 
 async def test_same_site_requests_are_spaced_out(site):
-    async with Reader(Settings(per_host_delay=0.5)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0.5)) as r:
         start = time.monotonic()
-        pages = await r.read_many([f"{site}/article", f"{site}/article", f"{site}/article"])
+        pages = await r.read_many([f"{site}/article?n={i}" for i in range(3)])
         took = time.monotonic() - start
     assert all(p.ok for p in pages)
     assert took >= 1.0  # three requests, two gaps of 0.5 s
 
 
 async def test_max_chars(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/article", max_chars=300)
     assert page.truncated and page.chars < 360
 
@@ -101,14 +104,14 @@ async def test_bad_mode_is_rejected():
 
 
 async def test_unreachable_site_fails_cleanly():
-    async with Reader(Settings(per_host_delay=0, respect_robots=False)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0, respect_robots=False)) as r:
         page = await r.read("http://127.0.0.1:9/nothing", mode="http", timeout=5)
     assert not page.ok and page.error
 
 
 @pytest.mark.browser
 async def test_javascript_page_falls_back_to_browser(site):
-    async with Reader(Settings(per_host_delay=0, browser_idle_seconds=1)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0, browser_idle_seconds=1)) as r:
         page = await r.read(f"{site}/js")
         assert page.ok, page.error
         assert page.mode == "browser"
@@ -117,7 +120,7 @@ async def test_javascript_page_falls_back_to_browser(site):
 
 @pytest.mark.browser
 async def test_browser_closes_when_idle(site):
-    async with Reader(Settings(per_host_delay=0, browser_idle_seconds=1)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0, browser_idle_seconds=1)) as r:
         await r.read(f"{site}/js", mode="browser")
         assert r.browser_open
         for _ in range(40):
@@ -138,7 +141,7 @@ async def test_mcp_tools_are_listed():
 
 
 async def test_mcp_read_page(site):
-    server = build_server(Settings(per_host_delay=0))
+    server = build_server(Settings(allow_private_hosts=True, per_host_delay=0))
     try:
         result = await server.call_tool("read_page", {"url": f"{site}/article"})
         text = str(result)
@@ -152,15 +155,16 @@ async def test_mcp_read_page(site):
 
 
 async def test_same_site_links_are_listed(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/article")
     assert f"{site}/about" in page.links
     assert all(link.startswith(site) for link in page.links)
+    assert not any("elsewhere.example" in link for link in page.links)
 
 
 async def test_long_list_is_read_a_few_at_a_time(site):
     """Regression: 100+ URLs at once used to time out while queued."""
-    async with Reader(Settings(per_host_delay=0, max_concurrent=3)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0, max_concurrent=3)) as r:
         busy = peak = 0
         original = r._read
 
@@ -180,20 +184,20 @@ async def test_long_list_is_read_a_few_at_a_time(site):
 
 
 async def test_private_addresses_can_be_refused(site):
-    async with Reader(Settings(per_host_delay=0, allow_private_hosts=False)) as r:
+    async with Reader(Settings(per_host_delay=0, allow_private_hosts=False, respect_robots=False)) as r:
         page = await r.read(f"{site}/article")
     assert not page.ok and page.mode == "blocked"
 
 
 async def test_pdf_is_read_as_text(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/doc.pdf")
     assert page.ok, page.error
     assert page.mode == "pdf" and "PdfMarker" in page.markdown
 
 
 async def test_plain_text_and_non_pages(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         txt = await r.read(f"{site}/notes.txt")
         z = await r.read(f"{site}/file.zip")
     assert txt.ok and "plain notes" in txt.markdown
@@ -201,7 +205,124 @@ async def test_plain_text_and_non_pages(site):
 
 
 async def test_one_retry_after_a_busy_answer(site):
-    async with Reader(Settings(per_host_delay=0)) as r:
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/flaky")
     assert page.ok, page.error
     assert "Why visual timers work" in page.markdown
+
+
+# ---- review PL-R1: private addresses, validation ----
+
+async def test_private_default_is_off():
+    assert Settings().allow_private_hosts is False
+
+
+async def test_redirect_and_robots_redirect_to_private_never_connect(monkeypatch):
+    """A public site that redirects (or whose robots.txt redirects) to a private
+    address must not cause a connection there."""
+    from aiohttp import web
+
+    import httpcore
+
+    import pagelamp.core as core
+
+    async def page(_r):
+        raise web.HTTPFound("http://10.255.255.1/secret")
+
+    async def robots(_r):
+        raise web.HTTPFound("http://10.255.255.1/robots.txt")
+
+    app = web.Application()
+    app.router.add_get("/go", page)
+    app.router.add_get("/robots.txt", robots)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    tcp = web.TCPSite(runner, "127.0.0.1", 0)
+    await tcp.start()
+    port = tcp._server.sockets[0].getsockname()[1]
+
+    # Pretend 127.0.0.1 is a public address so the local server stands in for a website.
+    monkeypatch.setattr(core, "is_private_ip", lambda a: a != "127.0.0.1")
+    connected = []
+    original = httpcore.AnyIOBackend.connect_tcp
+
+    async def spy(self, host, port, **kw):
+        connected.append(host)
+        return await original(self, host, port, **kw)
+
+    monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", spy)
+    try:
+        async with Reader(Settings(per_host_delay=0)) as r:
+            result = await r.read(f"http://127.0.0.1:{port}/go", mode="http")
+        assert not result.ok and result.mode == "blocked", result
+        assert "10.255.255.1" not in connected
+        assert connected and set(connected) == {"127.0.0.1"}
+    finally:
+        await runner.cleanup()
+
+
+async def test_dns_failure_is_refused_when_private_blocked():
+    from pagelamp.core import is_private_host
+    assert await is_private_host("https://no-such-host.invalid/")
+
+
+async def test_browser_guard_rules(monkeypatch):
+    from pagelamp.core import request_allowed
+    assert not await request_allowed("http://127.0.0.1:8787/health")
+    assert not await request_allowed("http://169.254.169.254/latest/meta-data/")
+    assert not await request_allowed("http://[::ffff:127.0.0.1]/")
+    assert not await request_allowed("file:///etc/passwd")
+    assert await request_allowed("data:text/plain,hi")
+    assert await request_allowed("https://93.184.215.14/")
+    assert await request_allowed("https://198.18.2.21/")  # proxy "fake IP" range
+
+
+async def test_bad_addresses_and_limits(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        page = await r.read("file:///etc/passwd")
+        assert not page.ok and page.mode == "invalid"
+        page = await r.read("ftp://example.com/x")
+        assert not page.ok and page.mode == "invalid"
+        for bad in (dict(max_chars=-5), dict(max_chars=0), dict(timeout=0), dict(timeout=999)):
+            with pytest.raises(ValueError):
+                await r.read(f"{site}/article", **bad)
+    with pytest.raises(ValueError):
+        truncate("alpha\nbeta", -5)
+    with pytest.raises(ValueError):
+        Settings(max_browser_pages=0)
+
+
+async def test_plain_403_is_not_called_a_captcha(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        page = await r.read(f"{site}/forbidden")
+    assert not page.ok and "403" in page.error and "CAPTCHA" not in page.error
+
+
+async def test_duplicates_read_once(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        calls = 0
+        original = r._read
+
+        async def counting(*a, **k):
+            nonlocal calls
+            calls += 1
+            return await original(*a, **k)
+
+        r._read = counting
+        pages = await r.read_many([f"{site}/article", f"{site}/article"])
+    assert calls == 1 and len(pages) == 2 and pages[0] is pages[1]
+
+
+def test_same_site_links_normalise_host_and_cap():
+    from pagelamp.core import MAX_LINKS, same_site_links
+    html = '<a href="http://EXAMPLE.com:80/a">a</a><a href="https://other.example/b">b</a>'
+    assert same_site_links(html, "http://example.com/") == ["http://EXAMPLE.com:80/a"]
+    many = "".join(f'<a href="/p{i}">x</a>' for i in range(MAX_LINKS + 50))
+    assert len(same_site_links(many, "http://example.com/")) == MAX_LINKS
+
+
+async def test_relative_links_resolve_against_the_page(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        page = await r.read(f"{site}/article", raw=True)
+    assert "raw:" not in page.markdown
+    assert f"({site}/about)" in page.markdown

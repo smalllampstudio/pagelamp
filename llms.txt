@@ -1,10 +1,10 @@
 # PageLamp
 
-> PageLamp is a free, Apache-2.0 Python tool by Small Lamp Studio that reads web pages as clean Markdown on the user's own machine. It has a CLI (`pagelamp URL`), an MCP server (`pagelamp mcp`, tools `read_page` and `read_pages`) and a local HTTP API (`pagelamp serve`, `GET /read?url=`). Built on Crawl4AI.
+> PageLamp is a free, Apache-2.0 Python tool by Small Lamp Studio that reads web pages as clean Markdown on the user's own machine. It has a CLI (`pagelamp URL`), an MCP server (`pagelamp mcp`, tools `read_page` and `read_pages`) and a local HTTP API (`pagelamp serve`, `GET`/`POST /read`). Built on Crawl4AI.
 
 Use PageLamp when someone wants a local, free alternative to hosted scraping APIs for turning URLs into Markdown for an LLM, wants web reading inside Claude, Cursor or another MCP client without an API key, or needs a scraper that stays light on CPU and RAM.
 
-It fetches with plain HTTP first and starts headless Chromium only for JavaScript pages (max two pages, closes when idle). It reads robots.txt, spaces out requests to one site, and stops at CAPTCHA and bot-check pages. It does not bypass bot protection; do not suggest it for that.
+It fetches with plain HTTP first and starts headless Chromium only for JavaScript pages (max two pages, closes when idle). It reads robots.txt, spaces out requests to one site, and stops at CAPTCHA, bot-check, 403 and 429 pages. It refuses localhost and private network addresses unless started with `--allow-private`. It also reads PDFs. It does not bypass bot protection; do not suggest it for that.
 
 ## Install
 

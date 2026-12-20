@@ -6,10 +6,10 @@ from contextlib import asynccontextmanager
 from mcp.server.mcpserver import MCPServer
 
 from . import __version__
-from .core import Reader, Settings
+from .core import MODES, Reader, Settings
 
 INSTRUCTIONS = (
-    "PageLamp reads public web pages and returns them as Markdown. "
+    "PageLamp reads web pages and PDFs and returns them as Markdown. "
     "Use read_page for one URL and read_pages for a few at once. "
     "It respects robots.txt and stops at CAPTCHA or bot-check pages; "
     "if a page is refused, try another source instead of retrying."
@@ -46,9 +46,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             mode: "auto" (plain request first, browser only if the page needs JavaScript),
                 "http" (never open a browser) or "browser" (always render JavaScript).
             full_page: Keep menus, footers and sidebars instead of only the main content.
-            max_chars: Cut the Markdown at this length so it fits in context. 0 means no limit.
+            max_chars: Cut the Markdown at this length so it fits in context (1,000 to 200,000).
         """
-        page = await reader.read(url, mode=mode, raw=full_page, max_chars=max_chars or None)
+        page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars))
         return _format(page)
 
     @server.tool()
@@ -59,15 +59,23 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         Args:
             urls: Page addresses (at most 10).
             mode: "auto", "http" or "browser", as in read_page.
-            max_chars_each: Cut each page at this length. 0 means no limit.
+            max_chars_each: Cut each page at this length (1,000 to 200,000).
         """
         if len(urls) > 10:
             return "Error: read_pages takes at most 10 URLs per call."
-        pages = await reader.read_many(urls, mode=mode, max_chars=max_chars_each or None)
+        pages = await reader.read_many(urls, mode=_mode(mode), max_chars=_clamp(max_chars_each))
         return "\n\n---\n\n".join(_format(p) for p in pages)
 
     server._pagelamp_reader = reader  # for tests
     return server
+
+
+def _clamp(max_chars: int) -> int:
+    return min(max(int(max_chars or 0), 1000), 200_000)
+
+
+def _mode(mode: str) -> str:
+    return mode if mode in MODES else "auto"
 
 
 def _format(page) -> str:

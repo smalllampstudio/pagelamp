@@ -1,0 +1,44 @@
+import pytest
+
+from pagelamp.cli import _looks_like_url, build_parser, main
+
+
+def test_typo_is_not_read_as_a_url():
+    assert not _looks_like_url("red")
+    assert _looks_like_url("example.com")
+    with pytest.raises(SystemExit) as e:
+        main(["red", "https://example.com"])
+    assert e.value.code == 2
+
+
+@pytest.mark.parametrize("args", [
+    ["read", "x.com", "--max-browser-pages", "0"],
+    ["read", "x.com", "--timeout", "0"],
+    ["read", "x.com", "--max-chars", "-5"],
+    ["serve", "--port", "99999"],
+])
+def test_bad_numbers_are_rejected(args):
+    with pytest.raises(SystemExit) as e:
+        build_parser().parse_args(args)
+    assert e.value.code == 2
+
+
+def test_failed_run_leaves_output_file_alone(tmp_path):
+    out = tmp_path / "out.md"
+    out.write_text("keep me")
+    with pytest.raises(SystemExit) as e:
+        main(["read", "http://127.0.0.1:9/nothing", "-o", str(out)])  # private: refused at once
+    assert e.value.code == 1 and out.read_text() == "keep me"
+
+
+def test_missing_output_folder_is_a_short_error(tmp_path, capsys, monkeypatch):
+    from pagelamp.core import Page, Reader
+
+    async def fake(self, urls, **kw):
+        return [Page(url=u, ok=True, markdown="text", chars=4) for u in urls]
+
+    monkeypatch.setattr(Reader, "read_many", fake)
+    with pytest.raises(SystemExit) as e:
+        main(["read", "example.com", "-o", str(tmp_path / "no" / "out.md")])
+    assert e.value.code == 1
+    assert "could not write" in capsys.readouterr().err

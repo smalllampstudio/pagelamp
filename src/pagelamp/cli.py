@@ -23,8 +23,26 @@ def _be_nice() -> None:
         pass
 
 
+def _positive(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a whole number") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return value
+
+
+def _port(text: str) -> int:
+    value = _positive(text)
+    if value > 65535:
+        raise argparse.ArgumentTypeError("must be from 1 to 65535")
+    return value
+
+
 def _settings(args) -> Settings:
-    s = Settings(respect_robots=not args.ignore_robots, max_browser_pages=args.max_browser_pages)
+    s = Settings(respect_robots=not args.ignore_robots, max_browser_pages=args.max_browser_pages,
+                 allow_private_hosts=args.allow_private)
     if args.user_agent:
         s.user_agent = args.user_agent
     return s
@@ -47,8 +65,15 @@ async def _read(args) -> int:
             parts.append(head + (f"# {p.title}\n\n" if p.title else "") + p.markdown)
     text = ("\n" if args.json else "\n\n---\n\n").join(parts)
     if args.output:
-        with open(args.output, "w", encoding="utf-8") as fh:
-            fh.write(text + "\n")
+        if failed == len(pages) and not args.json:
+            print(f"pagelamp: nothing was read; {args.output} was left as it was", file=sys.stderr)
+            return 1
+        try:
+            with open(args.output, "w", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+        except OSError as e:
+            print(f"pagelamp: could not write {args.output}: {e.strerror or e}", file=sys.stderr)
+            return 1
     elif text:
         sys.stdout.write(text + "\n")
     return 1 if failed == len(pages) else 0
@@ -72,7 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--ignore-robots", action="store_true",
                         help="skip the robots.txt check (only for sites you run)")
-    common.add_argument("--max-browser-pages", type=int, default=2,
+    common.add_argument("--allow-private", action="store_true",
+                        help="allow localhost and private network addresses (off by default)")
+    common.add_argument("--max-browser-pages", type=_positive, default=2,
                         help="browser pages open at once (default 2)")
     common.add_argument("--user-agent", help="send this User-Agent instead of the default")
 
@@ -81,8 +108,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--mode", choices=MODES, default="auto",
                    help="auto: plain request first, browser only when needed (default)")
     r.add_argument("--full-page", action="store_true", help="keep menus, footers and sidebars")
-    r.add_argument("--max-chars", type=int, help="cut each page at this many characters")
-    r.add_argument("--timeout", type=int, default=30, help="seconds per page (default 30)")
+    r.add_argument("--max-chars", type=_positive, help="cut each page at this many characters")
+    r.add_argument("--timeout", type=_positive, default=30, help="seconds per page (default 30, at most 300)")
     r.add_argument("--json", action="store_true", help="one JSON object per page")
     r.add_argument("-o", "--output", help="write to a file instead of the screen")
 
@@ -90,18 +117,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("serve", parents=[common], help="run a local HTTP API")
     s.add_argument("--host", default="127.0.0.1")
-    s.add_argument("--port", type=int, default=8787)
+    s.add_argument("--port", type=_port, default=8787)
 
     sub.add_parser("setup", help="download the headless browser (once)")
     return p
 
 
+def _looks_like_url(arg: str) -> bool:
+    return not arg.startswith("-") and ("://" in arg or "." in arg or arg.startswith("localhost"))
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     # `pagelamp https://...` is short for `pagelamp read https://...`
-    if argv and argv[0] not in {"read", "mcp", "serve", "setup", "-h", "--help", "--version"}:
+    if argv and _looks_like_url(argv[0]):
         argv.insert(0, "read")
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "read" and args.timeout > 300:
+        parser.error("--timeout must be 300 seconds or less")
     _be_nice()
     if args.command == "read":
         sys.exit(asyncio.run(_read(args)))

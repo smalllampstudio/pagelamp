@@ -1,40 +1,92 @@
-"""A small local HTTP API: GET /read?url=... returns JSON (or Markdown with format=md)."""
+"""A small local HTTP API: GET or POST /read returns JSON (or Markdown with format=md)."""
 from __future__ import annotations
 
 import json
+import sys
 
 from aiohttp import web
 
 from .core import MODES, Reader, Settings
 
+LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
-def build_app(settings: Settings | None = None) -> web.Application:
+
+class BadRequest(Exception):
+    pass
+
+
+def _int(params: dict, name: str, default: int | None, low: int, high: int) -> int | None:
+    value = params.get(name)
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, str)) \
+            or (isinstance(value, str) and not value.strip().isdigit()):
+        raise BadRequest(f"{name} must be a whole number from {low} to {high}")
+    number = int(value)
+    if not low <= number <= high:
+        raise BadRequest(f"{name} must be a whole number from {low} to {high}")
+    return number
+
+
+def _status_for(page) -> int:
+    if page.ok:
+        return 200
+    if page.mode in ("blocked", "robots"):
+        return 403
+    if page.mode == "invalid":
+        return 400
+    if page.status == 429:
+        return 429
+    return 502
+
+
+def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None = None) -> web.Application:
     reader = Reader(settings)
+    hosts = {h.lower() for h in (allowed_hosts or LOOPBACK_NAMES)}
+
+    @web.middleware
+    async def check_host(request: web.Request, handler):
+        # A web page in the user's browser could point a name at 127.0.0.1 (DNS
+        # rebinding) and call this API; such requests carry a foreign Host header.
+        host = (request.host or "").lower()
+        name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+        if name not in hosts:
+            return web.json_response({"error": "unknown Host header"}, status=403)
+        return await handler(request)
 
     async def read(request: web.Request) -> web.StreamResponse:
-        params = dict(request.query)
+        params: dict = dict(request.query)
         if request.method == "POST":
             try:
-                params.update(await request.json())
+                body = await request.json()
             except Exception:
-                return web.json_response({"error": "body must be JSON"}, status=400)
-        url = str(params.get("url") or "").strip()
-        if not url:
-            return web.json_response({"error": "url is required"}, status=400)
-        mode = params.get("mode", "auto")
-        if mode not in MODES:
-            return web.json_response({"error": f"mode must be one of {', '.join(MODES)}"}, status=400)
-        raw = str(params.get("full_page", "")).lower() in ("1", "true", "yes")
+                return web.json_response({"error": "body must be valid JSON"}, status=400)
+            if not isinstance(body, dict):
+                return web.json_response({"error": "body must be a JSON object"}, status=400)
+            params.update(body)
         try:
-            max_chars = int(params.get("max_chars") or 0) or None
-            timeout = int(params.get("timeout") or 30)
-        except ValueError:
-            return web.json_response({"error": "max_chars and timeout must be numbers"}, status=400)
+            url = params.get("url")
+            if not isinstance(url, str) or not url.strip():
+                raise BadRequest("url is required")
+            mode = params.get("mode", "auto")
+            if mode not in MODES:
+                raise BadRequest(f"mode must be one of {', '.join(MODES)}")
+            fmt = str(params.get("format", "json")).lower()
+            if fmt not in ("json", "md", "markdown"):
+                raise BadRequest("format must be json or md")
+            full = params.get("full_page", False)
+            raw = full is True or str(full).lower() in ("1", "true", "yes")
+            max_chars = _int(params, "max_chars", None, 1, 2_000_000)
+            timeout = _int(params, "timeout", 30, 1, 120)
+        except BadRequest as e:
+            return web.json_response({"error": str(e)}, status=400)
         page = await reader.read(url, mode=mode, raw=raw, max_chars=max_chars, timeout=timeout)
-        status = 200 if page.ok else 502
-        if str(params.get("format", "")).lower() in ("md", "markdown"):
-            return web.Response(text=page.markdown or (page.error or ""), status=status,
-                                content_type="text/markdown")
+        status = _status_for(page)
+        if fmt in ("md", "markdown"):
+            if not page.ok:
+                return web.Response(text=page.error or "could not read the page", status=status,
+                                    content_type="text/plain")
+            return web.Response(text=page.markdown, status=status, content_type="text/markdown")
         return web.json_response(page.to_dict(), status=status,
                                  dumps=lambda o: json.dumps(o, ensure_ascii=False))
 
@@ -44,7 +96,7 @@ def build_app(settings: Settings | None = None) -> web.Application:
     async def cleanup(_app):
         await reader.close()
 
-    app = web.Application()
+    app = web.Application(middlewares=[check_host])
     app.router.add_route("GET", "/read", read)
     app.router.add_route("POST", "/read", read)
     app.router.add_get("/health", health)
@@ -53,5 +105,11 @@ def build_app(settings: Settings | None = None) -> web.Application:
 
 
 def serve(host: str = "127.0.0.1", port: int = 8787, settings: Settings | None = None) -> None:
+    allowed = set(LOOPBACK_NAMES)
+    if host not in LOOPBACK_NAMES:
+        allowed.add(host.lower())
+        print(f"pagelamp: listening on {host}, which other machines can reach. "
+              "There is no login; anyone who can connect can make this machine fetch pages.",
+              file=sys.stderr)
     print(f"PageLamp listening on http://{host}:{port}  (GET /read?url=...)")
-    web.run_app(build_app(settings), host=host, port=port, print=None)
+    web.run_app(build_app(settings, allowed), host=host, port=port, print=None)

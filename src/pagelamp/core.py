@@ -12,21 +12,24 @@ The plan for every page:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import os
 import re
+import socket
+import ssl
 import time
 import urllib.robotparser
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlsplit
 
-os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
-try:  # some Python builds ship an outdated CA file; certifi's list is current
-    import certifi
+import certifi
+import httpcore
+import httpx
 
-    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
-except ImportError:
-    pass
+# Crawl4AI prints a banner about its cloud service on import unless this is set.
+os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
 
 from crawl4ai import (  # noqa: E402
     AsyncWebCrawler,
@@ -53,13 +56,20 @@ USER_AGENT = (
 )
 
 MAX_BYTES = 25_000_000  # refuse downloads larger than this
+ROBOTS_TTL = 3600  # seconds a robots.txt answer is kept
+MAX_CACHED_SITES = 2048
 MIN_CHARS = 400  # below this, auto mode tries the browser
+MAX_ROBOTS_BYTES = 512_000
+MAX_LINKS = 500
 CHALLENGE_HINTS = re.compile(
     r"just a moment\.\.\.|checking your browser|verify you are human|"
-    r"are you a robot|captcha|attention required|access denied|"
+    r"are you a robot|captcha|attention required|"
     r"enable javascript and cookies to continue",
     re.I,
 )
+_BLOCKED = "pagelamp: private network address"
+FAKE_IP_RANGE = ipaddress.ip_network("198.18.0.0/15")
+PRIVATE_ERROR = "this address (or a redirect from it) is on a private network; it is not allowed here"
 JS_SHELL_HINTS = re.compile(r"enable javascript|please turn on javascript|requires javascript", re.I)
 
 
@@ -87,25 +97,41 @@ class Settings:
     browser_idle_seconds: int = 300
     per_host_delay: float = 1.0  # seconds between two requests to the same site
     respect_robots: bool = True
-    allow_private_hosts: bool = True  # set False when strangers choose the URLs (hosted use)
+    # Off by default: an AI agent or a web request choosing the URL must not be able
+    # to reach this machine, the local network or cloud metadata addresses.
+    allow_private_hosts: bool = False
     user_agent: str = USER_AGENT
+
+    def __post_init__(self) -> None:
+        if self.max_browser_pages < 1 or self.max_concurrent < 1:
+            raise ValueError("max_browser_pages and max_concurrent must be at least 1")
+        if self.per_host_delay < 0 or self.browser_idle_seconds < 1:
+            raise ValueError("per_host_delay must be 0 or more and browser_idle_seconds at least 1")
+
+
+_OTHER_SCHEMES = ("file", "ftp", "data", "javascript", "about", "blob", "chrome", "view-source", "mailto")
 
 
 def _normalise(url: str) -> str:
+    """Add https:// when missing; refuse anything that is not an http(s) address."""
     url = url.strip()
     if not re.match(r"^https?://", url, re.I):
+        scheme = re.match(r"^([a-z][a-z0-9+.-]*):", url, re.I)
+        if "://" in url or (scheme and scheme.group(1).lower() in _OTHER_SCHEMES):
+            raise ValueError("only http:// and https:// addresses can be read")
         url = "https://" + url
+    if not urlsplit(url).hostname:
+        raise ValueError("this is not a web address")
     return url
 
 
-def looks_like_challenge(markdown: str, status: int | None) -> bool:
-    short = len(markdown) < 3000
-    if status in (403, 429, 503) and short:
-        return True
-    return short and bool(CHALLENGE_HINTS.search(markdown))
+def looks_like_challenge(markdown: str, status: int | None = None) -> bool:
+    """A short page that asks the reader to prove they are human."""
+    return len(markdown) < 3000 and bool(CHALLENGE_HINTS.search(markdown))
 
 
-def _run_config(timeout: int, browser: bool) -> CrawlerRunConfig:
+def _run_config(timeout: int, browser: bool, raw: bool = False,
+                base_url: str | None = None) -> CrawlerRunConfig:
     extra = {"wait_until": "load", "delay_before_return_html": 2.0} if browser else {}
     return CrawlerRunConfig(
         cache_mode=CacheMode.BYPASS,
@@ -113,9 +139,12 @@ def _run_config(timeout: int, browser: bool) -> CrawlerRunConfig:
             content_filter=PruningContentFilterLXML(threshold=0.45, threshold_type="dynamic"),
             options={"ignore_images": True, "body_width": 0},
         ),
-        excluded_tags=["nav", "footer", "aside", "form", "script", "style", "noscript"],
+        # --full-page keeps menus, footers and sidebars
+        excluded_tags=(["script", "style", "noscript"] if raw else
+                       ["nav", "footer", "aside", "form", "script", "style", "noscript"]),
         remove_overlay_elements=True,
         page_timeout=timeout * 1000,
+        base_url=base_url,  # links in HTML we fetched ourselves resolve against the page URL
         verbose=False,
         **extra,
     )
@@ -165,8 +194,17 @@ def _pdf_page(url: str, body: bytes, status: int) -> Page:
     return Page(url=url, ok=True, mode="pdf", status=status, title=title, markdown=text, chars=len(text))
 
 
+def _site_key(parts) -> tuple[str, int | None]:
+    default = {"http": 80, "https": 443}.get(parts.scheme)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return (parts.hostname or "").lower(), (None if port == default else port)
+
+
 def same_site_links(html: str, base_url: str) -> list[str]:
-    """Every link on the page (menus included) that stays on the same host."""
+    """Links on the page (menus included) that stay on the same host, at most MAX_LINKS."""
     from urllib.parse import urljoin
 
     import lxml.html
@@ -177,32 +215,102 @@ def same_site_links(html: str, base_url: str) -> list[str]:
         hrefs = lxml.html.fromstring(html).xpath("//a/@href")
     except Exception:
         return []
-    host = urlsplit(base_url).netloc
+    site = _site_key(urlsplit(base_url))
     out: dict[str, None] = {}
     for href in hrefs:
         url = urljoin(base_url, str(href).strip()).split("#")[0]
         parts = urlsplit(url)
-        if parts.scheme in ("http", "https") and parts.netloc == host:
+        if parts.scheme in ("http", "https") and _site_key(parts) == site:
             out[url] = None
+            if len(out) >= MAX_LINKS:
+                break
     return list(out)
 
 
-async def is_private_host(url: str) -> bool:
-    """True if the URL points at this machine or a private network (or does not resolve)."""
-    import ipaddress
-    import socket
+def is_private_ip(addr: str) -> bool:
+    """True for loopback, private, link-local, shared, reserved and multicast addresses."""
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        ip = mapped
+    if ip in FAKE_IP_RANGE:
+        # Proxy apps in "fake IP" mode (Clash, Surge, sing-box) answer every DNS query
+        # with an address from this benchmarking range and route by name. It is not a
+        # real network, so treat it as public; the proxy decides where traffic goes.
+        return False
+    return not ip.is_global or ip.is_multicast
 
-    host = urlsplit(url).hostname or ""
+
+async def _resolve(host: str, port: int | None = None) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(info[4][0] for info in infos))
+
+
+async def is_private_host(url: str) -> bool:
+    """True if the URL points at this machine or a private network, or does not resolve."""
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except OSError:
-        return False  # let the fetch report the DNS error
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved \
-                or ip.is_multicast or ip.is_unspecified:
-            return True
-    return False
+        addrs = await _resolve(urlsplit(url).hostname or "")
+    except (OSError, UnicodeError):
+        return True
+    return not addrs or any(is_private_ip(a) for a in addrs)
+
+
+class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
+    """Connects only to public addresses.
+
+    The address is checked at the moment of connecting, for the first request and
+    for every redirect, and the connection goes to the address that was checked.
+    A DNS answer that changes between a check and the connection therefore cannot
+    send the request to a private address.
+    """
+
+    def __init__(self) -> None:
+        self._inner = httpcore.AnyIOBackend()
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        try:
+            addrs = await _resolve(host, port)
+        except (OSError, UnicodeError) as e:
+            raise httpcore.ConnectError(f"could not find the host {host}") from e
+        if not addrs:
+            raise httpcore.ConnectError(f"could not find the host {host}")
+        if any(is_private_ip(a) for a in addrs):
+            raise httpcore.ConnectError(_BLOCKED)
+        last: Exception | None = None
+        for addr in addrs:
+            try:
+                return await self._inner.connect_tcp(addr, port, timeout=timeout,
+                                                     local_address=local_address,
+                                                     socket_options=socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as e:
+                last = e
+        raise last  # type: ignore[misc]
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        raise httpcore.ConnectError(_BLOCKED)
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+async def request_allowed(url: str) -> bool:
+    """For the browser: may a page load this URL (itself, a redirect or a subresource)?"""
+    parts = urlsplit(url)
+    if parts.scheme in ("data", "blob", "about"):
+        return True
+    if parts.scheme not in ("http", "https", "ws", "wss"):
+        return False
+    host = parts.hostname or ""
+    try:
+        ipaddress.ip_address(host)
+        return not is_private_ip(host)
+    except ValueError:
+        pass
+    return not await is_private_host(url)
+
+
+class _Blocked(Exception):
+    pass
 
 
 def extract_main(html: str, url: str | None = None) -> str:
@@ -263,7 +371,9 @@ def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
 
 
 def truncate(text: str, max_chars: int | None) -> tuple[str, bool]:
-    if not max_chars or len(text) <= max_chars:
+    if max_chars is not None and max_chars < 1:
+        raise ValueError("max_chars must be 1 or more")
+    if max_chars is None or len(text) <= max_chars:
         return text, False
     cut = text.rfind("\n", 0, max_chars)
     cut = cut if cut > max_chars * 0.8 else max_chars
@@ -284,9 +394,13 @@ class Reader:
         self._busy = 0
         self._last_browser_use = 0.0
         self._reaper: asyncio.Task | None = None
-        self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+        # origin -> (fetched at, parser or None when robots.txt could not be read)
+        self._robots: OrderedDict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = OrderedDict()
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._host_last: dict[str, float] = {}
+        ua = self.settings.user_agent
+        self._robots_token = PRODUCT_TOKEN if PRODUCT_TOKEN.lower() in ua.lower() \
+            else (ua.split("/")[0].split() or ["*"])[0]
 
     # ---- lifecycle ----
 
@@ -299,6 +413,11 @@ class Reader:
     async def close(self) -> None:
         if self._reaper:
             self._reaper.cancel()
+            try:
+                await self._reaper
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._reaper = None
         for crawler in (self._http, self._browser):
             if crawler is not None:
                 await crawler.close()
@@ -334,6 +453,8 @@ class Reader:
                     extra_args=["--renderer-process-limit=2"],
                 )
                 self._browser = AsyncWebCrawler(config=cfg)
+                if not self.settings.allow_private_hosts:
+                    self._browser.crawler_strategy.set_hook("on_page_context_created", _guard_context)
                 await self._browser.start()
                 if self._reaper is None or self._reaper.done():
                     self._reaper = asyncio.create_task(self._close_when_idle())
@@ -355,28 +476,36 @@ class Reader:
     async def allowed_by_robots(self, url: str) -> bool:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
-        if origin not in self._robots:
+        cached = self._robots.get(origin)
+        if cached is None or time.monotonic() - cached[0] > ROBOTS_TTL:
             parser: urllib.robotparser.RobotFileParser | None = urllib.robotparser.RobotFileParser()
             try:
-                import httpx
-
-                async with httpx.AsyncClient(timeout=10, follow_redirects=True,
-                                             headers={"User-Agent": self.settings.user_agent}) as c:
-                    r = await c.get(origin + "/robots.txt")
+                r, body = await self._download(origin + "/robots.txt", 10,
+                                               max_bytes=MAX_ROBOTS_BYTES, retry=False)
                 if r.status_code in (401, 403):
                     parser.disallow_all = True
                 elif r.status_code >= 400:
                     parser.allow_all = True
                 else:
-                    parser.parse(r.text.splitlines())
+                    parser.parse(body.decode("utf-8", "replace").splitlines())
             except Exception:
                 parser = None  # robots.txt unreachable: treat as allowed
-            self._robots[origin] = parser
-        parser = self._robots[origin]
-        return True if parser is None else parser.can_fetch(PRODUCT_TOKEN, url)
+            self._robots[origin] = (time.monotonic(), parser)
+            self._robots.move_to_end(origin)
+            while len(self._robots) > MAX_CACHED_SITES:
+                self._robots.popitem(last=False)
+        parser = self._robots[origin][1]
+        return True if parser is None else parser.can_fetch(self._robots_token, url)
 
     async def _wait_turn(self, url: str) -> None:
-        host = urlsplit(url).netloc
+        host = urlsplit(url).netloc.lower()
+        if len(self._host_last) > MAX_CACHED_SITES:
+            old = time.monotonic() - max(60.0, self.settings.per_host_delay)
+            for h in [h for h, t in self._host_last.items() if t < old]:
+                lock = self._host_locks.get(h)
+                if lock is None or not lock.locked():
+                    self._host_last.pop(h, None)
+                    self._host_locks.pop(h, None)
         lock = self._host_locks.setdefault(host, asyncio.Lock())
         async with lock:
             wait = self._host_last.get(host, 0) + self.settings.per_host_delay - time.monotonic()
@@ -408,39 +537,59 @@ class Reader:
             error=None if res.success else _short_error(Exception(res.error_message or "fetch failed")),
         )
 
-    async def _download(self, url: str, timeout: int):
-        """GET with httpx: one retry on timeouts and dropped connections, size cap."""
-        import httpx
+    def _make_client(self) -> httpx.AsyncClient:
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        transport = httpx.AsyncHTTPTransport(verify=ctx, retries=0)
+        guarded = not self.settings.allow_private_hosts
+        if guarded:
+            pool = getattr(transport, "_pool", None)
+            if pool is None or not hasattr(pool, "_network_backend"):
+                raise RuntimeError("this httpx version cannot be limited to public addresses")
+            pool._network_backend = _PublicOnlyBackend()
+        return httpx.AsyncClient(
+            transport=transport, follow_redirects=True, max_redirects=8,
+            trust_env=not guarded,  # an environment proxy would hide the real destination
+            headers={"User-Agent": self.settings.user_agent,
+                     "Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8",
+                     "Accept-Language": "en-US,en;q=0.8"},
+        )
 
+    async def _download(self, url: str, timeout: int, max_bytes: int = MAX_BYTES,
+                        retry: bool = True):
+        """GET with httpx: one retry on timeouts, dropped connections and 502-504; size cap."""
         if self._client is None:
-            self._client = httpx.AsyncClient(
-                follow_redirects=True, max_redirects=8,
-                headers={"User-Agent": self.settings.user_agent,
-                         "Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8",
-                         "Accept-Language": "en-US,en;q=0.8"},
-            )
+            self._client = self._make_client()
         last_error: Exception | None = None
-        for attempt in range(2):
+        for attempt in range(2 if retry else 1):
             try:
                 async with self._client.stream("GET", url, timeout=timeout) as r:
+                    length = r.headers.get("content-length", "")
+                    if length.isdigit() and int(length) > max_bytes:
+                        raise ValueError(f"the page is larger than {max_bytes // 1_000_000 or 1} MB")
                     body = bytearray()
                     async for chunk in r.aiter_bytes():
                         body.extend(chunk)
-                        if len(body) > MAX_BYTES:
-                            raise ValueError(f"page is larger than {MAX_BYTES // 1_000_000} MB")
-                    if r.status_code in (502, 503, 504) and attempt == 0:
+                        if len(body) > max_bytes:
+                            raise ValueError(f"the page is larger than {max_bytes // 1_000_000 or 1} MB")
+                    if r.status_code in (502, 503, 504) and attempt == 0 and retry:
                         await asyncio.sleep(3)
                         continue
                     return r, bytes(body)
+            except httpx.ConnectError as e:
+                if _BLOCKED in str(e):
+                    raise _Blocked() from e
+                last_error = e
             except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
                 last_error = e
-                if attempt == 0:
-                    await asyncio.sleep(3)
+            if attempt == 0 and retry:
+                await asyncio.sleep(3)
         raise last_error or RuntimeError("fetch failed")
 
     async def _fetch_http(self, url: str, raw: bool, timeout: int) -> Page:
         try:
             r, body = await self._download(url, timeout)
+        except _Blocked:
+            return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
         except Exception as e:
             msg = str(e) or type(e).__name__
             if "Timeout" in type(e).__name__:
@@ -453,7 +602,7 @@ class Reader:
             return Page(url=final, ok=False, mode="http", status=r.status_code,
                         markdown=text if "html" in ctype else "", error=f"HTTP {r.status_code}")
         if "pdf" in ctype or body[:5] == b"%PDF-":
-            return _pdf_page(final, body, r.status_code)
+            return await asyncio.to_thread(_pdf_page, final, body, r.status_code)
         if ctype and not any(t in ctype for t in ("html", "xml", "text/plain")):
             return Page(url=final, ok=False, mode="http", status=r.status_code,
                         error=f"not a web page ({ctype.split(';')[0]})")
@@ -462,10 +611,11 @@ class Reader:
             return Page(url=final, ok=True, mode="text", status=r.status_code,
                         markdown=html.strip(), chars=len(html.strip()))
         try:
-            res = await (await self._get_http()).arun("raw:" + html, config=_run_config(timeout, browser=False))
+            res = await (await self._get_http()).arun("raw:" + html, config=_run_config(timeout, browser=False, raw=raw,
+                                                                  base_url=final))
         except Exception as e:
             return Page(url=final, ok=False, mode="http", error=_short_error(e))
-        page = self._to_page(res, "http", raw, url=final, html=html)
+        page = await asyncio.to_thread(self._to_page, res, "http", raw, final, html)
         page.status = r.status_code
         if not page.ok and page.status == 200 and "minimal_text" not in (page.error or ""):
             page.ok, page.error = bool(page.markdown), page.error if not page.markdown else None
@@ -476,8 +626,8 @@ class Reader:
             self._busy += 1
             try:
                 crawler = await self._get_browser()
-                res = await crawler.arun(url, config=_run_config(timeout, browser=True))
-                return self._to_page(res, "browser", raw)
+                res = await crawler.arun(url, config=_run_config(timeout, browser=True, raw=raw))
+                return await asyncio.to_thread(self._to_page, res, "browser", raw)
             except Exception as e:
                 if "Executable doesn't exist" in str(e) or "playwright install" in str(e):
                     msg = "this page needs the headless browser; run `pagelamp setup` once"
@@ -492,6 +642,10 @@ class Reader:
                    max_chars: int | None = None, timeout: int = 30) -> Page:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
+        if max_chars is not None and (isinstance(max_chars, bool) or max_chars < 1):
+            raise ValueError("max_chars must be 1 or more")
+        if isinstance(timeout, bool) or not 1 <= timeout <= 300:
+            raise ValueError("timeout must be between 1 and 300 seconds")
         # A long list is read a few pages at a time; the timeout counts from
         # when a page's turn comes, not from when it was queued.
         async with self._read_slots:
@@ -499,12 +653,12 @@ class Reader:
 
     async def _read(self, url: str, mode: str, raw: bool,
                     max_chars: int | None, timeout: int) -> Page:
-        if mode not in MODES:
-            raise ValueError(f"mode must be one of {', '.join(MODES)}")
-        url = _normalise(url)
+        try:
+            url = _normalise(url)
+        except ValueError as e:
+            return Page(url=url, ok=False, mode="invalid", error=str(e))
         if not self.settings.allow_private_hosts and await is_private_host(url):
-            return Page(url=url, ok=False, mode="blocked",
-                        error="this address is on a private network; it is not allowed here")
+            return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
         if self.settings.respect_robots and not await self.allowed_by_robots(url):
             return Page(url=url, ok=False, mode="robots",
                         error="robots.txt asks automated readers not to fetch this page")
@@ -529,20 +683,44 @@ class Reader:
         else:
             page = await self._fetch_browser(url, raw, timeout)
 
-        if not self.settings.allow_private_hosts and page.url and page.url != url \
-                and await is_private_host(page.url):
-            return Page(url=url, ok=False, mode="blocked",
-                        error="the page redirected to a private network address; not allowed here")
         if page.status == 429:
             return Page(url=url, ok=False, mode=page.mode, status=429,
                         error="the site says too many requests; wait before trying again")
+        if not page.ok and page.mode == "browser" and "ERR_BLOCKED_BY_CLIENT" in (page.error or ""):
+            return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
         if looks_like_challenge(page.markdown, page.status):
             return Page(url=url, ok=False, mode=page.mode, status=page.status,
                         error="the site asked for a human check (CAPTCHA or bot challenge); "
                               "PageLamp does not get around these")
+        if not page.ok and page.status in (401, 403):
+            page.error = f"the site refused the request (HTTP {page.status})"
         page.markdown, page.truncated = truncate(page.markdown, max_chars)
         page.chars = len(page.markdown)
         return page
 
     async def read_many(self, urls: list[str], **kw) -> list[Page]:
-        return list(await asyncio.gather(*(self.read(u, **kw) for u in urls)))
+        """Read several pages; a URL listed twice is read once."""
+        unique = list(dict.fromkeys(urls))
+        pages = await asyncio.gather(*(self.read(u, **kw) for u in unique))
+        by_url = dict(zip(unique, pages))
+        return [by_url[u] for u in urls]
+
+
+async def _guard_context(page, context=None, **_kw):
+    """Browser hook: abort any request (page, redirect, frame, script, fetch) to a private address.
+
+    Chromium does its own DNS lookup after this check, so a name whose answer changes
+    in between is not caught here. Hosted setups should also run without network
+    access to private ranges (a container does this).
+    """
+    if context is not None and not getattr(context, "_pagelamp_guarded", False):
+        context._pagelamp_guarded = True
+
+        async def handle(route):
+            if await request_allowed(route.request.url):
+                await route.continue_()
+            else:
+                await route.abort("blockedbyclient")
+
+        await context.route("**/*", handle)
+    return page

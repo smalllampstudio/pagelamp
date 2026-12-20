@@ -13,6 +13,7 @@ PARA = (
 ARTICLE = f"""<!doctype html><html><head><title>Test Article</title></head><body>
 <nav><a href="/">Home</a> <a href="/about">About</a> <a href="/menu-only">MenuOnlyLink</a></nav>
 <main><h1>Why visual timers work</h1>{PARA * 12}</main>
+<p><a href="https://elsewhere.example/x">OffSiteLink</a></p>
 <footer>FooterText Copyright 2026</footer>
 </body></html>"""
 
@@ -81,7 +82,12 @@ async def site():
     async def text(_request):
         return web.Response(text="plain notes " * 50, content_type="text/plain")
 
+    async def forbidden(_request):
+        return web.Response(text="<h1>Forbidden</h1><p>Members only.</p>", status=403,
+                            content_type="text/html")
+
     app = web.Application()
+    app.router.add_get("/forbidden", forbidden)
     app.router.add_get("/flaky", flaky)
     app.router.add_get("/doc.pdf", pdf)
     app.router.add_get("/file.zip", zip_file)
