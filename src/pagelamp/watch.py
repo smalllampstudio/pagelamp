@@ -36,9 +36,14 @@ async def check(reader: Reader, urls: list[str], store: Path, *, context: int = 
     """Read each URL, compare with the copy kept in store, then keep the new copy."""
     store.mkdir(parents=True, exist_ok=True)
     index_path = store / "index.json"
-    index = json.loads(index_path.read_text()) if index_path.exists() else {}
+    index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
     results = []
-    for url, page in zip(urls, await reader.read_many(urls, **read_kw)):
+    saved, reader.settings.cache_seconds = reader.settings.cache_seconds, 0  # always fetch afresh
+    try:
+        pages = await reader.read_many(urls, **read_kw)
+    finally:
+        reader.settings.cache_seconds = saved
+    for url, page in zip(urls, pages):
         if not page.ok:
             results.append(Change(url, "failed", error=page.error))
             continue
@@ -61,5 +66,5 @@ async def check(reader: Reader, urls: list[str], store: Path, *, context: int = 
         index[url] = {"file": path.name, "checked": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                       "status": status}
         results.append(Change(url, status, diff))
-    index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False))
+    index_path.write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8")
     return results

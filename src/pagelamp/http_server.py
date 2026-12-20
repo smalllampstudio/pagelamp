@@ -1,12 +1,13 @@
 """A small local HTTP API: GET or POST /read returns JSON (or Markdown with format=md)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 
 from aiohttp import web
 
-from .core import MODES, Reader, Settings
+from .core import MODES, Reader, Settings, _normalise
 
 LOOPBACK_NAMES = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -20,7 +21,7 @@ def _int(params: dict, name: str, default: int | None, low: int, high: int) -> i
     if value is None or value == "":
         return default
     if isinstance(value, bool) or not isinstance(value, (int, str)) \
-            or (isinstance(value, str) and not value.strip().isdigit()):
+            or (isinstance(value, str) and not (value.strip().isascii() and value.strip().isdigit())):
         raise BadRequest(f"{name} must be a whole number from {low} to {high}")
     number = int(value)
     if not low <= number <= high:
@@ -107,14 +108,27 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
         url = request.query.get("url", "").strip()
         if not url:
             return web.json_response({"error": "url is required"}, status=400)
-        try:
-            max_pages = _int(dict(request.query), "max_pages", 30, 1, 200)
-            result = await read_site(reader, url, max_pages)
-        except (BadRequest, ValueError) as e:
-            return web.json_response({"error": str(e)}, status=400)
         which = request.query.get("file", "llms.txt")
+        if which not in ("llms.txt", "llms-full.txt"):
+            return web.json_response({"error": "file must be llms.txt or llms-full.txt"}, status=400)
+        if site_slot.locked():
+            return web.json_response({"error": "another site is being read; try again later"}, status=429)
+        async with site_slot:
+            try:
+                url = _normalise(url)
+                max_pages = _int(dict(request.query), "max_pages", 30, 1, 50)
+                result = await read_site(reader, url, max_pages)
+            except (BadRequest, ValueError) as e:
+                return web.json_response({"error": str(e)}, status=400)
+        if not result.pages:
+            first = result.failed[0] if result.failed else None
+            error = first.error if first else "no pages could be read"
+            return web.Response(text=f"Error: {error}\n", content_type="text/plain",
+                                status=_status_for(first) if first else 502)
         text = result.llms_full_txt if which == "llms-full.txt" else result.llms_txt
-        return web.Response(text=text, status=200 if result.pages else 502, content_type="text/plain")
+        return web.Response(text=text, status=200, content_type="text/plain")
+
+    site_slot = asyncio.Lock()  # one site at a time: a site read can take minutes
 
     async def cleanup(_app):
         await reader.close()

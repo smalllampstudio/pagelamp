@@ -11,11 +11,12 @@
 - Uses the site's own Markdown when it serves `text/markdown`.
 - Code blocks keep their line breaks with Shiki, Prism and similar highlighters.
 - Page description, author, date, site name and language, when the page states them.
+- Office and EPUB files are refused when they expand past 50 MB (counted while decompressing).
 - `pagelamp watch` (changes since the last run, with a diff), `pagelamp map` (list a site's pages), `pagelamp shot` (full-page PNG).
 - Reads Word, PowerPoint, Excel, EPUB, JSON, CSV/TSV, RSS/Atom and XML as well as PDF; local files from the command line.
-- Decodes pages from their declared charset (GBK and others); removes cookie banners and skip links; GitHub file links read the raw file.
+- Decodes pages from their declared charset (GBK and others); removes cookie and consent banners (by id or class name) and skip links; GitHub file links read the raw file.
 - `pagelamp serve`: local HTTP API on 127.0.0.1.
-- Reads robots.txt, waits between requests to the same site, and stops at CAPTCHA, bot-check, 403 and 429 pages.
+- Reads robots.txt, waits between requests to the same site, and stops at CAPTCHA, bot-check, 401, 403 and 429 pages.
 - `--json` and the Python API list the same-site links on each page.
 - At most two browser pages at once; the browser closes after five idle minutes; the command calls `os.nice(10)` where supported.
-- Refuses localhost, private network and cloud metadata addresses unless `--allow-private` is given; checked at connect time for every redirect, for robots.txt and for browser subrequests.
+- Refuses localhost, private network and cloud metadata addresses unless `--allow-private` is given; plain requests and robots.txt are checked when they connect, redirects included; browser requests are checked before Chromium looks up the name. The 198.18.0.0/15 fake-IP range is refused unless `--allow-fake-ip` is given.

@@ -72,3 +72,18 @@ async def test_private_addresses_refused_by_default():
         assert r.status == 403 and (await r.json())["mode"] == "blocked"
     finally:
         await client.close()
+
+
+async def test_unicode_digits_and_site_inputs(site):
+    c = await _client()
+    try:
+        for name in ("max_chars", "timeout", "start"):
+            r = await c.get("/read", params={"url": f"{site}/article", name: "\u00b2"})
+            assert r.status == 400
+        assert (await c.get("/site", params={"url": "file:///etc/passwd"})).status == 400
+        assert (await c.get("/site", params={"url": f"{site}/docs/", "file": "bogus"})).status == 400
+        assert (await c.get("/site", params={"url": f"{site}/docs/", "max_pages": "500"})).status == 400
+        r = await c.get("/site", params={"url": f"{site}/docs/a", "max_pages": "3"})
+        assert r.status == 200 and "# " in await r.text()
+    finally:
+        await c.close()

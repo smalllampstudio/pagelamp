@@ -1,11 +1,12 @@
 """Read a whole docs site (or one section of it) and build llms.txt and llms-full.txt."""
 from __future__ import annotations
 
+import posixpath
 import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from .core import Page, Reader
+from .core import Page, Reader, _normalise
 
 SKIP_EXT = (".pdf", ".zip", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp4",
             ".mp3", ".css", ".js", ".json", ".xml", ".ico", ".dmg", ".exe", ".gz", ".txt")
@@ -36,8 +37,9 @@ def in_scope(url: str, scope: tuple[str, str]) -> bool:
         return False
     if p.path.lower().endswith(SKIP_EXT):
         return False
-    path = p.path if p.path.endswith("/") else p.path + "/"
-    return path.startswith(prefix)
+    path = posixpath.normpath(p.path or "/")
+    path = path if path.endswith("/") else path + "/"
+    return path.startswith(prefix) and ".." not in p.path.split("/")
 
 
 def build_llms_txt(site_name: str, start_url: str, pages: list[Page]) -> str:
@@ -63,25 +65,33 @@ async def sitemap_urls(reader: Reader, start: str) -> list[str]:
     """Page URLs listed in the site's sitemap.xml (one level of sitemap index followed)."""
     origin = "{0.scheme}://{0.netloc}".format(urlsplit(start))
     found: list[str] = []
-    todo, seen = [origin + "/sitemap.xml"], set()
-    while todo and len(seen) < 6 and len(found) < MAX_SITEMAP_URLS:
+    todo = [origin + "/sitemap.xml"]
+    seen = set(todo)
+    fetched = 0
+    while todo and fetched < 6 and len(found) < MAX_SITEMAP_URLS:
         url = todo.pop(0)
-        seen.add(url)
+        fetched += 1
         if reader.settings.respect_robots and not await reader.allowed_by_robots(url):
             continue
+        await reader._wait_turn(url)
         try:
             r, body = await reader._download(url, 15, max_bytes=10_000_000, retry=False)
         except Exception:
             continue
         if r.status_code >= 400:
             continue
-        for loc in _LOC.findall(body.decode("utf-8", "replace")):
-            loc = urljoin(url, loc.replace("&amp;", "&"))
+        for m in _LOC.finditer(body.decode("utf-8", "replace")):
+            loc = urljoin(url, m.group(1).replace("&amp;", "&"))
+            if "{0.scheme}://{0.netloc}".format(urlsplit(loc)) != origin:
+                continue  # sitemaps and pages on other sites are not followed
             if loc.lower().endswith(".xml") or "sitemap" in urlsplit(loc).path.lower():
                 if loc not in seen:
+                    seen.add(loc)
                     todo.append(loc)
             else:
                 found.append(loc)
+                if len(found) >= MAX_SITEMAP_URLS:
+                    break
     return found[:MAX_SITEMAP_URLS]
 
 
@@ -111,7 +121,7 @@ async def read_site(reader: Reader, start: str, max_pages: int = 50, *, batch: i
     """
     if max_pages < 1:
         raise ValueError("max_pages must be 1 or more")
-    start = canonical(start if "://" in start else "https://" + start)
+    start = canonical(_normalise(start))
     scope = scope_of(start)
     queue = [start]
     seen = {start}

@@ -10,4 +10,4 @@ Crawl4AI is licensed under the Apache License, Version 2.0.
 PageLamp uses trafilatura (https://github.com/adbar/trafilatura) by Adrien Barbaresi,
 licensed under the Apache License, Version 2.0, and pypdf (https://github.com/py-pdf/pypdf),
 licensed under the BSD 3-Clause License.
-It also uses mammoth (BSD 2-Clause), python-pptx (MIT) and openpyxl (MIT) to read Office files.
+It also uses mammoth (BSD 2-Clause), python-pptx (MIT) and openpyxl (MIT) to read Office files, and charset-normalizer (MIT) to guess page encodings.

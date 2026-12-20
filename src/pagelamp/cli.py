@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from . import __version__
-from .core import MODES, Reader, Settings
+from .core import MODES, Page, Reader, Settings, _normalise
 
 
 CREDIT = ("This product includes software developed by UncleCode (https://x.com/unclecode) "
@@ -43,6 +43,8 @@ def _port(text: str) -> int:
 def _settings(args) -> Settings:
     s = Settings(respect_robots=not args.ignore_robots, max_browser_pages=args.max_browser_pages,
                  allow_private_hosts=args.allow_private)
+    if args.allow_fake_ip:
+        s.allow_fake_ip = True
     if args.user_agent:
         s.user_agent = args.user_agent
     return s
@@ -58,10 +60,17 @@ async def _read(args) -> int:
                                          wait_for=args.wait_for) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
-            with open(path, "rb") as fh:
-                by_url[path] = await reader.read_bytes(fh.read(), os.path.abspath(path),
-                                                       raw=args.full_page, max_chars=args.max_chars,
-                                                       start=args.start)
+            try:
+                if os.path.getsize(path) > MAX_FILE_BYTES:
+                    raise ValueError(f"larger than {MAX_FILE_BYTES // 1_000_000} MB")
+                data = await asyncio.to_thread(_read_file, path)
+            except (OSError, ValueError) as e:
+                by_url[path] = Page(url=path, ok=False, mode="file",
+                                    error=f"could not open the file: {getattr(e, 'strerror', None) or e}")
+                continue
+            by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
+                                                   raw=args.full_page, max_chars=args.max_chars,
+                                                   start=args.start)
         pages = [by_url[u] for u in args.urls]
     failed = 0
     parts = []
@@ -110,8 +119,13 @@ async def _site(args) -> int:
     if not result.pages:
         print("pagelamp: no page could be read", file=sys.stderr)
         return 1
-    (out / "llms.txt").write_text(result.llms_txt, encoding="utf-8")
-    (out / "llms-full.txt").write_text(result.llms_full_txt, encoding="utf-8")
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "llms.txt").write_text(result.llms_txt, encoding="utf-8")
+        (out / "llms-full.txt").write_text(result.llms_full_txt, encoding="utf-8")
+    except OSError as e:
+        print(f"pagelamp: could not write to {out}: {e.strerror or e}", file=sys.stderr)
+        return 1
     print(f"Read {len(result.pages)} pages ({len(result.failed)} failed). "
           f"Wrote {out / 'llms.txt'} and {out / 'llms-full.txt'}.", file=sys.stderr)
     return 0
@@ -137,7 +151,11 @@ async def _map(args) -> int:
     from .site import canonical, in_scope, scope_of, sitemap_urls
 
     async with Reader(_settings(args)) as reader:
-        start = canonical(args.url if "://" in args.url else "https://" + args.url)
+        try:
+            start = canonical(_normalise(args.url))
+        except ValueError as e:
+            print(f"pagelamp: {e}", file=sys.stderr)
+            return 2
         scope = scope_of(start)
         found = {canonical(u): None for u in await sitemap_urls(reader, start)}
         page = await reader.read(start, max_chars=1000)
@@ -186,6 +204,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="skip the robots.txt check (only for sites you run)")
     common.add_argument("--allow-private", action="store_true",
                         help="allow localhost and private network addresses (off by default)")
+    common.add_argument("--allow-fake-ip", action="store_true",
+                        help="read through a proxy app in fake-IP mode (Clash, Surge); "
+                             "the proxy then decides where each name goes")
     common.add_argument("--max-browser-pages", type=_positive, default=2,
                         help="browser pages open at once (default 2)")
     common.add_argument("--user-agent", help="send this User-Agent instead of the default")
@@ -237,8 +258,21 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+MAX_FILE_BYTES = 25_000_000
+_FILE_EXT = (".pdf", ".docx", ".pptx", ".xlsx", ".xlsm", ".epub", ".json", ".csv", ".tsv", ".md",
+             ".markdown", ".txt", ".rss", ".atom", ".xml", ".html", ".htm", ".xhtml")
+
+
+def _read_file(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
 def _is_local_file(arg: str) -> bool:
-    return "://" not in arg and os.path.isfile(arg)
+    """A path to a file, not a bare domain that happens to match a file in this folder."""
+    if "://" in arg or not os.path.isfile(arg):
+        return False
+    return os.sep in arg or arg.lower().endswith(_FILE_EXT)
 
 
 def _looks_like_url(arg: str) -> bool:
@@ -254,7 +288,7 @@ def main(argv: list[str] | None = None) -> None:
         argv.insert(0, "read")
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.command == "read" and args.timeout > 300:
+    if args.command in ("read", "shot") and args.timeout > 300:
         parser.error("--timeout must be 300 seconds or less")
     if args.command == "read" and args.start < 0:
         parser.error("--start must be 0 or more")

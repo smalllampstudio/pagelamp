@@ -21,8 +21,14 @@ same Mac that renders video and runs app tests, so it is written to stay out of 
   waits a second between requests to the same site and names itself in the User-Agent.
 - If a site shows a CAPTCHA or a "checking your browser" page, or refuses the request
   (403, 429), PageLamp stops and tells you. It does not try to get past those checks.
-- It does not fetch localhost, private network or cloud metadata addresses unless you pass
-  `--allow-private`, so an agent or a web request cannot use it to reach your own machine.
+- It refuses localhost, private network and cloud metadata addresses unless you pass
+  `--allow-private`. Plain requests are checked when they connect, redirects included. Browser
+  mode checks each request before Chromium looks up the name, so it cannot stop DNS rebinding;
+  run hosted copies in a container without access to private networks.
+- If you use a proxy app in fake-IP mode (Clash, Surge, sing-box), every name resolves to
+  198.18.x.x and PageLamp refuses it until you pass `--allow-fake-ip` (or set
+  `PAGELAMP_ALLOW_FAKE_IP=1`). With that on, the proxy decides where a name goes, so a name that
+  points at a private address is no longer caught.
 - PDFs are read as text.
 - You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a
   small HTTP API on localhost.
@@ -43,8 +49,7 @@ Python 3.10+ · tested on macOS · Apache-2.0
 | Pages stay on your machine | Yes | No | No |
 | Search the web, LLM extraction | No, your assistant does this | Yes | Search only |
 
-Prices and limits checked 2026-12-20 on each service's pricing page. If you would rather not run
-it yourself, the same reader runs on Apify for $1 per 1,000 pages ($2 when a page needs a browser).
+Prices and limits checked 2026-12-20 on each service's pricing page.
 
 ## What it reads
 
@@ -52,14 +57,15 @@ it yourself, the same reader runs on Apify for $1 per 1,000 pages ($2 when a pag
 |---|---|
 | Articles, blogs, news | The article only, without menus or sidebars (F1 0.955 on the Zyte benchmark, see below) |
 | Docs sites | The site's own Markdown when it offers it; code blocks keep their line breaks |
-| Pages built with JavaScript | Headless Chromium, only when the plain request comes back empty |
+| Pages built with JavaScript | Headless Chromium, only when the plain request comes back empty or under 400 characters |
 | PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, slide notes |
 | JSON, CSV/TSV, RSS/Atom feeds, XML, Markdown, plain text | Pretty JSON, Markdown tables, a list of feed items |
 | GitHub file links | The raw file instead of the GitHub page around it |
-| Local files | `pagelamp report.docx` works the same way (command line only) |
+| Local files | `pagelamp report.docx` (command line only, up to 25 MB) |
 
 Pages in GBK, Shift_JIS and other encodings are decoded from the page's own charset. Cookie
-banners and "Skip to content" links are removed.
+and consent banners (elements whose id or class names such a banner, under 3,000 characters)
+and "Skip to content" links are removed, except with `--full-page` or `--selector`.
 
 ## Install
 
@@ -98,8 +104,9 @@ line breaks even when a syntax highlighter puts every line in its own element.
 same folder, up to `--max-pages` (default 50), and writes `llms.txt` (a linked index) and
 `llms-full.txt` (every page's text) to the current folder or `--out`.
 
-`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `pdf`, `text`,
-`robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links`
+`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `pdf`, `docx`,
+`pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`,
+`blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links`
 (links to other pages on the same site), `description`, `author`, `published`, `site_name`,
 `language`, `start`, `total_chars` and `next_start`. The dates and names come only from what
 the page states in its markup.
@@ -132,7 +139,7 @@ It adds three tools:
 | `read_pages(urls, mode, max_chars_each)` | Up to 10 pages in one call, 15,000 characters each by default. |
 | `list_site_pages(url, max_pages)` | The pages of a docs site or section, with titles, so the assistant can pick one to read. |
 
-When a page is refused (robots.txt, a CAPTCHA, a rate limit), the tool says so in plain words, so
+When a page is refused (robots.txt, a private address, a CAPTCHA, 401, 403 or 429), the tool says so in plain words, so
 the assistant moves on to another source instead of retrying.
 
 ## Local HTTP API
@@ -150,7 +157,7 @@ curl -X POST http://127.0.0.1:8787/read -H 'Content-Type: application/json' \
 (`&file=llms-full.txt` for the full text).
 It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the
 private-address rule refused it, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the
-browser is open. It listens on 127.0.0.1 and answers only requests addressed to localhost. Put it behind your own authentication before
+browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before
 you expose it anywhere else.
 
 ## Python
@@ -215,7 +222,7 @@ pagelamp setup
 pytest
 ```
 
-The tests serve their own pages from localhost and never touch the internet. Tests that need the
+The tests serve their own pages from localhost; the only outside lookup is DNS for `no-such-host.invalid`. Tests that need the
 browser are skipped when it is not installed.
 
 ## Support the project

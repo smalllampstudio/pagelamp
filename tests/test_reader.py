@@ -242,7 +242,7 @@ async def test_redirect_and_robots_redirect_to_private_never_connect(monkeypatch
     port = tcp._server.sockets[0].getsockname()[1]
 
     # Pretend 127.0.0.1 is a public address so the local server stands in for a website.
-    monkeypatch.setattr(core, "is_private_ip", lambda a: a != "127.0.0.1")
+    monkeypatch.setattr(core, "is_private_ip", lambda a, fake_ip_ok=False: a != "127.0.0.1")
     connected = []
     original = httpcore.AnyIOBackend.connect_tcp
 
@@ -274,7 +274,8 @@ async def test_browser_guard_rules(monkeypatch):
     assert not await request_allowed("file:///etc/passwd")
     assert await request_allowed("data:text/plain,hi")
     assert await request_allowed("https://93.184.215.14/")
-    assert await request_allowed("https://198.18.2.21/")  # proxy "fake IP" range
+    assert not await request_allowed("https://198.18.2.21/")  # proxy "fake IP" range: opt-in only
+    assert await request_allowed("https://198.18.2.21/", fake_ip_ok=True)
 
 
 async def test_bad_addresses_and_limits(site):
@@ -440,3 +441,75 @@ def test_long_single_page_document_is_kept_whole():
             f"<div id='comments'>{'<p>' + 'A reader comment here. ' * 50 + '</p>' * 1}" * 40 + "</div></body></html>")
     assert not long_document_share(news, "Story text. " * 300)
     assert choose_content("tiny", "pruned " * 10, "raw " * 100, True, long_doc=True).startswith("raw")
+
+
+def test_cut_marker_inside_the_page_does_not_confuse_paging():
+    from pagelamp.core import Page, _cut
+    text = "intro\n\n[... cut at 10 characters]\n" + "line of text\n" * 50
+    page = Page(url="u", ok=True, markdown=text, total_chars=len(text))
+    first = _cut(page, 0, 100)
+    assert first.next_start > 40
+    assert text.startswith(first.markdown.split("\n\n[... cut at 100 characters;")[0])
+
+
+def test_consent_removal_keeps_real_content():
+    from pagelamp.core import drop_consent_banners
+    html = ("<html><body><section id='cookie-policy'><h2>Cookie Policy</h2><p>Details</p></section>"
+            "<section class='trusted-partners'><p>Acme Corp</p></section>"
+            "<div id='onetrust-consent-sdk'><p>We use cookies</p></div></body></html>")
+    out = drop_consent_banners(html)
+    assert "Cookie Policy" in out and "Acme Corp" in out and "We use cookies" not in out
+
+
+def test_scope_and_github_raw():
+    from pagelamp.core import github_raw_url
+    from pagelamp.site import in_scope
+    assert not in_scope("https://x.com/docs/a/../../secret", ("x.com", "/docs/"))
+    assert in_scope("https://x.com/docs/a/b", ("x.com", "/docs/"))
+    assert github_raw_url("https://github.com/o/r/blob/main/README.md#x") == \
+        "https://raw.githubusercontent.com/o/r/main/README.md"
+    assert github_raw_url("https://github.com/o/r/blob/main/logo.png") is None
+    assert github_raw_url("https://github.com/o/r") is None
+
+
+async def test_watch_fetches_afresh_on_a_shared_reader(site, tmp_path):
+    from pagelamp.watch import check
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:  # cache on
+        await check(r, [f"{site}/counter"], tmp_path)
+        second = await check(r, [f"{site}/counter"], tmp_path)
+        assert r.settings.cache_seconds == 600
+    assert second[0].status == "changed"
+
+
+async def test_sitemap_stays_on_site_and_skips_duplicates(site, monkeypatch):
+    from pagelamp import site as site_mod
+    calls = []
+
+    async def fake_download(url, timeout, max_bytes=None, retry=True):
+        calls.append(url)
+
+        class R:
+            status_code = 200
+        if url.endswith("/sitemap.xml"):
+            body = (f"<urlset><loc>{site}/sub.xml</loc><loc>{site}/sub.xml</loc>"
+                    f"<loc>https://other.example/sitemap.xml</loc><loc>{site}/docs/a</loc></urlset>")
+        else:
+            body = f"<urlset><loc>{site}/docs/b</loc><loc>https://other.example/page</loc></urlset>"
+        return R(), body.encode()
+
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0, respect_robots=False)) as r:
+        monkeypatch.setattr(r, "_download", fake_download)
+        urls = await site_mod.sitemap_urls(r, f"{site}/docs/")
+    assert calls == [f"{site}/sitemap.xml", f"{site}/sub.xml"]
+    assert urls == [f"{site}/docs/a", f"{site}/docs/b"]
+
+
+async def test_fake_ip_range_is_blocked_unless_asked(monkeypatch):
+    from pagelamp import core
+
+    async def fake_resolve(host, port=None):
+        return ["198.18.0.7"]
+    monkeypatch.setattr(core, "_resolve", fake_resolve)
+    async with Reader(Settings(per_host_delay=0, respect_robots=False)) as r:
+        page = await r.read("https://example.com/")
+    assert not page.ok and "--allow-fake-ip" in page.error

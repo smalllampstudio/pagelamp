@@ -135,7 +135,7 @@ def test_feed_parser_does_not_expand_entities():
 def test_encodings():
     gbk = "<html><head><meta charset='gbk'></head><body>番茄工作法</body></html>".encode("gbk")
     assert "番茄工作法" in decode(gbk)
-    assert "番茄工作法" in decode("番茄工作法".encode("gb18030"), "gb2312") or True
+    assert "番茄工作法" in decode("番茄工作法".encode("gb18030"), "gb2312")
     assert decode("café".encode("latin-1"), "iso-8859-1") == "café"
 
 
@@ -159,6 +159,49 @@ async def test_end_to_end_docx_and_gbk(site):
 def test_zip_bomb_is_refused():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("word/document.xml", b"0" * 210_000_000)
+        z.writestr("word/document.xml", b"0" * 60_000_000)
     with pytest.raises(ValueError):
         convert("docx", buf.getvalue())
+
+
+def test_zip_bomb_with_lying_headers_is_refused():
+    import struct
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("word/document.xml", b"0" * 60_000_000)
+    data = bytearray(buf.getvalue())
+    # Claim the member is 100 bytes, in both the local and the central header.
+    for sig, off in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+        i = data.find(sig)
+        struct.pack_into("<I", data, i + off, 100)
+    with pytest.raises(Exception):
+        convert("docx", bytes(data))
+
+
+def test_huge_mimetype_member_is_not_read_whole():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mimetype", b"0" * 60_000_000)
+    assert kind_of(buf.getvalue(), "", "https://x.test/b") == "binary"
+
+
+def test_office_xml_entities_are_not_read_from_disk():
+    d = make_docx("X")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(d)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for i in src.infolist():
+            data = src.read(i)
+            if i.filename == "word/document.xml":
+                data = data.replace(b'<?xml version="1.0"?>', b'<?xml version="1.0"?><!DOCTYPE w:document '
+                                    b'[<!ENTITY x SYSTEM "file:///etc/passwd">]>').replace(b">X<", b">&x;<")
+            dst.writestr(i, data)
+    try:
+        md, _ = convert("docx", buf.getvalue())
+    except Exception:
+        return
+    assert "root:" not in md
+
+
+def test_fences_survive_backticks():
+    md = convert("json", b'{"a": "```"}')[0]
+    assert md.startswith("````json") and md.endswith("````")

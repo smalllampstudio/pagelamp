@@ -72,6 +72,9 @@ CHALLENGE_HINTS = re.compile(
 _BLOCKED = "pagelamp: private network address"
 FAKE_IP_RANGE = ipaddress.ip_network("198.18.0.0/15")
 PRIVATE_ERROR = "this address (or a redirect from it) is on a private network; it is not allowed here"
+FAKE_IP_ERROR = ("this name resolves to 198.18.x.x, which is what proxy apps in fake-IP mode "
+                 "(Clash, Surge, sing-box) return; start PageLamp with --allow-fake-ip "
+                 "(or PAGELAMP_ALLOW_FAKE_IP=1) to read through the proxy")
 JS_SHELL_HINTS = re.compile(r"enable javascript|please turn on javascript|requires javascript", re.I)
 
 
@@ -110,6 +113,10 @@ class Settings:
     # Off by default: an AI agent or a web request choosing the URL must not be able
     # to reach this machine, the local network or cloud metadata addresses.
     allow_private_hosts: bool = False
+    # Proxy apps in "fake IP" mode (Clash, Surge, sing-box) answer every DNS query with
+    # 198.18.x.x. Turn this on to read pages through such a proxy; the proxy then decides
+    # where a name goes, so a name that points at a private address is no longer caught.
+    allow_fake_ip: bool = field(default_factory=lambda: os.environ.get("PAGELAMP_ALLOW_FAKE_IP") == "1")
     user_agent: str = USER_AGENT
     cache_seconds: int = 600  # a page read again within this time comes from memory; 0 = off
 
@@ -277,16 +284,19 @@ def same_site_links(html: str, base_url: str) -> list[str]:
     return list(out)
 
 
-def is_private_ip(addr: str) -> bool:
-    """True for loopback, private, link-local, shared, reserved and multicast addresses."""
+def is_private_ip(addr: str, fake_ip_ok: bool = False) -> bool:
+    """True for loopback, private, link-local, shared, reserved and multicast addresses.
+
+    198.18.0.0/15 counts as private too, unless fake_ip_ok is set (see Settings.allow_fake_ip).
+    """
     ip = ipaddress.ip_address(addr.split("%")[0])
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped is not None:
         ip = mapped
-    if ip in FAKE_IP_RANGE:
+    if ip in FAKE_IP_RANGE and fake_ip_ok:
         # Proxy apps in "fake IP" mode (Clash, Surge, sing-box) answer every DNS query
-        # with an address from this benchmarking range and route by name. It is not a
-        # real network, so treat it as public; the proxy decides where traffic goes.
+        # with an address from this range and route by name. Only allowed on request,
+        # because the proxy then decides where traffic goes, private addresses included.
         return False
     return not ip.is_global or ip.is_multicast
 
@@ -296,13 +306,22 @@ async def _resolve(host: str, port: int | None = None) -> list[str]:
     return list(dict.fromkeys(info[4][0] for info in infos))
 
 
-async def is_private_host(url: str) -> bool:
+async def is_private_host(url: str, fake_ip_ok: bool = False) -> bool:
     """True if the URL points at this machine or a private network, or does not resolve."""
     try:
         addrs = await _resolve(urlsplit(url).hostname or "")
     except (OSError, UnicodeError):
         return True
-    return not addrs or any(is_private_ip(a) for a in addrs)
+    return not addrs or any(is_private_ip(a, fake_ip_ok) for a in addrs)
+
+
+async def only_fake_ips(url: str) -> bool:
+    """True when every address of the host is in the proxy fake-IP range."""
+    try:
+        addrs = await _resolve(urlsplit(url).hostname or "")
+    except (OSError, UnicodeError):
+        return False
+    return bool(addrs) and all(ipaddress.ip_address(a.split("%")[0]) in FAKE_IP_RANGE for a in addrs)
 
 
 class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
@@ -314,8 +333,9 @@ class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
     send the request to a private address.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, fake_ip_ok: bool = False) -> None:
         self._inner = httpcore.AnyIOBackend()
+        self._fake_ip_ok = fake_ip_ok
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
         try:
@@ -324,7 +344,7 @@ class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
             raise httpcore.ConnectError(f"could not find the host {host}") from e
         if not addrs:
             raise httpcore.ConnectError(f"could not find the host {host}")
-        if any(is_private_ip(a) for a in addrs):
+        if any(is_private_ip(a, self._fake_ip_ok) for a in addrs):
             raise httpcore.ConnectError(_BLOCKED)
         last: Exception | None = None
         for addr in addrs:
@@ -343,7 +363,7 @@ class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
-async def request_allowed(url: str) -> bool:
+async def request_allowed(url: str, fake_ip_ok: bool = False) -> bool:
     """For the browser: may a page load this URL (itself, a redirect or a subresource)?"""
     parts = urlsplit(url)
     if parts.scheme in ("data", "blob", "about"):
@@ -353,10 +373,10 @@ async def request_allowed(url: str) -> bool:
     host = parts.hostname or ""
     try:
         ipaddress.ip_address(host)
-        return not is_private_ip(host)
+        return not is_private_ip(host, fake_ip_ok)
     except ValueError:
         pass
-    return not await is_private_host(url)
+    return not await is_private_host(url, fake_ip_ok)
 
 
 class _Blocked(Exception):
@@ -417,7 +437,21 @@ def tidy_markdown(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-_CONSENT = re.compile(r"cookie|consent|gdpr|onetrust|cc-banner|cc-window|truste", re.I)
+_CONSENT = re.compile(r"cookie|consent|gdpr|onetrust|cookiebot|cc-window", re.I)
+# The element's own id/class must name a banner: "cookie-banner", "consent-notice",
+# "onetrust-consent-sdk", "CybotCookiebotDialog", "gdpr-popup". A "cookie-policy" section
+# or a "trusted-partners" list does not match.
+_CONSENT_MARKER = re.compile(
+    r"(?:^|[\s_-])(?:cookie|cookies|consent|gdpr)[\s_-]?"
+    r"(?:banner|notice|bar|popup|pop-up|dialog|modal|overlay|wall|message|prompt|sdk|container)"
+    r"(?:$|[\s_-])|onetrust|cookiebot|cc-window|cookieconsent", re.I)
+
+
+def _prepare_html(html: str, keep_all: bool) -> tuple[str, str]:
+    """(html without consent banners, the same with code lines fixed). Runs in a thread."""
+    if not keep_all:
+        html = drop_consent_banners(html)
+    return html, _fix_code_lines(html)
 
 
 def drop_consent_banners(html: str) -> str:
@@ -436,7 +470,8 @@ def drop_consent_banners(html: str) -> str:
             continue
         marker = " ".join(filter(None, (el.get("id"), el.get("class"), el.get("aria-label"),
                                         el.get("data-module"))))
-        if marker and _CONSENT.search(marker) and len(el.text_content()) < 3000:
+        if marker and _CONSENT_MARKER.search(marker) and len(el.text_content()) < 3000 \
+                and not el.xpath(".//h1|.//article|.//main"):
             parent = el.getparent()
             if parent is not None:
                 parent.remove(el)
@@ -541,7 +576,8 @@ def long_document_share(html: str, article_md: str) -> bool:
     total = len(" ".join(doc.text_content().split()))
     if total < 30_000 or len(article_md) > 0.15 * total:
         return False
-    for el in doc.xpath("//main|//article|//*[@role='main']|//*[@id='content']|//*[@class='content']"):
+    for el in doc.xpath("//main|//article|//*[@role='main']|//*[@id='content']"
+                          "|//*[contains(concat(' ', normalize-space(@class), ' '), ' content ')]"):
         if len(" ".join(el.text_content().split())) > 0.8 * total:
             return True
     return False
@@ -575,13 +611,17 @@ def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
     return fit_md
 
 
+def _cut_point(text: str, max_chars: int) -> int:
+    cut = text.rfind("\n", 0, max_chars)
+    return cut if cut > max_chars * 0.8 else max_chars
+
+
 def truncate(text: str, max_chars: int | None) -> tuple[str, bool]:
     if max_chars is not None and max_chars < 1:
         raise ValueError("max_chars must be 1 or more")
     if max_chars is None or len(text) <= max_chars:
         return text, False
-    cut = text.rfind("\n", 0, max_chars)
-    cut = cut if cut > max_chars * 0.8 else max_chars
+    cut = _cut_point(text, max_chars)
     return text[:cut].rstrip() + f"\n\n[... cut at {max_chars} characters]", True
 
 
@@ -601,13 +641,16 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
     if start and start >= len(full) and page.ok:
         return replace(page, markdown="", chars=0, start=start, total_chars=total,
                        truncated=False)
-    text, cut = truncate(piece, max_chars)
+    if max_chars is not None and max_chars < 1:
+        raise ValueError("max_chars must be 1 or more")
+    cut = max_chars is not None and len(piece) > max_chars
     nxt = None
+    text = piece
     if cut:
-        body = text.split("\n\n[... cut at")[0]
-        nxt = start + len(body)
-        text = body + (f"\n\n[... cut at {max_chars} characters; {total - nxt} more. "
-                       f"Continue with start={nxt}]")
+        end = _cut_point(piece, max_chars)
+        nxt = start + end
+        text = piece[:end].rstrip() + (f"\n\n[... cut at {max_chars} characters; {total - nxt} more. "
+                                       f"Continue with start={nxt}]")
     return replace(page, markdown=text, chars=len(text), start=start, total_chars=total,
                    truncated=cut, next_start=nxt)
 
@@ -687,7 +730,12 @@ class Reader:
                 )
                 self._browser = AsyncWebCrawler(config=cfg)
                 if not self.settings.allow_private_hosts:
-                    self._browser.crawler_strategy.set_hook("on_page_context_created", _guard_context)
+                    fake_ok = self.settings.allow_fake_ip
+
+                    async def guard(page, context=None, **kw):
+                        return await _guard_context(page, context, fake_ip_ok=fake_ok, **kw)
+
+                    self._browser.crawler_strategy.set_hook("on_page_context_created", guard)
                 await self._browser.start()
                 if self._reaper is None or self._reaper.done():
                     self._reaper = asyncio.create_task(self._close_when_idle())
@@ -785,7 +833,7 @@ class Reader:
             pool = getattr(transport, "_pool", None)
             if pool is None or not hasattr(pool, "_network_backend"):
                 raise RuntimeError("this httpx version cannot be limited to public addresses")
-            pool._network_backend = _PublicOnlyBackend()
+            pool._network_backend = _PublicOnlyBackend(self.settings.allow_fake_ip)
         return httpx.AsyncClient(
             transport=transport, follow_redirects=True, max_redirects=8,
             trust_env=not guarded,  # an environment proxy would hide the real destination
@@ -852,9 +900,11 @@ class Reader:
             page = await asyncio.to_thread(file_page, final, body, kind, _declared_charset(ctype))
             page.status = r.status_code
             return page
-        html = drop_consent_banners(decode(body, _declared_charset(ctype)))
+        html = decode(body, _declared_charset(ctype))
+        keep_all = want.raw or bool(want.selector)
+        html, fixed = await asyncio.to_thread(_prepare_html, html, keep_all)
         try:
-            res = await (await self._get_http()).arun("raw:" + _fix_code_lines(html), config=_run_config(timeout, browser=False, base_url=final,
+            res = await (await self._get_http()).arun("raw:" + fixed, config=_run_config(timeout, browser=False, base_url=final,
                                                                   want=want))
         except Exception as e:
             return Page(url=final, ok=False, mode="http", error=_short_error(e))
@@ -949,8 +999,12 @@ class Reader:
             url = _normalise(url)
         except ValueError as e:
             return Page(url=url, ok=False, mode="invalid", error=str(e))
-        if not self.settings.allow_private_hosts and await is_private_host(url):
-            return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
+        if not self.settings.allow_private_hosts and \
+                await is_private_host(url, self.settings.allow_fake_ip):
+            error = PRIVATE_ERROR
+            if not self.settings.allow_fake_ip and await only_fake_ips(url):
+                error = FAKE_IP_ERROR
+            return Page(url=url, ok=False, mode="blocked", error=error)
         if self.settings.respect_robots and not await self.allowed_by_robots(url):
             return Page(url=url, ok=False, mode="robots",
                         error="robots.txt asks automated readers not to fetch this page")
@@ -1007,7 +1061,8 @@ class Reader:
             url = _normalise(url)
         except ValueError as e:
             return None, str(e)
-        if not self.settings.allow_private_hosts and await is_private_host(url):
+        if not self.settings.allow_private_hosts and \
+                await is_private_host(url, self.settings.allow_fake_ip):
             return None, PRIVATE_ERROR
         if self.settings.respect_robots and not await self.allowed_by_robots(url):
             return None, "robots.txt asks automated readers not to fetch this page"
@@ -1038,9 +1093,9 @@ class Reader:
         label = name if "://" in name else "file://" + name
         kind = kind_of(data, "", label)
         if kind == "html":
-            html = drop_consent_banners(decode(data))
+            html, fixed = await asyncio.to_thread(_prepare_html, decode(data), raw)
             res = await (await self._get_http()).arun(
-                "raw:" + _fix_code_lines(html), config=_run_config(30, browser=False, want=Want(raw=raw)))
+                "raw:" + fixed, config=_run_config(30, browser=False, want=Want(raw=raw)))
             page = await asyncio.to_thread(self._to_page, res, "html", raw, label, html)
             page.links = []
             page.ok = bool(page.markdown)
@@ -1058,7 +1113,7 @@ class Reader:
         return [by_url[u] for u in urls]
 
 
-async def _guard_context(page, context=None, **_kw):
+async def _guard_context(page, context=None, fake_ip_ok: bool = False, **_kw):
     """Browser hook: abort any request (page, redirect, frame, script, fetch) to a private address.
 
     Chromium does its own DNS lookup after this check, so a name whose answer changes
@@ -1069,7 +1124,7 @@ async def _guard_context(page, context=None, **_kw):
         context._pagelamp_guarded = True
 
         async def handle(route):
-            if await request_allowed(route.request.url):
+            if await request_allowed(route.request.url, fake_ip_ok):
                 await route.continue_()
             else:
                 await route.abort("blockedbyclient")

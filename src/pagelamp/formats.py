@@ -67,7 +67,7 @@ def _zip_kind(body: bytes) -> str | None:
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as z:
             names = set(z.namelist())
-            if "mimetype" in names and z.read("mimetype").strip() == b"application/epub+zip":
+            if "mimetype" in names and _read_member(z, "mimetype", 200).strip() == b"application/epub+zip":
                 return "epub"
             if "word/document.xml" in names:
                 return "docx"
@@ -80,15 +80,37 @@ def _zip_kind(body: bytes) -> str | None:
     return None
 
 
-MAX_UNZIPPED = 200_000_000
+MAX_UNZIPPED = 50_000_000  # all members together, counted while decompressing
+MAX_MEMBER = 25_000_000
+MAX_MEMBERS = 5_000
+
+
+def _read_member(z: zipfile.ZipFile, name: str, limit: int) -> bytes:
+    with z.open(name) as fh:
+        return fh.read(limit)
 
 
 def _check_zip_size(body: bytes) -> None:
-    """Refuse archives that expand to more than MAX_UNZIPPED bytes (zip bombs)."""
+    """Refuse archives that expand past the limits (zip bombs).
+
+    The sizes in the zip headers can lie, so every member is decompressed here in
+    chunks and the real bytes are counted; reading stops as soon as a limit is passed.
+    """
+    total = 0
     with zipfile.ZipFile(io.BytesIO(body)) as z:
-        total = sum(i.file_size for i in z.infolist())
-        if total > MAX_UNZIPPED or len(z.infolist()) > 20_000:
-            raise ValueError("the file expands to more than 200 MB")
+        infos = z.infolist()
+        if len(infos) > MAX_MEMBERS:
+            raise ValueError("the file has too many parts")
+        for info in infos:
+            if info.is_dir():
+                continue
+            member = 0
+            with z.open(info) as fh:
+                while chunk := fh.read(1 << 20):
+                    member += len(chunk)
+                    total += len(chunk)
+                    if member > MAX_MEMBER or total > MAX_UNZIPPED:
+                        raise ValueError("the file expands to more than 50 MB")
 
 
 def _looks_like_text(body: bytes) -> bool:
@@ -147,7 +169,8 @@ def convert(kind: str, body: bytes, text_charset: str | None = None) -> tuple[st
     if kind == "feed":
         return _feed(body)
     if kind == "xml":
-        return "```xml\n" + text.strip() + "\n```", ""
+        fence = "`" * max(3, max((len(m) for m in re.findall(r"`+", text)), default=0) + 1)
+        return f"{fence}xml\n" + text.strip() + f"\n{fence}", ""
     return text.strip(), ""
 
 
@@ -175,7 +198,9 @@ def _json(text: str) -> str:
         data = json.loads(text)
     except ValueError as e:
         raise ValueError(f"the JSON could not be parsed: {e}") from None
-    return "```json\n" + json.dumps(data, indent=2, ensure_ascii=False) + "\n```"
+    out = json.dumps(data, indent=2, ensure_ascii=False)
+    fence = "`" * max(3, max((len(m) for m in re.findall(r"`+", out)), default=0) + 1)
+    return f"{fence}json\n{out}\n{fence}"
 
 
 def _csv(text: str, delimiter: str | None) -> str:
@@ -326,10 +351,15 @@ def _epub(body: bytes) -> tuple[str, str]:
 
     from .core import html_to_markdown
 
-    parser = ET.XMLParser(resolve_entities=False, no_network=True, recover=True)
+    from urllib.parse import unquote
+
+    parser = ET.XMLParser(resolve_entities=False, no_network=True, recover=True, huge_tree=False)
     with zipfile.ZipFile(io.BytesIO(body)) as z:
         container = ET.fromstring(z.read("META-INF/container.xml"), parser=parser)
-        opf_path = container.find(".//{*}rootfile").get("full-path")
+        rootfile = container.find(".//{*}rootfile")
+        if rootfile is None or not rootfile.get("full-path"):
+            raise ValueError("the EPUB has no table of contents")
+        opf_path = rootfile.get("full-path")
         opf = ET.fromstring(z.read(opf_path), parser=parser)
         base = posixpath.dirname(opf_path)
         title_el = opf.find(".//{http://purl.org/dc/elements/1.1/}title")
@@ -340,6 +370,7 @@ def _epub(body: bytes) -> tuple[str, str]:
             href = manifest.get(ref.get("idref"))
             if not href:
                 continue
+            href = unquote(href.split("#", 1)[0])
             try:
                 html = z.read(posixpath.normpath(posixpath.join(base, href))).decode("utf-8", "replace")
             except KeyError:
