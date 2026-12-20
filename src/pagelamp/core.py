@@ -86,6 +86,7 @@ class Settings:
     browser_idle_seconds: int = 300
     per_host_delay: float = 1.0  # seconds between two requests to the same site
     respect_robots: bool = True
+    allow_private_hosts: bool = True  # set False when strangers choose the URLs (hosted use)
     user_agent: str = USER_AGENT
 
 
@@ -160,6 +161,24 @@ def same_site_links(html: str, base_url: str) -> list[str]:
         if parts.scheme in ("http", "https") and parts.netloc == host:
             out[url] = None
     return list(out)
+
+
+async def is_private_host(url: str) -> bool:
+    """True if the URL points at this machine or a private network (or does not resolve)."""
+    import ipaddress
+    import socket
+
+    host = urlsplit(url).hostname or ""
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False  # let the fetch report the DNS error
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved \
+                or ip.is_multicast or ip.is_unspecified:
+            return True
+    return False
 
 
 def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
@@ -344,6 +363,9 @@ class Reader:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
         url = _normalise(url)
+        if not self.settings.allow_private_hosts and await is_private_host(url):
+            return Page(url=url, ok=False, mode="blocked",
+                        error="this address is on a private network; it is not allowed here")
         if self.settings.respect_robots and not await self.allowed_by_robots(url):
             return Page(url=url, ok=False, mode="robots",
                         error="robots.txt asks automated readers not to fetch this page")
@@ -367,6 +389,10 @@ class Reader:
         else:
             page = await self._fetch_browser(url, raw, timeout)
 
+        if not self.settings.allow_private_hosts and page.url and page.url != url \
+                and await is_private_host(page.url):
+            return Page(url=url, ok=False, mode="blocked",
+                        error="the page redirected to a private network address; not allowed here")
         if page.status == 429:
             return Page(url=url, ok=False, mode=page.mode, status=429,
                         error="the site says too many requests; wait before trying again")

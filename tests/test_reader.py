@@ -175,3 +175,9 @@ async def test_long_list_is_read_a_few_at_a_time(site):
         pages = await r.read_many([f"{site}/slow/{i}" for i in range(12)], timeout=5)
     assert all(p.ok for p in pages), [p.error for p in pages if not p.ok]
     assert peak <= 3
+
+
+async def test_private_addresses_can_be_refused(site):
+    async with Reader(Settings(per_host_delay=0, allow_private_hosts=False)) as r:
+        page = await r.read(f"{site}/article")
+    assert not page.ok and page.mode == "blocked"
