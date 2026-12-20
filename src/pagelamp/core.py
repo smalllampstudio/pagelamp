@@ -208,8 +208,8 @@ async def is_private_host(url: str) -> bool:
 def extract_main(html: str, url: str | None = None) -> str:
     """The page's main content as Markdown, found by trafilatura.
 
-    On the Zyte article-extraction benchmark this scores F1 0.96, against 0.74
-    for Crawl4AI's own pruning filter (see benchmarks/ in the repository).
+    On the Zyte article-extraction benchmark this scores F1 0.955, against 0.795
+    for Crawl4AI's own pruning filter (see benchmarks/RESULTS.md).
     """
     if not html.strip():
         return ""

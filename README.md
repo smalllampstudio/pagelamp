@@ -24,7 +24,7 @@ same Mac that renders video and runs app tests, so it is written to stay out of 
 - You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a
   small HTTP API on localhost.
 
-Python 3.10+ · tested on macOS · Apache-2.0
+Python 3.10+ · tested on macOS · Apache-2.0 · reads web pages and PDFs
 
 ## Install
 
@@ -122,16 +122,32 @@ solving, no fingerprint spoofing and no proxy rotation, and those will not be ad
 
 ## How it compares
 
-| | PageLamp | Hosted scraping APIs | Crawl4AI on its own |
-|---|---|---|---|
-| Cost per page | none | paid credits | none |
-| Runs on | your machine | their servers | your machine |
-| Opens a browser | only when the page needs JavaScript | n/a | yes, by default |
-| robots.txt | read by default | varies | off by default |
+On the [Zyte article-extraction benchmark](https://github.com/scrapinghub/article-extraction-benchmark)
+(181 real pages with hand-checked article text), PageLamp keeps the article and drops the rest
+about as well as the best open-source extractor, and far better than plain HTML-to-Markdown
+converters:
 
-PageLamp is a small layer on top of [Crawl4AI](https://github.com/unclecode/crawl4ai), which does
-the fetching and the HTML-to-Markdown work. If you need crawling across many pages, structured
-extraction or LLM-based filtering, use Crawl4AI directly.
+| Tool | F1 |
+|---|---|
+| trafilatura 2.0 | 0.958 |
+| **PageLamp** | **0.955** |
+| Readability.js (Firefox reader view) | 0.947 |
+| Crawl4AI's pruning filter | 0.795 |
+| MarkItDown | 0.665 |
+
+Details and the script to reproduce it: [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
+
+| | PageLamp | trafilatura | Crawl4AI | MarkItDown | Hosted APIs |
+|---|---|---|---|---|---|
+| Runs locally, free | yes | yes | yes | yes | no, paid credits |
+| Pages drawn by JavaScript | headless browser, only when needed | no | yes, browser by default | no | yes |
+| PDFs | yes | no | yes | yes | most |
+| MCP server | built in | no | via its own server | separate package | varies |
+| robots.txt and rate limits | on by default | n/a | off by default | n/a | varies |
+
+PageLamp is built on [trafilatura](https://github.com/adbar/trafilatura) (finding the article)
+and [Crawl4AI](https://github.com/unclecode/crawl4ai) (browser and HTML-to-Markdown). If you need
+large crawls, structured extraction or LLM-based filtering, use Crawl4AI directly.
 
 ## Development
 
