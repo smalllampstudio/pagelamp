@@ -21,6 +21,12 @@ from dataclasses import asdict, dataclass
 from urllib.parse import urlsplit
 
 os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
+try:  # some Python builds ship an outdated CA file; certifi's list is current
+    import certifi
+
+    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+except ImportError:
+    pass
 
 from crawl4ai import (  # noqa: E402
     AsyncWebCrawler,
@@ -270,7 +276,7 @@ class Reader:
         return Page(
             url=res.url, ok=bool(res.success), markdown=text, title=title, mode=mode,
             status=res.status_code, chars=len(text),
-            error=None if res.success else (res.error_message or "fetch failed")[:300],
+            error=None if res.success else _short_error(Exception(res.error_message or "fetch failed")),
         )
 
     async def _fetch_http(self, url: str, raw: bool, timeout: int) -> Page:

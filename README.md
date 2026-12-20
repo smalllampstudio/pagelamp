@@ -13,7 +13,7 @@ We built it for our own research after running out of hosted scraping credits. I
 same Mac that renders video and runs app tests, so it is written to stay out of the way.
 
 - Every page is first fetched with a plain HTTP
-  request. Headless Chromium starts only when that comes back empty because the page is drawn
+  request. Headless Chromium starts only when that comes back empty or nearly empty because the page is drawn
   by JavaScript. At most two browser pages run at once, and the browser closes after five idle
   minutes.
 - PageLamp lowers its own CPU priority, so renders, builds and tests come first.
