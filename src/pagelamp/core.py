@@ -196,6 +196,9 @@ _STATUS_IN_ERROR = re.compile(r"HTTP (\d{3})")
 def _short_error(e: Exception) -> str:
     """Crawl4AI errors carry a code listing; keep the line that says what happened."""
     text = str(e)
+    if "anti-bot" in text.lower():  # Crawl4AI's own wording, plus internal detection details
+        return ("the site asked for a human check (CAPTCHA or bot challenge); "
+                "PageLamp does not get around these")
     m = _STATUS_IN_ERROR.search(text)
     if m:
         return f"HTTP {m.group(1)}"

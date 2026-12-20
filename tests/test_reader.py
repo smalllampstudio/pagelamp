@@ -551,3 +551,9 @@ def test_wiki_section_headings_are_kept():
             "</div></body></html>")
     md = extract_main(html)
     assert "## Section 1" in md and "## Section 4" in md and "edit" not in md
+
+
+def test_anti_bot_error_is_plain():
+    from pagelamp.core import _short_error
+    msg = _short_error(Exception("Blocked by anti-bot protection: Structural: tiny page, scripts 12"))
+    assert msg.startswith("the site asked for a human check") and "Structural" not in msg
