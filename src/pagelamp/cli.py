@@ -53,7 +53,8 @@ def _settings(args) -> Settings:
 async def _read(args) -> int:
     async with Reader(_settings(args)) as reader:
         files = {u for u in args.urls if _is_local_file(u)}
-        web = [u for u in args.urls if u not in files]
+        missing = {u for u in args.urls if u not in files and _looks_like_missing_file(u)}
+        web = [u for u in args.urls if u not in files and u not in missing]
         fetched = await reader.read_many(web, mode=args.mode, raw=args.full_page,
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
@@ -71,6 +72,8 @@ async def _read(args) -> int:
             by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
                                                    raw=args.full_page, max_chars=args.max_chars,
                                                    start=args.start)
+        for path in missing:
+            by_url[path] = Page(url=path, ok=False, mode="file", error="there is no such file")
         pages = [by_url[u] for u in args.urls]
     failed = 0
     parts = []
@@ -81,14 +84,18 @@ async def _read(args) -> int:
         if args.json:
             parts.append(json.dumps(p.to_dict(), ensure_ascii=False))
         elif p.ok:
-            head = f"<!-- {p.url} · {p.mode} · {p.chars} chars -->\n"
-            parts.append(head + (f"# {p.title}\n\n" if p.title else "") + p.markdown)
+            head = f"<!-- {p.url} · {p.mode} · {p.total_chars or p.chars} chars -->\n"
+            first = p.markdown.lstrip().split("\n", 1)[0]
+            show_title = p.title and not first.startswith("# ")
+            parts.append(head + (f"# {p.title}\n\n" if show_title else "") + p.markdown)
     text = ("\n" if args.json else "\n\n---\n\n").join(parts)
     if args.output:
         if failed == len(pages) and not args.json:
             print(f"pagelamp: nothing was read; {args.output} was left as it was", file=sys.stderr)
             return 1
         try:
+            parent = os.path.dirname(os.path.abspath(args.output))
+            os.makedirs(parent, exist_ok=True)
             with open(args.output, "w", encoding="utf-8") as fh:
                 fh.write(text + "\n")
         except OSError as e:
@@ -105,8 +112,8 @@ async def _site(args) -> int:
     from .site import read_site
 
     out = Path(args.out)
-    if not out.is_dir():
-        print(f"pagelamp: {out} is not a folder", file=sys.stderr)
+    if out.exists() and not out.is_dir():
+        print(f"pagelamp: {out} is a file, not a folder", file=sys.stderr)
         return 1
 
     def progress(page) -> None:
@@ -194,7 +201,8 @@ def _setup() -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="pagelamp",
-        description="Read web pages as clean Markdown, locally.",
+        description="Read web pages as clean Markdown, locally. "
+                    "Shortcut: `pagelamp URL [URL ...]` is the same as `pagelamp read URL ...`.",
         epilog=CREDIT,
     )
     p.add_argument("--version", action="version", version=f"pagelamp {__version__}")
@@ -277,6 +285,13 @@ def _is_local_file(arg: str) -> bool:
     if "://" in arg or not os.path.isfile(arg):
         return False
     return os.sep in arg or arg.lower().endswith(_FILE_EXT)
+
+
+def _looks_like_missing_file(arg: str) -> bool:
+    """'notes.html' or './x.pdf' that is not on disk: a mistyped file, not a web address."""
+    if "://" in arg:
+        return False
+    return arg.startswith((".", "/", "~")) or arg.lower().endswith(_FILE_EXT)
 
 
 def _looks_like_url(arg: str) -> bool:

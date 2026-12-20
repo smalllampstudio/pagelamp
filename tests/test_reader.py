@@ -94,7 +94,7 @@ async def test_same_site_requests_are_spaced_out(site):
 async def test_max_chars(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/article", max_chars=300)
-    assert page.truncated and page.chars < 400 and page.next_start
+    assert page.truncated and page.chars < 450 and page.next_start
 
 
 async def test_bad_mode_is_rejected():

@@ -86,13 +86,17 @@ pagelamp URL --json                               # one JSON object per page
 pagelamp URL --max-chars 20000                    # cut long pages to fit a prompt
 pagelamp URL --full-page                          # keep menus, footers and sidebars
 pagelamp URL --mode browser                       # always render JavaScript
+pagelamp URL --mode browser --wait-for ".prices"  # wait for this element before reading
 pagelamp URL --mode http                          # never open a browser
 pagelamp URL --selector "#pricing"                # only this part of the page
 pagelamp URL --max-chars 20000 --start 20000      # the second piece of a long page
 pagelamp site https://docs.example.com/guide/     # a docs section -> llms.txt + llms-full.txt
+                                                  #   (--no-sitemap: follow links only)
 pagelamp slides.pptx data.xlsx                    # local files work too
 pagelamp map https://docs.example.com/            # list a site's pages without reading them
+                                                  #   (--whole-site: not only that folder)
 pagelamp watch https://example.com/pricing        # what changed since the last run, as a diff
+                                                  #   (copies kept in ./.pagelamp-watch, or --store)
 pagelamp shot https://example.com -o page.png     # full-page screenshot
 ```
 
@@ -104,7 +108,7 @@ line breaks even when a syntax highlighter puts every line in its own element.
 same folder, up to `--max-pages` (default 50), and writes `llms.txt` (a linked index) and
 `llms-full.txt` (every page's text) to the current folder or `--out`.
 
-`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `pdf`, `docx`,
+`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`,
 `pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`,
 `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links`
 (links to other pages on the same site), `description`, `author`, `published`, `site_name`,

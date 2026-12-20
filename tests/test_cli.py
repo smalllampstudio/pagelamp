@@ -38,8 +38,9 @@ def test_missing_output_folder_is_a_short_error(tmp_path, capsys, monkeypatch):
         return [Page(url=u, ok=True, markdown="text", chars=4) for u in urls]
 
     monkeypatch.setattr(Reader, "read_many", fake)
+    (tmp_path / "afile").write_text("x")
     with pytest.raises(SystemExit) as e:
-        main(["read", "example.com", "-o", str(tmp_path / "no" / "out.md")])
+        main(["read", "example.com", "-o", str(tmp_path / "afile" / "out.md")])
     assert e.value.code == 1
     assert "could not write" in capsys.readouterr().err
 
@@ -59,3 +60,18 @@ def test_local_files_are_read(tmp_path, capsys):
     out = capsys.readouterr().out
     assert e.value.code == 0
     assert "| Pro | 9.99 |" in out and "Words on a saved page" in out
+
+
+def test_output_folders_are_created_and_missing_files_are_named(tmp_path, capsys, monkeypatch):
+    from pagelamp.core import Page, Reader
+
+    async def fake(self, urls, **kw):
+        return [Page(url=u, ok=True, markdown="text", chars=4) for u in urls]
+
+    monkeypatch.setattr(Reader, "read_many", fake)
+    with pytest.raises(SystemExit) as e:
+        main(["read", "example.com", "-o", str(tmp_path / "new" / "out.md")])
+    assert e.value.code == 0 and (tmp_path / "new" / "out.md").exists()
+    with pytest.raises(SystemExit) as e:
+        main(["read", "nothere.html"])
+    assert e.value.code == 1 and "no such file" in capsys.readouterr().err

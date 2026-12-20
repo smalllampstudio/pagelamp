@@ -149,5 +149,14 @@ def serve(host: str = "127.0.0.1", port: int = 8787, settings: Settings | None =
         print(f"pagelamp: listening on {host}, which other machines can reach. "
               "There is no login; anyone who can connect can make this machine fetch pages.",
               file=sys.stderr)
+    import socket
+
+    with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as probe:
+        try:
+            probe.bind((host, port))
+        except OSError as e:
+            print(f"pagelamp: cannot listen on {host}:{port} ({e.strerror or e}); "
+                  f"try another port with --port", file=sys.stderr)
+            sys.exit(1)
     print(f"PageLamp listening on http://{host}:{port}  (GET /read?url=...)")
     web.run_app(build_app(settings, allowed), host=host, port=port, print=None)

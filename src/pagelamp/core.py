@@ -75,6 +75,7 @@ PRIVATE_ERROR = "this address (or a redirect from it) is on a private network; i
 FAKE_IP_ERROR = ("this name resolves to 198.18.x.x, which is what proxy apps in fake-IP mode "
                  "(Clash, Surge, sing-box) return; start PageLamp with --allow-fake-ip "
                  "(or PAGELAMP_ALLOW_FAKE_IP=1) to read through the proxy")
+HTML_ACCEPT = "text/html;q=0.9,application/xhtml+xml;q=0.9,application/pdf;q=0.8,*/*;q=0.5"
 JS_SHELL_HINTS = re.compile(r"enable javascript|please turn on javascript|requires javascript", re.I)
 
 
@@ -138,8 +139,13 @@ def _normalise(url: str) -> str:
         if "://" in url or (scheme and scheme.group(1).lower() in _OTHER_SCHEMES):
             raise ValueError("only http:// and https:// addresses can be read")
         url = "https://" + url
-    if not urlsplit(url).hostname:
+    parts = urlsplit(url)
+    if not parts.hostname:
         raise ValueError("this is not a web address")
+    try:
+        parts.port
+    except ValueError:
+        raise ValueError("the port number in this address is not valid") from None
     return url
 
 
@@ -313,6 +319,13 @@ async def is_private_host(url: str, fake_ip_ok: bool = False) -> bool:
     except (OSError, UnicodeError):
         return True
     return not addrs or any(is_private_ip(a, fake_ip_ok) for a in addrs)
+
+
+async def _resolves(url: str) -> bool:
+    try:
+        return bool(await _resolve(urlsplit(url).hostname or ""))
+    except (OSError, UnicodeError):
+        return False
 
 
 async def only_fake_ips(url: str) -> bool:
@@ -644,8 +657,9 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
     total = page.total_chars or len(full)
     piece = full[start:] if start else full
     if start and start >= len(full) and page.ok:
-        return replace(page, markdown="", chars=0, start=start, total_chars=total,
-                       truncated=False)
+        return replace(page, ok=False, markdown="", chars=0, start=start, total_chars=total,
+                       truncated=False,
+                       error=f"start={start} is past the end of the page ({len(full)} characters)")
     if max_chars is not None and max_chars < 1:
         raise ValueError("max_chars must be 1 or more")
     cut = max_chars is not None and len(piece) > max_chars
@@ -655,7 +669,7 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
         end = _cut_point(piece, max_chars)
         nxt = start + end
         text = piece[:end].rstrip() + (f"\n\n[... cut at {max_chars} characters; {total - nxt} more. "
-                                       f"Continue with start={nxt}]")
+                                       f"Continue with start={nxt}, or --start {nxt} on the command line]")
     return replace(page, markdown=text, chars=len(text), start=start, total_chars=total,
                    truncated=cut, next_start=nxt)
 
@@ -844,20 +858,20 @@ class Reader:
             trust_env=not guarded,  # an environment proxy would hide the real destination
             headers={"User-Agent": self.settings.user_agent,
                      # Sites that can serve Markdown (many docs sites do) send it instead of HTML.
-                     "Accept": "text/markdown,text/html;q=0.9,application/xhtml+xml;q=0.9,"
-                               "application/pdf;q=0.8,*/*;q=0.5",
+                     "Accept": "text/markdown," + HTML_ACCEPT,
                      "Accept-Language": "en-US,en;q=0.8"},
         )
 
     async def _download(self, url: str, timeout: int, max_bytes: int = MAX_BYTES,
-                        retry: bool = True):
+                        retry: bool = True, html_only: bool = False):
         """GET with httpx: one retry on timeouts, dropped connections and 502-504; size cap."""
         if self._client is None:
             self._client = self._make_client()
         last_error: Exception | None = None
         for attempt in range(2 if retry else 1):
             try:
-                async with self._client.stream("GET", url, timeout=timeout) as r:
+                headers = {"Accept": HTML_ACCEPT} if html_only else None
+                async with self._client.stream("GET", url, timeout=timeout, headers=headers) as r:
                     length = r.headers.get("content-length", "")
                     if length.isdigit() and int(length) > max_bytes:
                         raise ValueError(f"the page is larger than {max_bytes // 1_000_000 or 1} MB")
@@ -881,15 +895,31 @@ class Reader:
         raise last_error or RuntimeError("fetch failed")
 
     async def _fetch_http(self, url: str, want: Want, timeout: int) -> Page:
+        page = await self._fetch_http_once(url, want, timeout, html_only=False)
+        # Some sites answer the Markdown request badly (a 404, or their raw MDX source as
+        # plain text) while serving the page as HTML. Ask again for HTML only.
+        path = urlsplit(url).path
+        no_ext = "." not in path.rsplit("/", 1)[-1]
+        if no_ext and page.mode != "blocked" and (
+                (not page.ok and page.status in (404, 406, 415, 500))
+                or (page.ok and page.mode == "text")):
+            again = await self._fetch_http_once(url, want, timeout, html_only=True)
+            if again.ok or not page.ok:
+                return again
+        return page
+
+    async def _fetch_http_once(self, url: str, want: Want, timeout: int, html_only: bool) -> Page:
         raw = want.raw
         try:
-            r, body = await self._download(url, timeout)
+            r, body = await self._download(url, timeout, html_only=html_only)
         except _Blocked:
             return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
         except Exception as e:
             msg = str(e) or type(e).__name__
             if "Timeout" in type(e).__name__:
                 msg = "the site did not answer in time"
+            elif isinstance(e, httpx.ConnectError):
+                msg = f"could not connect to {urlsplit(url).hostname}" + (f" ({e})" if str(e) else "")
             return Page(url=url, ok=False, mode="http", error=msg[:300])
         final = str(r.url)
         ctype = r.headers.get("content-type", "").lower()
@@ -1007,7 +1037,10 @@ class Reader:
             return Page(url=url, ok=False, mode="invalid", error=str(e))
         if not self.settings.allow_private_hosts and \
                 await is_private_host(url, self.settings.allow_fake_ip):
-            error = PRIVATE_ERROR
+            if not await _resolves(url):
+                return Page(url=url, ok=False, mode="http",
+                            error=f"could not find the site {urlsplit(url).hostname!r}; check the address")
+            error = PRIVATE_ERROR + " (use --allow-private for your own machine)"
             if not self.settings.allow_fake_ip and await only_fake_ips(url):
                 error = FAKE_IP_ERROR
             return Page(url=url, ok=False, mode="blocked", error=error)
@@ -1080,7 +1113,11 @@ class Reader:
                 cfg = _run_config(timeout, browser=True).clone(screenshot=True)
                 res = await crawler.arun(url, config=cfg)
                 if not res.success or not res.screenshot:
+                    if "ACS-GOTO" in (res.error_message or "") or url.lower().split("?")[0].endswith(".pdf"):
+                        return None, "this address is a file, not a web page; screenshots work only on pages"
                     return None, _short_error(Exception(res.error_message or "no screenshot"))
+                if res.status_code and res.status_code >= 400:
+                    return None, f"the site answered HTTP {res.status_code}"
                 if looks_like_challenge(getattr(res.markdown, "raw_markdown", "") or "", res.status_code):
                     return None, "the site asked for a human check; PageLamp does not get around these"
                 return base64.b64decode(res.screenshot), None
