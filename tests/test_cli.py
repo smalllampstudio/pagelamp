@@ -42,3 +42,20 @@ def test_missing_output_folder_is_a_short_error(tmp_path, capsys, monkeypatch):
         main(["read", "example.com", "-o", str(tmp_path / "no" / "out.md")])
     assert e.value.code == 1
     assert "could not write" in capsys.readouterr().err
+
+
+def test_local_files_are_read(tmp_path, capsys):
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent))
+    from test_formats import make_xlsx
+
+    sheet = tmp_path / "prices.xlsx"
+    sheet.write_bytes(make_xlsx())
+    page = tmp_path / "page.html"
+    page.write_text("<html><head><title>Local</title></head><body><article><h1>Local page</h1><p>"
+                    + "Words on a saved page. " * 30 + "</p></article></body></html>")
+    with pytest.raises(SystemExit) as e:
+        main([str(sheet), str(page)])
+    out = capsys.readouterr().out
+    assert e.value.code == 0
+    assert "| Pro | 9.99 |" in out and "Words on a saved page" in out

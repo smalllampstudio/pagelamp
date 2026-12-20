@@ -27,7 +27,22 @@ same Mac that renders video and runs app tests, so it is written to stay out of 
 - You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a
   small HTTP API on localhost.
 
-Python 3.10+ · tested on macOS · Apache-2.0 · reads web pages and PDFs
+Python 3.10+ · tested on macOS · Apache-2.0
+
+## What it reads
+
+| Kind | How |
+|---|---|
+| Articles, blogs, news | The article only, without menus or sidebars (F1 0.955 on the Zyte benchmark, see below) |
+| Docs sites | The site's own Markdown when it offers it; code blocks keep their line breaks |
+| Pages built with JavaScript | Headless Chromium, only when the plain request comes back empty |
+| PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, slide notes |
+| JSON, CSV/TSV, RSS/Atom feeds, XML, Markdown, plain text | Pretty JSON, Markdown tables, a list of feed items |
+| GitHub file links | The raw file instead of the GitHub page around it |
+| Local files | `pagelamp report.docx` works the same way (command line only) |
+
+Pages in GBK, Shift_JIS and other encodings are decoded from the page's own charset. Cookie
+banners and "Skip to content" links are removed.
 
 ## Install
 
@@ -52,6 +67,7 @@ pagelamp URL --mode http                          # never open a browser
 pagelamp URL --selector "#pricing"                # only this part of the page
 pagelamp URL --max-chars 20000 --start 20000      # the second piece of a long page
 pagelamp site https://docs.example.com/guide/     # a docs section -> llms.txt + llms-full.txt
+pagelamp slides.pptx data.xlsx                    # local files work too
 ```
 
 When a site can send Markdown itself (many docs sites can, when asked with

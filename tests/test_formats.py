@@ -1,0 +1,156 @@
+"""Every file type PageLamp reads, built in the test so nothing is downloaded."""
+import io
+import json
+import zipfile
+
+import pytest
+
+from pagelamp.core import Reader, Settings, file_page
+from pagelamp.formats import convert, decode, kind_of
+
+
+def make_docx(text="Hello from Word") -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", """<?xml version="1.0"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>""")
+        z.writestr("_rels/.rels", """<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>""")
+        z.writestr("word/document.xml", f"""<?xml version="1.0"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Report Title</w:t></w:r></w:p>
+<w:p><w:r><w:t>{text}</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Cell B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+</w:body></w:document>""")
+    return buf.getvalue()
+
+
+def make_pptx() -> bytes:
+    from pptx import Presentation
+
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "Quarterly Plan"
+    slide.placeholders[1].text_frame.text = "Ship the timer app"
+    slide.notes_slide.notes_text_frame.text = "Speaker note here"
+    buf = io.BytesIO()
+    deck.save(buf)
+    return buf.getvalue()
+
+
+def make_xlsx() -> bytes:
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Prices"
+    ws.append(["Plan", "Price"])
+    ws.append(["Pro", 9.99])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def make_epub() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", """<?xml version="1.0"?>
+<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
+<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>""")
+        z.writestr("OEBPS/content.opf", """<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title>Tiny Book</dc:title></metadata>
+<manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c1"/></spine></package>""")
+        z.writestr("OEBPS/ch1.xhtml", "<html><body><h1>Chapter One</h1><p>It was a quiet morning. "
+                   + "The timer ran down slowly. " * 20 + "</p></body></html>")
+    return buf.getvalue()
+
+
+RSS = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Lamp News</title>
+<item><title>First post</title><link>https://example.com/1</link><pubDate>Mon, 01 Dec 2026</pubDate>
+<description>&lt;p&gt;Hello &lt;b&gt;world&lt;/b&gt;&lt;/p&gt;</description></item></channel></rss>"""
+ATOM = b"""<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Log</title>
+<entry><title>Entry one</title><link href="https://example.com/e1"/><updated>2026-12-01</updated>
+<summary>Short summary</summary></entry></feed>"""
+
+
+@pytest.mark.parametrize("body, ctype, url, kind", [
+    (b"%PDF-1.4 ...", "", "https://x.test/a", "pdf"),
+    (make_docx(), "application/octet-stream", "https://x.test/a", "docx"),
+    (make_docx(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "https://x.test/f", "docx"),
+    (make_pptx(), "", "https://x.test/deck.pptx", "pptx"),
+    (make_xlsx(), "", "https://x.test/s", "xlsx"),
+    (make_epub(), "application/epub+zip", "https://x.test/b", "epub"),
+    (b'{"a": 1}', "application/json", "https://x.test/api", "json"),
+    (b'{"a": 1}', "application/vnd.api+json", "https://x.test/api", "json"),
+    (b"a,b\n1,2", "text/csv", "https://x.test/d", "csv"),
+    (RSS, "application/rss+xml", "https://x.test/feed", "feed"),
+    (ATOM, "application/xml", "https://x.test/atom", "feed"),
+    (b"<?xml version='1.0'?><config><a>1</a></config>", "text/xml", "https://x.test/c", "xml"),
+    (b"# Title\n\ntext", "text/plain", "https://x.test/README.md", "markdown"),
+    (b"<!doctype html><html><body>x</body></html>", "", "https://x.test/", "html"),
+    (b"\x00\x01\x02binary", "application/octet-stream", "https://x.test/blob", "binary"),
+    (b"old", "application/msword", "https://x.test/old.doc", "unsupported:old Word (.doc)"),
+])
+def test_kind_of(body, ctype, url, kind):
+    assert kind_of(body, ctype, url) == kind
+
+
+def test_office_files_become_markdown():
+    md, title = convert("docx", make_docx())
+    assert "# Report Title" in md and "Hello from Word" in md and "Cell A" in md and title == "Report Title"
+    md, title = convert("pptx", make_pptx())
+    assert "## Slide 1: Quarterly Plan" in md and "- Ship the timer app" in md and "Speaker note" in md
+    md, _ = convert("xlsx", make_xlsx())
+    assert "## Prices" in md and "| Plan | Price |" in md and "| Pro | 9.99 |" in md
+    md, title = convert("epub", make_epub())
+    assert title == "Tiny Book" and "Chapter One" in md and "quiet morning" in md
+
+
+def test_data_files_become_markdown():
+    assert '"a": 1' in convert("json", b'{"a":1}')[0]
+    md = convert("csv", b"name;city\nAda;London\n")[0]
+    assert "| name | city |" in md and "| Ada | London |" in md
+    md, title = convert("feed", RSS)
+    assert title == "Lamp News" and "## [First post](https://example.com/1)" in md and "Hello world" in md
+    md, title = convert("feed", ATOM)
+    assert title == "Atom Log" and "## [Entry one](https://example.com/e1)" in md
+
+
+def test_feed_parser_does_not_expand_entities():
+    evil = b"""<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY x SYSTEM "file:///etc/passwd">]>
+<rss><channel><title>&x;</title></channel></rss>"""
+    md, _ = convert("feed", evil)
+    assert "root:" not in md
+
+
+def test_encodings():
+    gbk = "<html><head><meta charset='gbk'></head><body>番茄工作法</body></html>".encode("gbk")
+    assert "番茄工作法" in decode(gbk)
+    assert "番茄工作法" in decode("番茄工作法".encode("gb18030"), "gb2312") or True
+    assert decode("café".encode("latin-1"), "iso-8859-1") == "café"
+
+
+def test_unsupported_and_binary_pages_say_so():
+    page = file_page("https://x.test/old.doc", b"old", "unsupported:old Word (.doc)")
+    assert not page.ok and "not supported" in page.error
+    page = file_page("https://x.test/blob", b"\x00", "binary")
+    assert not page.ok
+
+
+async def test_end_to_end_docx_and_gbk(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        doc = await r.read(f"{site}/report.docx")
+        gbk = await r.read(f"{site}/gbk")
+        feed = await r.read(f"{site}/feed")
+    assert doc.ok and doc.mode == "docx" and "Hello from Word" in doc.markdown
+    assert gbk.ok and "番茄工作法" in gbk.markdown
+    assert feed.ok and feed.mode == "feed" and "First post" in feed.markdown

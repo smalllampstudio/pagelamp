@@ -201,7 +201,7 @@ async def test_plain_text_and_non_pages(site):
         txt = await r.read(f"{site}/notes.txt")
         z = await r.read(f"{site}/file.zip")
     assert txt.ok and "plain notes" in txt.markdown
-    assert not z.ok and "not a web page" in z.error
+    assert not z.ok and "not a page or a document" in z.error
 
 
 async def test_one_retry_after_a_busy_answer(site):

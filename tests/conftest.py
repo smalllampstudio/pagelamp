@@ -108,6 +108,19 @@ async def site():
 <p>Body of doc {name}. {PARA * 4}</p></article></body></html>""")
         return handler
 
+    async def report_docx(_request):
+        from test_formats import make_docx
+        return web.Response(body=make_docx(), content_type="application/octet-stream")
+
+    async def gbk(_request):
+        body = ("<html><head><meta charset='gbk'><title>GBK</title></head><body><article><h1>番茄工作法</h1>"
+                + "<p>" + "番茄工作法是一种时间管理方法。" * 40 + "</p></article></body></html>").encode("gbk")
+        return web.Response(body=body, headers={"Content-Type": "text/html"})
+
+    async def feed(_request):
+        from test_formats import RSS
+        return web.Response(body=RSS, content_type="application/rss+xml")
+
     async def forbidden(_request):
         return web.Response(text="<h1>Forbidden</h1><p>Members only.</p>", status=403,
                             content_type="text/html")
@@ -117,6 +130,9 @@ async def site():
     app.router.add_get("/meta", meta)
     app.router.add_get("/docs-md", docs_md)
     app.router.add_get("/code", code)
+    app.router.add_get("/report.docx", report_docx)
+    app.router.add_get("/gbk", gbk)
+    app.router.add_get("/feed", feed)
     app.router.add_get("/docs/a", doc("A", ["/docs/b", "/outside"]))
     app.router.add_get("/docs/b", doc("B", ["/docs/c", "/docs/a"]))
     app.router.add_get("/docs/c", doc("C", ["/docs/a"]))

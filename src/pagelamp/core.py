@@ -43,6 +43,7 @@ from crawl4ai import (  # noqa: E402
 from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
 
 from . import __version__  # noqa: E402
+from .formats import convert, decode, kind_of  # noqa: E402
 
 logging.getLogger("crawl4ai").setLevel(logging.ERROR)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -193,6 +194,31 @@ def _short_error(e: Exception) -> str:
 def error_status(error: str | None) -> int | None:
     m = _STATUS_IN_ERROR.search(error or "")
     return int(m.group(1)) if m else None
+
+
+def _declared_charset(ctype: str) -> str | None:
+    m = re.search(r"charset=([\w.:-]+)", ctype or "")
+    return m.group(1).strip("'\"") if m else None
+
+
+def file_page(url: str, body: bytes, kind: str, charset: str | None = None) -> Page:
+    """A Page for anything that is not an HTML page (PDF, Office, EPUB, JSON, CSV, feeds, text)."""
+    if kind == "pdf":
+        return _pdf_page(url, body, 200)
+    if kind.startswith("unsupported:"):
+        return Page(url=url, ok=False, mode="file",
+                    error=f"{kind.split(':', 1)[1]} files are not supported; save as the newer format")
+    if kind == "binary":
+        return Page(url=url, ok=False, mode="file", error="this is not a page or a document PageLamp can read")
+    try:
+        text, title = convert(kind, body, charset)
+    except Exception as e:
+        return Page(url=url, ok=False, mode=kind, error=f"could not read the {kind} file: {e}"[:300])
+    text = text.strip()
+    if kind == "markdown":
+        title = title or _markdown_title(text)
+    return Page(url=url, ok=bool(text), mode=kind, markdown=text, title=title, chars=len(text),
+                error=None if text else f"the {kind} file has no text")
 
 
 def _pdf_page(url: str, body: bytes, status: int) -> Page:
@@ -367,6 +393,66 @@ def _fix_code_lines(html: str) -> str:
     if not changed:
         return html
     return lxml.html.tostring(doc, encoding="unicode")
+
+
+def html_to_markdown(html: str) -> str:
+    """Plain HTML-to-Markdown, for HTML that is all content (Word files, EPUB chapters)."""
+    from crawl4ai.html2text import HTML2Text
+
+    h = HTML2Text()
+    h.body_width = 0
+    h.ignore_images = True
+    text = h.handle(html)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+_SKIP_LINK = re.compile(r"^\s*\[\s*_?skip (?:to|navigation)[^\]]*\]\([^)]*\)\s*\n?", re.I | re.M)
+
+
+def tidy_markdown(text: str) -> str:
+    """Drop 'Skip to content' links and runs of blank lines."""
+    text = _SKIP_LINK.sub("", text)
+    text = re.sub(r"\[([^\]]*)\]\((?:javascript:|#)[^)]*\)", r"\1", text)  # links that go nowhere
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+_CONSENT = re.compile(r"cookie|consent|gdpr|onetrust|cc-banner|cc-window|truste", re.I)
+
+
+def drop_consent_banners(html: str) -> str:
+    """Remove cookie and consent banners, which otherwise open many pages' Markdown."""
+    if not _CONSENT.search(html):
+        return html
+    import lxml.html
+
+    try:
+        doc = lxml.html.fromstring(html)
+    except Exception:
+        return html
+    removed = False
+    for el in list(doc.iter()):
+        if not isinstance(el.tag, str) or el.tag in ("html", "body", "main", "article"):
+            continue
+        marker = " ".join(filter(None, (el.get("id"), el.get("class"), el.get("aria-label"),
+                                        el.get("data-module"))))
+        if marker and _CONSENT.search(marker) and len(el.text_content()) < 3000:
+            parent = el.getparent()
+            if parent is not None:
+                parent.remove(el)
+                removed = True
+    return lxml.html.tostring(doc, encoding="unicode") if removed else html
+
+
+def github_raw_url(url: str) -> str | None:
+    """github.com/o/r/blob/ref/path -> raw.githubusercontent.com/o/r/ref/path for text files."""
+    m = re.match(r"^https://github\.com/([^/]+)/([^/]+)/blob/(.+)$", url)
+    if not m:
+        return None
+    path = m.group(3).split("#")[0].split("?")[0]
+    if re.search(r"\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|mp4|mov|ipynb)$", path, re.I):
+        return None
+    return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{path}"
 
 
 def _selector_matches(html: str, selector: str) -> bool:
@@ -649,6 +735,7 @@ class Reader:
             text = choose_content(extract_main(html, page_url),
                                   getattr(md, "fit_markdown", None) or "", raw_md,
                                   looks_like_article(html))
+        text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
         links = same_site_links(html, page_url)
         meta = page_metadata(html, page_url)
@@ -726,20 +813,15 @@ class Reader:
             text = body[:20000].decode("utf-8", "replace")
             return Page(url=final, ok=False, mode="http", status=r.status_code,
                         markdown=text if "html" in ctype else "", error=f"HTTP {r.status_code}")
-        if "pdf" in ctype or body[:5] == b"%PDF-":
-            return await asyncio.to_thread(_pdf_page, final, body, r.status_code)
-        if ctype and not any(t in ctype for t in ("html", "xml", "text/plain", "markdown")):
-            return Page(url=final, ok=False, mode="http", status=r.status_code,
-                        error=f"not a web page ({ctype.split(';')[0]})")
-        html = body.decode(r.encoding or "utf-8", "replace")
-        if "markdown" in ctype and not want.selector:
-            text = html.strip()
-            return Page(url=final, ok=bool(text), mode="markdown", status=r.status_code,
-                        markdown=text, chars=len(text), title=_markdown_title(text),
-                        error=None if text else "the page is empty")
-        if "text/plain" in ctype:
-            return Page(url=final, ok=True, mode="text", status=r.status_code,
-                        markdown=html.strip(), chars=len(html.strip()))
+        kind = kind_of(body, ctype, final)
+        if kind != "html":
+            if want.selector:
+                return Page(url=final, ok=False, mode=kind, status=r.status_code,
+                            error="selector works only on web pages")
+            page = await asyncio.to_thread(file_page, final, body, kind, _declared_charset(ctype))
+            page.status = r.status_code
+            return page
+        html = drop_consent_banners(decode(body, _declared_charset(ctype)))
         try:
             res = await (await self._get_http()).arun("raw:" + _fix_code_lines(html), config=_run_config(timeout, browser=False, base_url=final,
                                                                   want=want))
@@ -843,6 +925,15 @@ class Reader:
                         error="robots.txt asks automated readers not to fetch this page")
         await self._wait_turn(url)
 
+        raw_url = github_raw_url(url) if not want.selector and not want.raw else None
+        if raw_url and self.settings.respect_robots and not await self.allowed_by_robots(raw_url):
+            raw_url = None
+        if raw_url and mode in ("auto", "http"):
+            page = await self._fetch_http(raw_url, want, timeout)
+            if page.ok:
+                page.url = url
+                page.chars = page.total_chars = len(page.markdown)
+                return page
         if mode in ("auto", "http"):
             page = await self._fetch_http(url, want, timeout)
             if page.status is None:
@@ -875,6 +966,25 @@ class Reader:
             page.error = f"the site refused the request (HTTP {page.status})"
         page.chars = page.total_chars = len(page.markdown)
         return page
+
+    async def read_bytes(self, data: bytes, name: str, raw: bool = False,
+                         max_chars: int | None = None, start: int = 0) -> Page:
+        """Read a document you already have (a local file, an upload): HTML, PDF, Office,
+        EPUB, JSON, CSV, feeds or text. Nothing is fetched; links in HTML are not followed."""
+        label = name if "://" in name else "file://" + name
+        kind = kind_of(data, "", label)
+        if kind == "html":
+            html = drop_consent_banners(decode(data))
+            res = await (await self._get_http()).arun(
+                "raw:" + _fix_code_lines(html), config=_run_config(30, browser=False, want=Want(raw=raw)))
+            page = await asyncio.to_thread(self._to_page, res, "html", raw, label, html)
+            page.links = []
+            page.ok = bool(page.markdown)
+            page.error = None if page.ok else "the file has no readable text"
+        else:
+            page = await asyncio.to_thread(file_page, label, data, kind)
+        page.chars = page.total_chars = len(page.markdown)
+        return _cut(page, start, max_chars)
 
     async def read_many(self, urls: list[str], **kw) -> list[Page]:  # noqa: D102
         """Read several pages; a URL listed twice is read once."""

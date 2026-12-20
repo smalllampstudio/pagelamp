@@ -1,0 +1,340 @@
+"""Turn files that are not HTML pages into Markdown: PDF, Word, PowerPoint, Excel, EPUB,
+JSON, CSV, RSS/Atom feeds, XML, Markdown and plain text.
+
+convert() returns None for HTML, which goes through the page extractor instead.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+import zipfile
+from urllib.parse import urlsplit
+
+MAX_ROWS = 500  # per sheet or CSV file
+MAX_SLIDES = 300
+
+_EXT = {
+    ".pdf": "pdf", ".docx": "docx", ".pptx": "pptx", ".xlsx": "xlsx", ".xlsm": "xlsx",
+    ".epub": "epub", ".json": "json", ".csv": "csv", ".tsv": "tsv", ".md": "markdown",
+    ".markdown": "markdown", ".txt": "text", ".rss": "feed", ".atom": "feed", ".xml": "xml",
+    ".html": "html", ".htm": "html", ".xhtml": "html",
+}
+_UNSUPPORTED = {".doc": "old Word (.doc)", ".ppt": "old PowerPoint (.ppt)", ".xls": "old Excel (.xls)"}
+
+
+def kind_of(body: bytes, ctype: str, url: str) -> str:
+    """Best guess at what the bytes are: html, pdf, docx, ..., or 'binary'."""
+    ctype = (ctype or "").split(";")[0].strip().lower()
+    head = body[:2048].lstrip()
+    path = urlsplit(url).path.lower()
+    ext = path[path.rfind("."):] if "." in path.rsplit("/", 1)[-1] else ""
+    if body[:5] == b"%PDF-" or ctype == "application/pdf":
+        return "pdf"
+    if body[:2] == b"PK":
+        return _zip_kind(body) or "binary"
+    if ext in _UNSUPPORTED:
+        return "unsupported:" + _UNSUPPORTED[ext]
+    if ctype in ("application/json", "text/json") or ctype.endswith("+json"):
+        return "json"
+    if ctype in ("application/rss+xml", "application/atom+xml", "application/feed+json"):
+        return "feed" if "xml" in ctype else "json"
+    if ctype in ("text/csv", "application/csv"):
+        return "csv"
+    if ctype == "text/tab-separated-values":
+        return "tsv"
+    if "markdown" in ctype:
+        return "markdown"
+    if ctype in ("text/html", "application/xhtml+xml"):
+        return "html"
+    if ctype in ("application/xml", "text/xml") or ext in (".xml", ".rss", ".atom"):
+        return "feed" if re.match(rb"(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)*<(rss|feed|rdf:RDF)\b", head, re.S) else "xml"
+    if ctype == "text/plain" or ctype.startswith("text/"):
+        return _EXT.get(ext, "text") if ext in (".md", ".markdown", ".csv", ".tsv", ".json") else "text"
+    if ext in _EXT:
+        return _EXT[ext]
+    if re.match(rb"(<!--.*?-->\s*)*<(!doctype html|html|head|body)\b", head, re.I | re.S):
+        return "html"
+    if head[:1] in (b"{", b"["):
+        return "json"
+    if not ctype and _looks_like_text(body):
+        return "text"
+    return "binary"
+
+
+def _zip_kind(body: bytes) -> str | None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(body)) as z:
+            names = set(z.namelist())
+            if "mimetype" in names and z.read("mimetype").strip() == b"application/epub+zip":
+                return "epub"
+            if "word/document.xml" in names:
+                return "docx"
+            if "ppt/presentation.xml" in names:
+                return "pptx"
+            if "xl/workbook.xml" in names:
+                return "xlsx"
+    except Exception:
+        return None
+    return None
+
+
+def _looks_like_text(body: bytes) -> bool:
+    sample = body[:4096]
+    return b"\x00" not in sample and len(sample) > 0
+
+
+def decode(body: bytes, declared: str | None = None) -> str:
+    """Bytes to text: the declared charset, then a <meta charset>, then a guess."""
+    for enc in (declared, _meta_charset(body)):
+        if enc:
+            try:
+                return body.decode(enc)
+            except (LookupError, UnicodeDecodeError):
+                pass
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    try:
+        from charset_normalizer import from_bytes
+
+        best = from_bytes(body[:200_000]).best()
+        if best is not None and best.encoding:
+            return body.decode(best.encoding, "replace")
+    except Exception:
+        pass
+    return body.decode("utf-8", "replace")
+
+
+def _meta_charset(body: bytes) -> str | None:
+    m = re.search(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", body[:4096], re.I)
+    if not m:
+        return None
+    enc = m.group(1).decode("ascii", "ignore").lower()
+    return {"gb2312": "gb18030", "gbk": "gb18030"}.get(enc, enc)  # gb18030 covers both
+
+
+def convert(kind: str, body: bytes, text_charset: str | None = None) -> tuple[str, str]:
+    """Markdown and a title for a non-HTML kind. Raises ValueError when it cannot."""
+    if kind == "docx":
+        return _docx(body)
+    if kind == "pptx":
+        return _pptx(body)
+    if kind == "xlsx":
+        return _xlsx(body), ""
+    if kind == "epub":
+        return _epub(body)
+    text = decode(body, text_charset)
+    if kind == "json":
+        return _json(text), ""
+    if kind in ("csv", "tsv"):
+        return _csv(text, "\t" if kind == "tsv" else None), ""
+    if kind == "feed":
+        return _feed(body)
+    if kind == "xml":
+        return "```xml\n" + text.strip() + "\n```", ""
+    return text.strip(), ""
+
+
+# ---- the converters ----
+
+def table(rows: list[list[str]]) -> str:
+    rows = [[_cell(c) for c in r] for r in rows if any(str(c or "").strip() for c in r)]
+    if not rows:
+        return ""
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    lines = ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * width]
+    lines += ["| " + " | ".join(r) + " |" for r in rows[1:]]
+    return "\n".join(lines)
+
+
+def _cell(value) -> str:
+    if value is None:
+        return ""
+    return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ").strip()
+
+
+def _json(text: str) -> str:
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"the JSON could not be parsed: {e}") from None
+    return "```json\n" + json.dumps(data, indent=2, ensure_ascii=False) + "\n```"
+
+
+def _csv(text: str, delimiter: str | None) -> str:
+    if delimiter is None:
+        try:
+            delimiter = csv.Sniffer().sniff(text[:5000], delimiters=",;\t|").delimiter
+        except csv.Error:
+            delimiter = ","
+    rows = []
+    for i, row in enumerate(csv.reader(io.StringIO(text), delimiter=delimiter)):
+        if i > MAX_ROWS:
+            break
+        rows.append(row)
+    out = table(rows)
+    if len(rows) > MAX_ROWS:
+        out += f"\n\n[only the first {MAX_ROWS} rows are shown]"
+    return out
+
+
+def _feed(body: bytes) -> tuple[str, str]:
+    import lxml.etree as ET
+
+    try:
+        root = ET.fromstring(body, parser=ET.XMLParser(resolve_entities=False, no_network=True,
+                                                         recover=True, huge_tree=False))
+    except Exception as e:
+        raise ValueError(f"the feed could not be parsed: {e}") from None
+
+    def text_of(el, *names):
+        for name in names:
+            found = el.find(name)
+            if found is not None:
+                if found.get("href"):
+                    return found.get("href")
+                value = "".join(found.itertext()).strip()
+                if value:
+                    return value
+        return ""
+
+    atom = "{http://www.w3.org/2005/Atom}"
+    channel = root.find("channel")
+    if channel is not None or root.tag in ("rss", "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}RDF"):
+        feed_el = channel if channel is not None else root
+        title = text_of(feed_el, "title")
+        items = feed_el.findall("item") or root.findall("{http://purl.org/rss/1.0/}item") or root.findall("item")
+        get = lambda it: (text_of(it, "title", "{http://purl.org/rss/1.0/}title"),  # noqa: E731
+                          text_of(it, "link", "{http://purl.org/rss/1.0/}link"),
+                          text_of(it, "pubDate", "{http://purl.org/dc/elements/1.1/}date"),
+                          text_of(it, "description", "{http://purl.org/rss/1.0/}description"))
+    else:
+        title = text_of(root, atom + "title")
+        items = root.findall(atom + "entry")
+        get = lambda it: (text_of(it, atom + "title"), _atom_link(it, atom),  # noqa: E731
+                          text_of(it, atom + "updated", atom + "published"),
+                          text_of(it, atom + "summary", atom + "content"))
+    lines = [f"# {title}" if title else "# Feed", ""]
+    for it in items[:200]:
+        t, link, date, summary = get(it)
+        head = f"## [{t or link}]({link})" if link else f"## {t}"
+        lines.append(head)
+        if date:
+            lines.append(f"*{date}*")
+        if summary:
+            lines.append(_strip_tags(summary)[:600])
+        lines.append("")
+    return "\n".join(lines).strip(), title
+
+
+def _atom_link(entry, atom: str) -> str:
+    for link in entry.findall(atom + "link"):
+        if link.get("rel") in (None, "alternate"):
+            return link.get("href", "")
+    return ""
+
+
+def _strip_tags(html: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", html)
+    import html as _html
+
+    return re.sub(r"\s+", " ", _html.unescape(text)).strip()
+
+
+def _docx(body: bytes) -> tuple[str, str]:
+    import mammoth
+
+    result = mammoth.convert_to_html(io.BytesIO(body))
+    from .core import html_to_markdown
+
+    md = html_to_markdown(result.value)
+    m = re.search(r"^#\s+(.+)$", md, re.M)
+    return md, m.group(1).strip() if m else ""
+
+
+def _pptx(body: bytes) -> tuple[str, str]:
+    from pptx import Presentation
+
+    deck = Presentation(io.BytesIO(body))
+    parts, first_title = [], ""
+    for n, slide in enumerate(deck.slides, 1):
+        if n > MAX_SLIDES:
+            parts.append(f"[only the first {MAX_SLIDES} slides are shown]")
+            break
+        title = slide.shapes.title.text_frame.text.strip() if slide.shapes.title is not None \
+            and slide.shapes.title.has_text_frame else ""
+        first_title = first_title or title
+        lines = [f"## Slide {n}" + (f": {title}" if title else "")]
+        for shape in slide.shapes:
+            if shape == slide.shapes.title:
+                continue
+            if getattr(shape, "has_table", False) and shape.has_table:
+                lines.append(table([[c.text for c in row.cells] for row in shape.table.rows]))
+            elif shape.has_text_frame:
+                for para in shape.text_frame.paragraphs:
+                    t = "".join(r.text for r in para.runs).strip()
+                    if t:
+                        lines.append("  " * para.level + "- " + t)
+        if slide.has_notes_slide:
+            notes = slide.notes_slide.notes_text_frame.text.strip()
+            if notes:
+                lines.append(f"\nNotes: {notes}")
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts), first_title
+
+
+def _xlsx(body: bytes) -> str:
+    import openpyxl
+
+    wb = openpyxl.load_workbook(io.BytesIO(body), read_only=True, data_only=True)
+    parts = []
+    for ws in wb.worksheets:
+        rows = []
+        for i, row in enumerate(ws.iter_rows(values_only=True)):
+            if i > MAX_ROWS:
+                break
+            rows.append(["" if v is None else v for v in row])
+        body_md = table(rows)
+        if body_md:
+            more = f"\n\n[only the first {MAX_ROWS} rows are shown]" if len(rows) > MAX_ROWS else ""
+            parts.append(f"## {ws.title}\n\n{body_md}{more}")
+    wb.close()
+    return "\n\n".join(parts)
+
+
+def _epub(body: bytes) -> tuple[str, str]:
+    import posixpath
+
+    import lxml.etree as ET
+
+    from .core import html_to_markdown
+
+    parser = ET.XMLParser(resolve_entities=False, no_network=True, recover=True)
+    with zipfile.ZipFile(io.BytesIO(body)) as z:
+        container = ET.fromstring(z.read("META-INF/container.xml"), parser=parser)
+        opf_path = container.find(".//{*}rootfile").get("full-path")
+        opf = ET.fromstring(z.read(opf_path), parser=parser)
+        base = posixpath.dirname(opf_path)
+        title_el = opf.find(".//{http://purl.org/dc/elements/1.1/}title")
+        title = (title_el.text or "").strip() if title_el is not None else ""
+        manifest = {i.get("id"): i.get("href") for i in opf.iter("{*}item")}
+        parts, total = [], 0
+        for ref in opf.iter("{*}itemref"):
+            href = manifest.get(ref.get("idref"))
+            if not href:
+                continue
+            try:
+                html = z.read(posixpath.normpath(posixpath.join(base, href))).decode("utf-8", "replace")
+            except KeyError:
+                continue
+            md = html_to_markdown(html)
+            if md.strip():
+                parts.append(md.strip())
+                total += len(md)
+            if total > 20_000_000:
+                break
+    return ("# " + title + "\n\n" if title else "") + "\n\n---\n\n".join(parts), title

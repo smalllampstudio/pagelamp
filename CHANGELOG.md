@@ -11,6 +11,8 @@
 - Uses the site's own Markdown when it serves `text/markdown`.
 - Code blocks keep their line breaks with Shiki, Prism and similar highlighters.
 - Page description, author, date, site name and language, when the page states them.
+- Reads Word, PowerPoint, Excel, EPUB, JSON, CSV/TSV, RSS/Atom and XML as well as PDF; local files from the command line.
+- Decodes pages from their declared charset (GBK and others); removes cookie banners and skip links; GitHub file links read the raw file.
 - `pagelamp serve`: local HTTP API on 127.0.0.1.
 - Reads robots.txt, waits between requests to the same site, and stops at CAPTCHA, bot-check, 403 and 429 pages.
 - `--json` and the Python API list the same-site links on each page.

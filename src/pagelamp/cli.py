@@ -50,10 +50,19 @@ def _settings(args) -> Settings:
 
 async def _read(args) -> int:
     async with Reader(_settings(args)) as reader:
-        pages = await reader.read_many(args.urls, mode=args.mode, raw=args.full_page,
-                                       max_chars=args.max_chars, timeout=args.timeout,
-                                       start=args.start, selector=args.selector,
-                                       wait_for=args.wait_for)
+        files = {u for u in args.urls if _is_local_file(u)}
+        web = [u for u in args.urls if u not in files]
+        fetched = await reader.read_many(web, mode=args.mode, raw=args.full_page,
+                                         max_chars=args.max_chars, timeout=args.timeout,
+                                         start=args.start, selector=args.selector,
+                                         wait_for=args.wait_for) if web else []
+        by_url = dict(zip(web, fetched))
+        for path in files:
+            with open(path, "rb") as fh:
+                by_url[path] = await reader.read_bytes(fh.read(), os.path.abspath(path),
+                                                       raw=args.full_page, max_chars=args.max_chars,
+                                                       start=args.start)
+        pages = [by_url[u] for u in args.urls]
     failed = 0
     parts = []
     for p in pages:
@@ -133,7 +142,8 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--user-agent", help="send this User-Agent instead of the default")
 
     r = sub.add_parser("read", parents=[common], help="print pages as Markdown")
-    r.add_argument("urls", nargs="+")
+    r.add_argument("urls", nargs="+", metavar="URL_OR_FILE",
+                   help="web addresses, or local files (PDF, Word, PowerPoint, Excel, EPUB, HTML, ...)")
     r.add_argument("--mode", choices=MODES, default="auto",
                    help="auto: plain request first, browser only when needed (default)")
     r.add_argument("--full-page", action="store_true", help="keep menus, footers and sidebars")
@@ -163,7 +173,13 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _is_local_file(arg: str) -> bool:
+    return "://" not in arg and os.path.isfile(arg)
+
+
 def _looks_like_url(arg: str) -> bool:
+    if _is_local_file(arg):
+        return True
     return not arg.startswith("-") and ("://" in arg or "." in arg or arg.startswith("localhost"))
 
 
