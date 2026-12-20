@@ -27,6 +27,9 @@ document.getElementById('app').innerHTML = '<h1>Rendered by JavaScript</h1>' +
 CHALLENGE = """<!doctype html><html><head><title>Just a moment...</title></head>
 <body><h1>Just a moment...</h1><p>Checking your browser before accessing the site.</p></body></html>"""
 
+DECLARE = """<!doctype html><html><head><title>Your Request Originates from an Undeclared Automated Tool</title></head>
+<body><h1>Your Request Originates from an Undeclared Automated Tool</h1><p>Please declare your traffic by updating your user agent.</p></body></html>"""
+
 def _tiny_pdf(text: str) -> bytes:
     """A one-page PDF with a real text layer, built by hand."""
     stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
@@ -154,6 +157,7 @@ async def site():
     app.router.add_get("/article", await html(ARTICLE))
     app.router.add_get("/js", await html(JS_PAGE))
     app.router.add_get("/challenge", await html(CHALLENGE, status=503))
+    app.router.add_get("/declare", await html(DECLARE, status=403))
     app.router.add_get("/private/page", await html(ARTICLE))
     app.router.add_get("/robots.txt", await html(ROBOTS))
     runner = web.AppRunner(app)

@@ -100,6 +100,8 @@ pagelamp map https://docs.example.com/            # list a site's pages without 
 pagelamp watch https://example.com/pricing        # what changed since the last run, as a diff
                                                   #   (copies kept in ./.pagelamp-watch, or --store)
 pagelamp shot https://example.com -o page.png     # full-page screenshot
+pagelamp URL --user-agent "Your Name you@example.com"  # for sites that ask readers
+                                                  #   to say who they are, such as SEC.gov
 ```
 
 When a site can send Markdown itself (many docs sites can, when asked with

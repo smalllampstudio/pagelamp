@@ -82,6 +82,12 @@ async def test_challenge_page_is_reported_not_bypassed(site):
     assert "human check" in page.error
 
 
+async def test_site_that_wants_a_declared_reader_gets_a_hint(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        page = await r.read(f"{site}/declare")
+    assert not page.ok and "--user-agent" in page.error
+
+
 async def test_same_site_requests_are_spaced_out(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0.5)) as r:
         start = time.monotonic()

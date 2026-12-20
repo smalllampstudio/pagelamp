@@ -69,6 +69,8 @@ CHALLENGE_HINTS = re.compile(
     r"enable javascript and cookies to continue",
     re.I,
 )
+# Sites (SEC.gov, for one) that serve readers who give a name and contact address.
+DECLARE_HINTS = re.compile(r"undeclared automated tool|declare your traffic", re.I)
 _BLOCKED = "pagelamp: private network address"
 FAKE_IP_RANGE = ipaddress.ip_network("198.18.0.0/15")
 PRIVATE_ERROR = "this address (or a redirect from it) is on a private network; it is not allowed here"
@@ -1083,6 +1085,10 @@ class Reader:
                         error="the site says too many requests; wait before trying again")
         if not page.ok and page.mode == "browser" and "ERR_BLOCKED_BY_CLIENT" in (page.error or ""):
             return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
+        if len(page.markdown) < 3000 and DECLARE_HINTS.search(page.markdown):
+            return Page(url=url, ok=False, mode=page.mode, status=page.status,
+                        error="the site asks automated readers to say who they are; "
+                              "add --user-agent \"Your Name you@example.com\"")
         if looks_like_challenge(page.markdown, page.status):
             return Page(url=url, ok=False, mode=page.mode, status=page.status,
                         error="the site asked for a human check (CAPTCHA or bot challenge); "
