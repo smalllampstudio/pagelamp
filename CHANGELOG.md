@@ -4,7 +4,13 @@
 
 - `pagelamp read`: one or more pages as Markdown, JSON or a file. Plain HTTP first, headless Chromium only for pages drawn by JavaScript. PDFs are read as text.
 - Article pages are cleaned with trafilatura: F1 0.955 on the Zyte article-extraction benchmark (`benchmarks/RESULTS.md`).
-- `pagelamp mcp`: MCP server with `read_page` and `read_pages`.
+- `pagelamp mcp`: MCP server with `read_page`, `read_pages` and `list_site_pages`.
+- `pagelamp site`: reads a docs section (sitemap.xml, then links under the same folder) and writes `llms.txt` and `llms-full.txt`.
+- Long pages can be read in pieces (`--start`, MCP `start_index`); pieces come from a 10-minute in-memory cache.
+- `--selector` keeps one part of a page; `--wait-for` waits for an element in browser mode.
+- Uses the site's own Markdown when it serves `text/markdown`.
+- Code blocks keep their line breaks with Shiki, Prism and similar highlighters.
+- Page description, author, date, site name and language, when the page states them.
 - `pagelamp serve`: local HTTP API on 127.0.0.1.
 - Reads robots.txt, waits between requests to the same site, and stops at CAPTCHA, bot-check, 403 and 429 pages.
 - `--json` and the Python API list the same-site links on each page.

@@ -58,6 +58,7 @@ USER_AGENT = (
 MAX_BYTES = 25_000_000  # refuse downloads larger than this
 ROBOTS_TTL = 3600  # seconds a robots.txt answer is kept
 MAX_CACHED_SITES = 2048
+CACHE_PAGES = 128
 MIN_CHARS = 400  # below this, auto mode tries the browser
 MAX_ROBOTS_BYTES = 512_000
 MAX_LINKS = 500
@@ -85,6 +86,14 @@ class Page:
     truncated: bool = False
     error: str | None = None
     links: list[str] = field(default_factory=list)  # same-site links found on the page
+    description: str = ""
+    author: str = ""
+    published: str = ""  # date as the page gives it, usually YYYY-MM-DD
+    site_name: str = ""
+    language: str = ""
+    start: int = 0  # where this piece of the Markdown begins (see read(start=...))
+    total_chars: int = 0  # length of the whole Markdown before start and max_chars
+    next_start: int | None = None  # pass as start= to read the rest of a cut page
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -101,6 +110,7 @@ class Settings:
     # to reach this machine, the local network or cloud metadata addresses.
     allow_private_hosts: bool = False
     user_agent: str = USER_AGENT
+    cache_seconds: int = 600  # a page read again within this time comes from memory; 0 = off
 
     def __post_init__(self) -> None:
         if self.max_browser_pages < 1 or self.max_concurrent < 1:
@@ -130,9 +140,23 @@ def looks_like_challenge(markdown: str, status: int | None = None) -> bool:
     return len(markdown) < 3000 and bool(CHALLENGE_HINTS.search(markdown))
 
 
+@dataclass(frozen=True)
+class Want:
+    """What the caller asked for, besides the URL."""
+    raw: bool = False  # keep menus, footers and sidebars
+    selector: str | None = None  # CSS selector: only this part of the page
+    wait_for: str | None = None  # browser: CSS selector to wait for before reading
+
+
 def _run_config(timeout: int, browser: bool, raw: bool = False,
-                base_url: str | None = None) -> CrawlerRunConfig:
+                base_url: str | None = None, want: Want | None = None) -> CrawlerRunConfig:
+    want = want or Want(raw=raw)
+    raw = want.raw or bool(want.selector)
     extra = {"wait_until": "load", "delay_before_return_html": 2.0} if browser else {}
+    if browser and want.wait_for:
+        extra["wait_for"] = "css:" + want.wait_for
+    if want.selector:
+        extra["css_selector"] = want.selector
     return CrawlerRunConfig(
         cache_mode=CacheMode.BYPASS,
         markdown_generator=DefaultMarkdownGenerator(
@@ -313,6 +337,71 @@ class _Blocked(Exception):
     pass
 
 
+_LINE_CLASSES = {"line", "token-line", "code-line", "ec-line", "cm-line", "highlight-line"}
+
+
+def _fix_code_lines(html: str) -> str:
+    """Highlighters (Shiki, Prism, Expressive Code) put each code line in its own
+    element with no newline between them; extractors then glue the lines together.
+    Put the newlines back before extracting."""
+    if "<pre" not in html:
+        return html
+    import lxml.html
+
+    try:
+        doc = lxml.html.fromstring(html)
+    except Exception:
+        return html
+    changed = False
+    for pre in doc.iter("pre"):
+        for el in pre.iter():
+            if el is pre:
+                continue
+            if el.tag == "br":
+                el.tail = "\n" + (el.tail or "")
+                changed = True
+            elif _LINE_CLASSES & set((el.get("class") or "").split()):
+                if not (el.tail or "").startswith("\n"):
+                    el.tail = "\n" + (el.tail or "")
+                    changed = True
+    if not changed:
+        return html
+    return lxml.html.tostring(doc, encoding="unicode")
+
+
+def _selector_matches(html: str, selector: str) -> bool:
+    import lxml.html
+
+    try:
+        return bool(lxml.html.fromstring(html).cssselect(selector))
+    except Exception:
+        return False
+
+
+def page_metadata(html: str, url: str | None = None) -> dict:
+    """Description, author, date, site name and language, when the page states them."""
+    out = {"description": "", "author": "", "published": "", "site_name": "", "language": ""}
+    if not html.strip():
+        return out
+    try:
+        import trafilatura
+
+        # extensive=False: only dates the page states in its markup, never a guess
+        # from a "Copyright 2026" footer.
+        meta = trafilatura.extract_metadata(html, default_url=url, extensive=False,
+                                            date_config={"extensive_search": False,
+                                                         "original_date": True})
+        if meta is not None:
+            out.update(description=(meta.description or "")[:500], author=(meta.author or "")[:200],
+                       published=meta.date or "", site_name=(meta.sitename or "")[:200])
+    except Exception:
+        pass
+    m = re.search(r"<html[^>]*\slang\s*=\s*[\"']?([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?)", html[:5000], re.I)
+    if m:
+        out["language"] = m.group(1)
+    return out
+
+
 def extract_main(html: str, url: str | None = None) -> str:
     """The page's main content as Markdown, found by trafilatura.
 
@@ -323,6 +412,7 @@ def extract_main(html: str, url: str | None = None) -> str:
         return ""
     import trafilatura
 
+    html = _fix_code_lines(html)
     try:
         return trafilatura.extract(
             html, url=url, output_format="markdown", favor_precision=True,
@@ -380,6 +470,33 @@ def truncate(text: str, max_chars: int | None) -> tuple[str, bool]:
     return text[:cut].rstrip() + f"\n\n[... cut at {max_chars} characters]", True
 
 
+def _markdown_title(text: str) -> str:
+    m = re.search(r"^title:\s*(.+)$", text[:2000], re.M) if text.startswith("---") else None
+    m = m or re.search(r"^#\s+(.+)$", text[:5000], re.M)
+    return m.group(1).strip().strip("'\"")[:300] if m else ""
+
+
+def _cut(page: Page, start: int, max_chars: int | None) -> Page:
+    """A copy of page holding only the piece of Markdown that was asked for."""
+    from dataclasses import replace
+
+    full = page.markdown
+    total = page.total_chars or len(full)
+    piece = full[start:] if start else full
+    if start and start >= len(full) and page.ok:
+        return replace(page, markdown="", chars=0, start=start, total_chars=total,
+                       truncated=False)
+    text, cut = truncate(piece, max_chars)
+    nxt = None
+    if cut:
+        body = text.split("\n\n[... cut at")[0]
+        nxt = start + len(body)
+        text = body + (f"\n\n[... cut at {max_chars} characters; {total - nxt} more. "
+                       f"Continue with start={nxt}]")
+    return replace(page, markdown=text, chars=len(text), start=start, total_chars=total,
+                   truncated=cut, next_start=nxt)
+
+
 class Reader:
     """Reads pages. Keep one Reader per process and reuse it."""
 
@@ -398,6 +515,7 @@ class Reader:
         self._robots: OrderedDict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = OrderedDict()
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._host_last: dict[str, float] = {}
+        self._cache: OrderedDict = OrderedDict()  # (url, mode, Want) -> (time, Page)
         ua = self.settings.user_agent
         self._robots_token = PRODUCT_TOKEN if PRODUCT_TOKEN.lower() in ua.lower() \
             else (ua.split("/")[0].split() or ["*"])[0]
@@ -517,12 +635,15 @@ class Reader:
 
     @staticmethod
     def _to_page(res, mode: str, raw: bool, url: str | None = None,
-                 html: str | None = None) -> Page:  # noqa: D401
+                 html: str | None = None, selector: str | None = None) -> Page:  # noqa: D401
         md = res.markdown
         page_url = url or res.url
         html = html if html is not None else (res.html or "")
         raw_md = getattr(md, "raw_markdown", None) or str(md or "")
-        if raw:
+        if selector and not _selector_matches(html, selector):
+            return Page(url=page_url, ok=False, mode=mode, status=res.status_code,
+                        error=f"nothing on the page matches the selector {selector!r}")
+        if raw or selector:
             text = raw_md.strip()
         else:
             text = choose_content(extract_main(html, page_url),
@@ -530,8 +651,9 @@ class Reader:
                                   looks_like_article(html))
         title = ((res.metadata or {}).get("title") or "").strip()
         links = same_site_links(html, page_url)
+        meta = page_metadata(html, page_url)
         return Page(
-            links=links,
+            links=links, **meta,
             url=page_url, ok=bool(res.success), markdown=text, title=title, mode=mode,
             status=res.status_code, chars=len(text),
             error=None if res.success else _short_error(Exception(res.error_message or "fetch failed")),
@@ -550,7 +672,9 @@ class Reader:
             transport=transport, follow_redirects=True, max_redirects=8,
             trust_env=not guarded,  # an environment proxy would hide the real destination
             headers={"User-Agent": self.settings.user_agent,
-                     "Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8",
+                     # Sites that can serve Markdown (many docs sites do) send it instead of HTML.
+                     "Accept": "text/markdown,text/html;q=0.9,application/xhtml+xml;q=0.9,"
+                               "application/pdf;q=0.8,*/*;q=0.5",
                      "Accept-Language": "en-US,en;q=0.8"},
         )
 
@@ -585,7 +709,8 @@ class Reader:
                 await asyncio.sleep(3)
         raise last_error or RuntimeError("fetch failed")
 
-    async def _fetch_http(self, url: str, raw: bool, timeout: int) -> Page:
+    async def _fetch_http(self, url: str, want: Want, timeout: int) -> Page:
+        raw = want.raw
         try:
             r, body = await self._download(url, timeout)
         except _Blocked:
@@ -603,31 +728,46 @@ class Reader:
                         markdown=text if "html" in ctype else "", error=f"HTTP {r.status_code}")
         if "pdf" in ctype or body[:5] == b"%PDF-":
             return await asyncio.to_thread(_pdf_page, final, body, r.status_code)
-        if ctype and not any(t in ctype for t in ("html", "xml", "text/plain")):
+        if ctype and not any(t in ctype for t in ("html", "xml", "text/plain", "markdown")):
             return Page(url=final, ok=False, mode="http", status=r.status_code,
                         error=f"not a web page ({ctype.split(';')[0]})")
         html = body.decode(r.encoding or "utf-8", "replace")
+        if "markdown" in ctype and not want.selector:
+            text = html.strip()
+            return Page(url=final, ok=bool(text), mode="markdown", status=r.status_code,
+                        markdown=text, chars=len(text), title=_markdown_title(text),
+                        error=None if text else "the page is empty")
         if "text/plain" in ctype:
             return Page(url=final, ok=True, mode="text", status=r.status_code,
                         markdown=html.strip(), chars=len(html.strip()))
         try:
-            res = await (await self._get_http()).arun("raw:" + html, config=_run_config(timeout, browser=False, raw=raw,
-                                                                  base_url=final))
+            res = await (await self._get_http()).arun("raw:" + _fix_code_lines(html), config=_run_config(timeout, browser=False, base_url=final,
+                                                                  want=want))
         except Exception as e:
             return Page(url=final, ok=False, mode="http", error=_short_error(e))
-        page = await asyncio.to_thread(self._to_page, res, "http", raw, final, html)
+        page = await asyncio.to_thread(self._to_page, res, "http", raw, final, html, want.selector)
+
         page.status = r.status_code
         if not page.ok and page.status == 200 and "minimal_text" not in (page.error or ""):
             page.ok, page.error = bool(page.markdown), page.error if not page.markdown else None
         return page
 
-    async def _fetch_browser(self, url: str, raw: bool, timeout: int) -> Page:
+    async def _fetch_browser(self, url: str, want: Want, timeout: int) -> Page:
+        raw = want.raw
         async with self._browser_slots:
             self._busy += 1
             try:
                 crawler = await self._get_browser()
-                res = await crawler.arun(url, config=_run_config(timeout, browser=True, raw=raw))
-                return await asyncio.to_thread(self._to_page, res, "browser", raw)
+                res = await crawler.arun(url, config=_run_config(timeout, browser=True, want=want))
+                if res.success and res.html and "<pre" in res.html:
+                    # Redo the Markdown from the rendered HTML with code lines kept apart.
+                    again = await (await self._get_http()).arun(
+                        "raw:" + _fix_code_lines(res.html),
+                        config=_run_config(timeout, browser=False, base_url=res.url, want=want))
+                    if again.success:
+                        res.markdown = again.markdown
+                return await asyncio.to_thread(self._to_page, res, "browser", raw, None, None,
+                                               want.selector)
             except Exception as e:
                 if "Executable doesn't exist" in str(e) or "playwright install" in str(e):
                     msg = "this page needs the headless browser; run `pagelamp setup` once"
@@ -639,20 +779,59 @@ class Reader:
                 self._last_browser_use = time.monotonic()
 
     async def read(self, url: str, mode: str = "auto", raw: bool = False,
-                   max_chars: int | None = None, timeout: int = 30) -> Page:
+                   max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
+                   selector: str | None = None, wait_for: str | None = None) -> Page:
+        """Read one page.
+
+        start and max_chars cut the Markdown: read a long page in pieces by passing
+        page.next_start as start. Pieces come from a short-lived cache, so the page
+        is fetched once. selector keeps only the part of the page matching a CSS
+        selector; wait_for makes the browser wait for a CSS selector first.
+        """
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
         if max_chars is not None and (isinstance(max_chars, bool) or max_chars < 1):
             raise ValueError("max_chars must be 1 or more")
         if isinstance(timeout, bool) or not 1 <= timeout <= 300:
             raise ValueError("timeout must be between 1 and 300 seconds")
-        # A long list is read a few pages at a time; the timeout counts from
-        # when a page's turn comes, not from when it was queued.
-        async with self._read_slots:
-            return await self._read(url, mode, raw, max_chars, timeout)
+        if isinstance(start, bool) or start < 0:
+            raise ValueError("start must be 0 or more")
+        for name, value in (("selector", selector), ("wait_for", wait_for)):
+            if value is not None and (not value.strip() or len(value) > 500):
+                raise ValueError(f"{name} must be a CSS selector of at most 500 characters")
+        want = Want(raw=raw, selector=(selector or "").strip() or None,
+                    wait_for=(wait_for or "").strip() or None)
+        key = (url.strip(), mode, want)
+        page = self._cache_get(key)
+        if page is None:
+            # A long list is read a few pages at a time; the timeout counts from
+            # when a page's turn comes, not from when it was queued.
+            async with self._read_slots:
+                page = await self._read(url, mode, want, timeout)
+            if page.ok:
+                self._cache_put(key, page)
+        return _cut(page, start, max_chars)
 
-    async def _read(self, url: str, mode: str, raw: bool,
-                    max_chars: int | None, timeout: int) -> Page:
+    def _cache_get(self, key) -> Page | None:
+        hit = self._cache.get(key)
+        if hit is None:
+            return None
+        if time.monotonic() - hit[0] > self.settings.cache_seconds:
+            self._cache.pop(key, None)
+            return None
+        self._cache.move_to_end(key)
+        return hit[1]
+
+    def _cache_put(self, key, page: Page) -> None:
+        if self.settings.cache_seconds <= 0:
+            return
+        self._cache[key] = (time.monotonic(), page)
+        self._cache.move_to_end(key)
+        while len(self._cache) > CACHE_PAGES:
+            self._cache.popitem(last=False)
+
+
+    async def _read(self, url: str, mode: str, want: Want, timeout: int) -> Page:
         try:
             url = _normalise(url)
         except ValueError as e:
@@ -665,7 +844,7 @@ class Reader:
         await self._wait_turn(url)
 
         if mode in ("auto", "http"):
-            page = await self._fetch_http(url, raw, timeout)
+            page = await self._fetch_http(url, want, timeout)
             if page.status is None:
                 page.status = error_status(page.error)
             # Only a page that loaded but came back nearly empty (a JavaScript app)
@@ -679,9 +858,9 @@ class Reader:
                 or (page.chars < 3000 and JS_SHELL_HINTS.search(page.markdown))))
             if mode == "auto" and thin and page.mode == "http" \
                     and not looks_like_challenge(page.markdown, page.status):
-                page = await self._fetch_browser(url, raw, timeout)
+                page = await self._fetch_browser(url, want, timeout)
         else:
-            page = await self._fetch_browser(url, raw, timeout)
+            page = await self._fetch_browser(url, want, timeout)
 
         if page.status == 429:
             return Page(url=url, ok=False, mode=page.mode, status=429,
@@ -694,11 +873,10 @@ class Reader:
                               "PageLamp does not get around these")
         if not page.ok and page.status in (401, 403):
             page.error = f"the site refused the request (HTTP {page.status})"
-        page.markdown, page.truncated = truncate(page.markdown, max_chars)
-        page.chars = len(page.markdown)
+        page.chars = page.total_chars = len(page.markdown)
         return page
 
-    async def read_many(self, urls: list[str], **kw) -> list[Page]:
+    async def read_many(self, urls: list[str], **kw) -> list[Page]:  # noqa: D102
         """Read several pages; a URL listed twice is read once."""
         unique = list(dict.fromkeys(urls))
         pages = await asyncio.gather(*(self.read(u, **kw) for u in unique))

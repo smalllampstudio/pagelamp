@@ -49,10 +49,24 @@ pagelamp URL --max-chars 20000                    # cut long pages to fit a prom
 pagelamp URL --full-page                          # keep menus, footers and sidebars
 pagelamp URL --mode browser                       # always render JavaScript
 pagelamp URL --mode http                          # never open a browser
+pagelamp URL --selector "#pricing"                # only this part of the page
+pagelamp URL --max-chars 20000 --start 20000      # the second piece of a long page
+pagelamp site https://docs.example.com/guide/     # a docs section -> llms.txt + llms-full.txt
 ```
 
-`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `pdf`, `text`, `robots`, `blocked` or `invalid`), `status`, `chars`,
-`truncated`, `markdown`, `error` and `links` (links to other pages on the same site).
+When a site can send Markdown itself (many docs sites can, when asked with
+`Accept: text/markdown`), PageLamp uses that instead of converting HTML. Code blocks keep their
+line breaks even when a syntax highlighter puts every line in its own element.
+
+`pagelamp site` reads the section's `sitemap.xml` first, then follows links that stay under the
+same folder, up to `--max-pages` (default 50), and writes `llms.txt` (a linked index) and
+`llms-full.txt` (every page's text) to the current folder or `--out`.
+
+`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `pdf`, `text`,
+`robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links`
+(links to other pages on the same site), `description`, `author`, `published`, `site_name`,
+`language`, `start`, `total_chars` and `next_start`. The dates and names come only from what
+the page states in its markup.
 
 The exit code is 1 only when every page failed.
 
@@ -74,12 +88,13 @@ For Claude Desktop, Cursor and others, add this to the client's MCP config:
 }
 ```
 
-It adds two tools:
+It adds three tools:
 
 | Tool | What it does |
 |---|---|
-| `read_page(url, mode, full_page, max_chars)` | One page as Markdown. Long pages are cut at 40,000 characters by default. |
+| `read_page(url, mode, full_page, max_chars, start_index, selector, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. The next piece comes from memory, so the page is fetched once. |
 | `read_pages(urls, mode, max_chars_each)` | Up to 10 pages in one call, 15,000 characters each by default. |
+| `list_site_pages(url, max_pages)` | The pages of a docs site or section, with titles, so the assistant can pick one to read. |
 
 When a page is refused (robots.txt, a CAPTCHA, a rate limit), the tool says so in plain words, so
 the assistant moves on to another source instead of retrying.
@@ -94,7 +109,9 @@ curl -X POST http://127.0.0.1:8787/read -H 'Content-Type: application/json' \
      -d '{"url": "https://example.com", "max_chars": 20000}'
 ```
 
-`/read` takes `url`, `mode`, `full_page`, `max_chars`, `timeout` and `format` (`json` or `md`).
+`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `timeout` and
+`format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section
+(`&file=llms-full.txt` for the full text).
 It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the
 private-address rule refused it, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the
 browser is open. It listens on 127.0.0.1 and answers only requests addressed to localhost. Put it behind your own authentication before

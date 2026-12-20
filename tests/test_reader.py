@@ -94,7 +94,7 @@ async def test_same_site_requests_are_spaced_out(site):
 async def test_max_chars(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/article", max_chars=300)
-    assert page.truncated and page.chars < 360
+    assert page.truncated and page.chars < 400 and page.next_start
 
 
 async def test_bad_mode_is_rejected():
@@ -326,3 +326,86 @@ async def test_relative_links_resolve_against_the_page(site):
         page = await r.read(f"{site}/article", raw=True)
     assert "raw:" not in page.markdown
     assert f"({site}/about)" in page.markdown
+
+
+# ---- reading in pieces, selectors, metadata, Markdown sites ----
+
+async def test_long_page_in_pieces_fetches_once(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        fetched = 0
+        original = r._read
+
+        async def counting(*a, **k):
+            nonlocal fetched
+            fetched += 1
+            return await original(*a, **k)
+
+        r._read = counting
+        whole = await r.read(f"{site}/article")
+        parts, start = [], 0
+        while True:
+            piece = await r.read(f"{site}/article", start=start, max_chars=500)
+            parts.append(piece.markdown.split("\n\n[... cut at")[0])
+            if piece.next_start is None:
+                break
+            assert f"start={piece.next_start}" in piece.markdown
+            start = piece.next_start
+    assert fetched == 1
+    assert "".join(parts) == whole.markdown
+    assert whole.total_chars == len(whole.markdown)
+
+
+async def test_selector_keeps_only_that_part(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        page = await r.read(f"{site}/article", selector="footer")
+        missing = await r.read(f"{site}/article", selector="#nothing-here")
+    assert page.ok and "FooterText" in page.markdown and "Why visual timers" not in page.markdown
+    assert not missing.ok and "selector" in missing.error
+
+
+async def test_metadata_and_markdown_negotiation(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        meta = await r.read(f"{site}/meta")
+        md = await r.read(f"{site}/docs-md")
+    assert meta.description == "A page about timers." and meta.author == "Ada Example"
+    assert meta.published == "2026-03-01" and meta.language == "en"
+    assert md.ok and md.mode == "markdown" and md.title == "Served As Markdown"
+
+
+async def test_highlighted_code_keeps_its_lines(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        page = await r.read(f"{site}/code")
+    assert "npm create vite@latest my-project\ncd my-project" in page.markdown
+
+
+async def test_cache_can_be_turned_off(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0, cache_seconds=0)) as r:
+        await r.read(f"{site}/article")
+        assert not r._cache
+
+
+async def test_site_reads_section_and_builds_llms_txt(site):
+    from pagelamp.site import in_scope, read_site, scope_of
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        result = await read_site(r, f"{site}/docs/a", max_pages=10)
+    urls = [p.url for p in result.pages]
+    assert f"{site}/docs/a" in urls and f"{site}/docs/b" in urls and f"{site}/docs/c" in urls
+    assert not any("/outside" in u for u in urls)
+    assert "- [Doc B]" in result.llms_txt
+    assert "Body of doc C" in result.llms_full_txt
+    assert in_scope("https://x.com/docs/y", scope_of("https://x.com/docs/intro"))
+    assert not in_scope("https://x.com/blog/y", scope_of("https://x.com/docs/intro"))
+
+
+async def test_mcp_paging_and_site_tool(site):
+    from pagelamp.mcp_server import build_server
+    server = build_server(Settings(allow_private_hosts=True, per_host_delay=0))
+    try:
+        names = {t.name for t in await server.list_tools()}
+        assert {"read_page", "read_pages", "list_site_pages"} <= names
+        first = str(await server.call_tool("read_page", {"url": f"{site}/article", "max_chars": 1000}))
+        assert "Continue with start=" in first
+        listing = str(await server.call_tool("list_site_pages", {"url": f"{site}/docs/a"}))
+        assert "Doc B" in listing
+    finally:
+        await server._pagelamp_reader.close()

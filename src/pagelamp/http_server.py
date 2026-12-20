@@ -78,9 +78,17 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
             raw = full is True or str(full).lower() in ("1", "true", "yes")
             max_chars = _int(params, "max_chars", None, 1, 2_000_000)
             timeout = _int(params, "timeout", 30, 1, 120)
+            start = _int(params, "start", 0, 0, 100_000_000)
+            selector = params.get("selector")
+            if selector is not None and (not isinstance(selector, str) or len(selector) > 500):
+                raise BadRequest("selector must be a CSS selector of at most 500 characters")
         except BadRequest as e:
             return web.json_response({"error": str(e)}, status=400)
-        page = await reader.read(url, mode=mode, raw=raw, max_chars=max_chars, timeout=timeout)
+        try:
+            page = await reader.read(url, mode=mode, raw=raw, max_chars=max_chars, timeout=timeout,
+                                     start=start, selector=selector or None)
+        except ValueError as e:
+            return web.json_response({"error": str(e)}, status=400)
         status = _status_for(page)
         if fmt in ("md", "markdown"):
             if not page.ok:
@@ -93,6 +101,21 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
     async def health(_request):
         return web.json_response({"ok": True, "browser_open": reader.browser_open})
 
+    async def site(request: web.Request) -> web.StreamResponse:
+        from .site import read_site
+
+        url = request.query.get("url", "").strip()
+        if not url:
+            return web.json_response({"error": "url is required"}, status=400)
+        try:
+            max_pages = _int(dict(request.query), "max_pages", 30, 1, 200)
+            result = await read_site(reader, url, max_pages)
+        except (BadRequest, ValueError) as e:
+            return web.json_response({"error": str(e)}, status=400)
+        which = request.query.get("file", "llms.txt")
+        text = result.llms_full_txt if which == "llms-full.txt" else result.llms_txt
+        return web.Response(text=text, status=200 if result.pages else 502, content_type="text/plain")
+
     async def cleanup(_app):
         await reader.close()
 
@@ -100,6 +123,7 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
     app.router.add_route("GET", "/read", read)
     app.router.add_route("POST", "/read", read)
     app.router.add_get("/health", health)
+    app.router.add_get("/site", site)
     app.on_cleanup.append(cleanup)
     return app
 

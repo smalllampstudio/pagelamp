@@ -82,12 +82,45 @@ async def site():
     async def text(_request):
         return web.Response(text="plain notes " * 50, content_type="text/plain")
 
+    async def meta(_request):
+        return web.Response(content_type="text/html", text=f"""<!doctype html><html lang="en"><head>
+<title>Meta Page</title><meta name="description" content="A page about timers.">
+<meta name="author" content="Ada Example"><meta property="article:published_time" content="2026-03-01">
+</head><body><article><h1>Meta Page</h1>{PARA * 6}</article></body></html>""")
+
+    async def docs_md(request):
+        if "text/markdown" in request.headers.get("Accept", ""):
+            return web.Response(text="# Served As Markdown\n\n" + "Plain words. " * 60,
+                                content_type="text/markdown")
+        return web.Response(text=ARTICLE, content_type="text/html")
+
+    async def code(_request):
+        block = ('<pre class="shiki"><code><span class="line"><span>npm create vite@latest my-project</span>'
+                 '</span><span class="line"><span>cd my-project</span></span></code></pre>')
+        return web.Response(content_type="text/html", text=f"""<!doctype html><html><head>
+<title>Code</title></head><body><article><h1>Install</h1>{PARA * 3}{block}{PARA * 3}</article></body></html>""")
+
+    def doc(name, links):
+        async def handler(_request):
+            nav = "".join(f'<a href="{href}">{href}</a> ' for href in links)
+            return web.Response(content_type="text/html", text=f"""<!doctype html><html><head>
+<title>Doc {name}</title></head><body><nav>{nav}</nav><article><h1>Doc {name}</h1>
+<p>Body of doc {name}. {PARA * 4}</p></article></body></html>""")
+        return handler
+
     async def forbidden(_request):
         return web.Response(text="<h1>Forbidden</h1><p>Members only.</p>", status=403,
                             content_type="text/html")
 
     app = web.Application()
     app.router.add_get("/forbidden", forbidden)
+    app.router.add_get("/meta", meta)
+    app.router.add_get("/docs-md", docs_md)
+    app.router.add_get("/code", code)
+    app.router.add_get("/docs/a", doc("A", ["/docs/b", "/outside"]))
+    app.router.add_get("/docs/b", doc("B", ["/docs/c", "/docs/a"]))
+    app.router.add_get("/docs/c", doc("C", ["/docs/a"]))
+    app.router.add_get("/outside", doc("Out", []))
     app.router.add_get("/flaky", flaky)
     app.router.add_get("/doc.pdf", pdf)
     app.router.add_get("/file.zip", zip_file)

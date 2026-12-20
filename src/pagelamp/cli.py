@@ -51,7 +51,9 @@ def _settings(args) -> Settings:
 async def _read(args) -> int:
     async with Reader(_settings(args)) as reader:
         pages = await reader.read_many(args.urls, mode=args.mode, raw=args.full_page,
-                                       max_chars=args.max_chars, timeout=args.timeout)
+                                       max_chars=args.max_chars, timeout=args.timeout,
+                                       start=args.start, selector=args.selector,
+                                       wait_for=args.wait_for)
     failed = 0
     parts = []
     for p in pages:
@@ -77,6 +79,33 @@ async def _read(args) -> int:
     elif text:
         sys.stdout.write(text + "\n")
     return 1 if failed == len(pages) else 0
+
+
+async def _site(args) -> int:
+    from pathlib import Path
+
+    from .site import read_site
+
+    out = Path(args.out)
+    if not out.is_dir():
+        print(f"pagelamp: {out} is not a folder", file=sys.stderr)
+        return 1
+
+    def progress(page) -> None:
+        mark = "ok " if page.ok else "-- "
+        print(f"{mark}{page.url}" + ("" if page.ok else f"  ({page.error})"), file=sys.stderr)
+
+    async with Reader(_settings(args)) as reader:
+        result = await read_site(reader, args.url, args.max_pages,
+                                 use_sitemap=not args.no_sitemap, on_page=progress)
+    if not result.pages:
+        print("pagelamp: no page could be read", file=sys.stderr)
+        return 1
+    (out / "llms.txt").write_text(result.llms_txt, encoding="utf-8")
+    (out / "llms-full.txt").write_text(result.llms_full_txt, encoding="utf-8")
+    print(f"Read {len(result.pages)} pages ({len(result.failed)} failed). "
+          f"Wrote {out / 'llms.txt'} and {out / 'llms-full.txt'}.", file=sys.stderr)
+    return 0
 
 
 def _setup() -> int:
@@ -110,8 +139,19 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--full-page", action="store_true", help="keep menus, footers and sidebars")
     r.add_argument("--max-chars", type=_positive, help="cut each page at this many characters")
     r.add_argument("--timeout", type=_positive, default=30, help="seconds per page (default 30, at most 300)")
+    r.add_argument("--start", type=int, default=0,
+                   help="skip this many characters (with --max-chars, read a long page in pieces)")
+    r.add_argument("--selector", help="CSS selector: keep only this part of the page")
+    r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
     r.add_argument("--json", action="store_true", help="one JSON object per page")
     r.add_argument("-o", "--output", help="write to a file instead of the screen")
+
+    st = sub.add_parser("site", parents=[common],
+                        help="read a docs site or section and write llms.txt and llms-full.txt")
+    st.add_argument("url", help="a page in the section to read, e.g. https://docs.example.com/guide/")
+    st.add_argument("--max-pages", type=_positive, default=50, help="default 50")
+    st.add_argument("--out", default=".", help="folder for llms.txt and llms-full.txt (default: here)")
+    st.add_argument("--no-sitemap", action="store_true", help="only follow links, ignore sitemap.xml")
 
     sub.add_parser("mcp", parents=[common], help="run as an MCP server over stdio")
 
@@ -136,9 +176,13 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "read" and args.timeout > 300:
         parser.error("--timeout must be 300 seconds or less")
+    if args.command == "read" and args.start < 0:
+        parser.error("--start must be 0 or more")
     _be_nice()
     if args.command == "read":
         sys.exit(asyncio.run(_read(args)))
+    if args.command == "site":
+        sys.exit(asyncio.run(_site(args)))
     if args.command == "mcp":
         from .mcp_server import run_stdio
         run_stdio(_settings(args))

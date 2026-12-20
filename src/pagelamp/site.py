@@ -1,0 +1,140 @@
+"""Read a whole docs site (or one section of it) and build llms.txt and llms-full.txt."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+from .core import Page, Reader
+
+SKIP_EXT = (".pdf", ".zip", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".mp4",
+            ".mp3", ".css", ".js", ".json", ".xml", ".ico", ".dmg", ".exe", ".gz", ".txt")
+MAX_SITEMAP_URLS = 5000
+
+
+def canonical(url: str) -> str:
+    p = urlsplit(url)
+    path = p.path or "/"
+    if path != "/" and path.endswith("/"):
+        path = path[:-1]
+    return urlunsplit((p.scheme.lower(), p.netloc.lower(), path, p.query, ""))
+
+
+def scope_of(start_url: str) -> tuple[str, str]:
+    """Host and path prefix: https://x.com/docs/intro -> ("x.com", "/docs/")."""
+    p = urlsplit(start_url)
+    path = p.path or "/"
+    if not path.endswith("/"):
+        path = path.rsplit("/", 1)[0] + "/"
+    return p.netloc.lower(), path
+
+
+def in_scope(url: str, scope: tuple[str, str]) -> bool:
+    p = urlsplit(url)
+    host, prefix = scope
+    if p.netloc.lower() != host or p.scheme not in ("http", "https"):
+        return False
+    if p.path.lower().endswith(SKIP_EXT):
+        return False
+    path = p.path if p.path.endswith("/") else p.path + "/"
+    return path.startswith(prefix)
+
+
+def build_llms_txt(site_name: str, start_url: str, pages: list[Page]) -> str:
+    lines = [f"# {site_name}", "", f"> Pages read from {start_url}", "", "## Pages", ""]
+    for p in pages:
+        title = (p.title or p.url).replace("[", "(").replace("]", ")")
+        desc = f": {p.description}" if p.description else ""
+        lines.append(f"- [{title}]({p.url}){desc}")
+    return "\n".join(lines) + "\n"
+
+
+def build_llms_full_txt(site_name: str, pages: list[Page]) -> str:
+    parts = [f"# {site_name}\n"]
+    for p in pages:
+        parts.append(f"\n---\n\nSource: {p.url}\n\n# {p.title or p.url}\n\n{p.markdown}\n")
+    return "".join(parts)
+
+
+_LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
+
+
+async def sitemap_urls(reader: Reader, start: str) -> list[str]:
+    """Page URLs listed in the site's sitemap.xml (one level of sitemap index followed)."""
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(start))
+    found: list[str] = []
+    todo, seen = [origin + "/sitemap.xml"], set()
+    while todo and len(seen) < 6 and len(found) < MAX_SITEMAP_URLS:
+        url = todo.pop(0)
+        seen.add(url)
+        try:
+            r, body = await reader._download(url, 15, max_bytes=10_000_000, retry=False)
+        except Exception:
+            continue
+        if r.status_code >= 400:
+            continue
+        for loc in _LOC.findall(body.decode("utf-8", "replace")):
+            loc = urljoin(url, loc.replace("&amp;", "&"))
+            if loc.lower().endswith(".xml") or "sitemap" in urlsplit(loc).path.lower():
+                if loc not in seen:
+                    todo.append(loc)
+            else:
+                found.append(loc)
+    return found[:MAX_SITEMAP_URLS]
+
+
+@dataclass
+class SiteResult:
+    start: str
+    name: str
+    pages: list[Page] = field(default_factory=list)
+    failed: list[Page] = field(default_factory=list)
+
+    @property
+    def llms_txt(self) -> str:
+        return build_llms_txt(self.name, self.start, self.pages)
+
+    @property
+    def llms_full_txt(self) -> str:
+        return build_llms_full_txt(self.name, self.pages)
+
+
+async def read_site(reader: Reader, start: str, max_pages: int = 50, *, batch: int = 3,
+                    use_sitemap: bool = True, on_page=None, **read_kw) -> SiteResult:
+    """Read pages under the start URL's folder, breadth first, up to max_pages.
+
+    Pages listed in sitemap.xml under the same folder are read first, then links
+    found on the pages. on_page(page) is called for every page read; return False
+    from it to stop early.
+    """
+    if max_pages < 1:
+        raise ValueError("max_pages must be 1 or more")
+    start = canonical(start if "://" in start else "https://" + start)
+    scope = scope_of(start)
+    queue = [start]
+    seen = {start}
+    if use_sitemap:
+        for u in await sitemap_urls(reader, start):
+            c = canonical(u)
+            if c not in seen and in_scope(c, scope):
+                seen.add(c)
+                queue.append(c)
+    result = SiteResult(start=start, name="")
+    stop = False
+    while queue and len(result.pages) < max_pages and not stop:
+        take = min(batch, max_pages - len(result.pages))
+        group, queue = queue[:take], queue[take:]
+        for page in await reader.read_many(group, **read_kw):
+            for link in page.links:
+                c = canonical(link)
+                if c not in seen and in_scope(c, scope):
+                    seen.add(c)
+                    queue.append(c)
+            (result.pages if page.ok else result.failed).append(page)
+            if on_page is not None and on_page(page) is False:
+                stop = True
+            if stop or len(result.pages) >= max_pages:
+                break
+    first = result.pages[0] if result.pages else None
+    result.name = (first.site_name or first.title if first else "") or scope[0]
+    return result
