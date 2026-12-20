@@ -310,21 +310,57 @@ def _pptx(body: bytes) -> tuple[str, str]:
         first_title = first_title or title
         lines = [f"## Slide {n}" + (f": {title}" if title else "")]
         for shape in slide.shapes:
-            if shape == slide.shapes.title:
+            if shape == slide.shapes.title or _is_footer(shape):
                 continue
             if getattr(shape, "has_table", False) and shape.has_table:
                 lines.append(table([[c.text for c in row.cells] for row in shape.table.rows]))
             elif shape.has_text_frame:
+                open_levels: list[int] = []  # levels of the items this one sits under
                 for para in shape.text_frame.paragraphs:
                     t = "".join(r.text for r in para.runs).strip()
                     if t:
-                        lines.append("  " * para.level + "- " + t)
+                        while open_levels and open_levels[-1] >= para.level:
+                            open_levels.pop()
+                        lines.append("  " * len(open_levels) + "- " + t)
+                        open_levels.append(para.level)
         if slide.has_notes_slide:
             notes = slide.notes_slide.notes_text_frame.text.strip()
             if notes:
                 lines.append(f"\nNotes: {notes}")
         parts.append("\n".join(lines))
     return "\n\n".join(parts), first_title
+
+
+def _is_footer(shape) -> bool:
+    """Footer, slide number and date placeholders repeat on every slide; leave them out."""
+    try:
+        return shape.is_placeholder and shape.placeholder_format.type in (13, 15, 16)  # SLIDE_NUMBER, FOOTER, DATE
+    except Exception:
+        return False
+
+
+def _cell(v) -> str:
+    """A spreadsheet value as text: dates without a midnight time, whole floats without .0."""
+    import datetime as dt
+
+    if v is None:
+        return ""
+    if isinstance(v, dt.datetime) and v.time() == dt.time(0):
+        return v.date().isoformat()
+    if isinstance(v, float):
+        return str(int(v)) if v.is_integer() else format(v, ".10g")
+    return str(v).strip()
+
+
+def _tidy_rows(rows: list[list[str]]) -> list[list[str]]:
+    """Drop empty rows and the columns that are empty in every row."""
+    rows = [r for r in rows if any(c for c in r)]
+    if not rows:
+        return []
+    width = max(len(r) for r in rows)
+    rows = [r + [""] * (width - len(r)) for r in rows]
+    keep = [j for j in range(width) if any(r[j] for r in rows)]
+    return [[r[j] for j in keep] for r in rows]
 
 
 def _xlsx(body: bytes) -> str:
@@ -337,11 +373,18 @@ def _xlsx(body: bytes) -> str:
         for i, row in enumerate(ws.iter_rows(values_only=True)):
             if i > MAX_ROWS:
                 break
-            rows.append(["" if v is None else v for v in row])
-        body_md = table(rows)
-        if body_md:
-            more = f"\n\n[only the first {MAX_ROWS} rows are shown]" if len(rows) > MAX_ROWS else ""
-            parts.append(f"## {ws.title}\n\n{body_md}{more}")
+            rows.append([_cell(v) for v in row])
+        cut = len(rows) > MAX_ROWS
+        rows = _tidy_rows(rows[:MAX_ROWS])
+        if not rows:
+            continue
+        notes = []
+        while rows and sum(1 for c in rows[0] if c) == 1:  # title and note lines above the table
+            notes.append(next(c for c in rows.pop(0) if c))
+        rows = _tidy_rows(rows)
+        body_md = "\n\n".join(notes + ([table(rows)] if rows else []))
+        more = f"\n\n[only the first {MAX_ROWS} rows are shown]" if cut else ""
+        parts.append(f"## {ws.title}\n\n{body_md}{more}")
     wb.close()
     return "\n\n".join(parts)
 

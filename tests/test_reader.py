@@ -538,3 +538,16 @@ async def test_site_scope_keeps_the_folder(site):
         result = await read_site(r, f"{site}/docs/", max_pages=10, use_sitemap=False)
     assert all("/docs/" in p.url or p.url.endswith("/docs") for p in result.pages + result.failed)
     assert not any(p.url.endswith("/outside") for p in result.pages + result.failed)
+
+
+def test_wiki_section_headings_are_kept():
+    from pagelamp.core import extract_main
+    para = "<p>" + "Markdown is a lightweight markup language for plain text. " * 12 + "</p>"
+    html = ("<html><body><div id='content'><h1>Markdown</h1>" + para +
+            "".join(f'<div class="mw-heading mw-heading2"><h2 id="s{i}"><span id="a{i}"></span>Section {i}</h2>'
+                    f'<span class="mw-editsection"><span class="mw-editsection-bracket">[</span>'
+                    f'<a href="/w/index.php?action=edit&section={i}">edit</a>'
+                    f'<span class="mw-editsection-bracket">]</span></span></div>{para}' for i in range(1, 5)) +
+            "</div></body></html>")
+    md = extract_main(html)
+    assert "## Section 1" in md and "## Section 4" in md and "edit" not in md

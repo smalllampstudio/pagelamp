@@ -543,6 +543,13 @@ def page_metadata(html: str, url: str | None = None) -> dict:
     return out
 
 
+# "[edit]" links next to wiki headings (MediaWiki: Wikipedia, Fandom and others). With them
+# the extractor treats each heading as a link block and drops every section heading.
+_EDIT_LINKS = re.compile(r'<span class="mw-editsection">.*?</span>\s*</span>', re.S)
+# Empty anchors inside headings (<h2><span id="x"></span>Title</h2>) hide the heading too.
+_EMPTY_ANCHORS = re.compile(r'<(span|a)\s+id="[^"<>]*"\s*>\s*</\1>')
+
+
 def extract_main(html: str, url: str | None = None) -> str:
     """The page's main content as Markdown, found by trafilatura.
 
@@ -553,7 +560,7 @@ def extract_main(html: str, url: str | None = None) -> str:
         return ""
     import trafilatura
 
-    html = _fix_code_lines(html)
+    html = _fix_code_lines(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))
     try:
         return trafilatura.extract(
             html, url=url, output_format="markdown", favor_precision=True,

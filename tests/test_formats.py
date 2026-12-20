@@ -205,3 +205,50 @@ def test_office_xml_entities_are_not_read_from_disk():
 def test_fences_survive_backticks():
     md = convert("json", b'{"a": "```"}')[0]
     assert md.startswith("````json") and md.endswith("````")
+
+
+def test_spreadsheet_drops_empty_columns_and_keeps_notes_above_the_table():
+    import io
+
+    import openpyxl
+
+    from pagelamp.formats import _xlsx
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Data"
+    ws["A1"] = "Weekly prices"
+    ws["A2"] = "Prices in pence per litre."
+    ws.append([])
+    ws.append(["Date", None, "Price", None])
+    import datetime as dt
+    ws.append([dt.datetime(2026, 12, 14), None, 150.60196900000003, None])
+    ws["H20"] = None
+    buf = io.BytesIO()
+    wb.save(buf)
+    md = _xlsx(buf.getvalue())
+    assert "Weekly prices\n\nPrices in pence per litre." in md
+    assert "| Date | Price |" in md
+    assert "| 2026-12-14 | 150.601969 |" in md
+
+
+def test_slide_bullets_do_not_skip_levels():
+    import io
+
+    from pptx import Presentation
+
+    from pagelamp.formats import _pptx
+
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[1])
+    slide.shapes.title.text = "Plan"
+    frame = slide.placeholders[1].text_frame
+    frame.text = "the action plan"
+    for word in ("prevention", "detection"):
+        p = frame.add_paragraph()
+        p.text = word
+        p.level = 3
+    buf = io.BytesIO()
+    deck.save(buf)
+    md, _ = _pptx(buf.getvalue())
+    assert "- the action plan\n  - prevention\n  - detection" in md
