@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
+- Wikipedia and other MediaWiki pages keep their section headings.
+- Spreadsheets: empty rows and columns are dropped, title and note lines come before the table as text, and numbers lose binary noise (150.601969, not 150.60196900000003).
+- Slides: nested bullets keep a proper list shape; footers and slide numbers are left out.
 - `pagelamp shot` captures the whole page from the top, at 1280 pixels wide. Before, it could return only the last screen of a long page.
 - Sites that ask automated readers to say who they are (such as SEC.gov) now get a hint to use `--user-agent`.
 

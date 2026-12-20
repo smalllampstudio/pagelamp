@@ -33,7 +33,7 @@
 <main id="main">
 <section class="hero wrap">
   <div class="hero-text">
-    <p class="ver"><a href="https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md">Version 0.1.1</a> · Apache-2.0</p>
+    <p class="ver"><a href="https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md">Version 0.1.2</a> · Apache-2.0</p>
     <h1>Web pages, PDFs and Office files, read as clean Markdown on your own machine.</h1>
     <p class="sub">A command line tool and MCP server for you, your scripts and your AI assistant. Free and open source. No account, no API key, no monthly page count.</p>
     <div class="install">
@@ -48,8 +48,9 @@
     <a class="btn" href="https://github.com/smalllampstudio/pagelamp">View on GitHub</a>
   </div>
   <div class="term" aria-label="Real PageLamp output">
-    <div class="term-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><div role="tablist" aria-label="Examples" class="ttabs"><button role="tab" id="t-web" aria-controls="p-web" aria-selected="true" tabindex="0">Web page</button><button role="tab" id="t-pdf" aria-controls="p-pdf" aria-selected="false" tabindex="-1">PDF</button><button role="tab" id="t-site" aria-controls="p-site" aria-selected="false" tabindex="-1">Docs site</button></div></div>
-    <div class="term-body"><div role="tabpanel" id="p-web" aria-labelledby="t-web"><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://docs.python.org/3/tutorial/controlflow.html</span>
+    <div class="term-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">Real examples</span></div>
+    <div class="term-main"><div role="tablist" aria-label="Examples" aria-orientation="vertical" class="ttabs"><span class="grp" aria-hidden="true">Web pages</span><button role="tab" id="t-web" aria-controls="p-web" aria-selected="true" tabindex="0">Docs page</button><button role="tab" id="t-wiki" aria-controls="p-wiki" aria-selected="false" tabindex="-1">Wikipedia</button><button role="tab" id="t-zh" aria-controls="p-zh" aria-selected="false" tabindex="-1">Chinese page</button><span class="grp" aria-hidden="true">Files</span><button role="tab" id="t-pdf" aria-controls="p-pdf" aria-selected="false" tabindex="-1">PDF</button><button role="tab" id="t-xlsx" aria-controls="p-xlsx" aria-selected="false" tabindex="-1">Excel</button><button role="tab" id="t-pptx" aria-controls="p-pptx" aria-selected="false" tabindex="-1">PowerPoint</button><button role="tab" id="t-epub" aria-controls="p-epub" aria-selected="false" tabindex="-1">EPUB book</button><span class="grp" aria-hidden="true">More</span><button role="tab" id="t-feed" aria-controls="p-feed" aria-selected="false" tabindex="-1">RSS feed</button><button role="tab" id="t-site" aria-controls="p-site" aria-selected="false" tabindex="-1">Docs site to llms.txt</button></div>
+    <div class="term-body"><div role="tabpanel" id="p-web" aria-labelledby="t-web" class="tp"><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://docs.python.org/3/tutorial/controlflow.html</span>
 <span class="c">&lt;!-- https://docs.python.org/3/tutorial/controlflow.html · http · 39847 chars --&gt;</span>
 <span class="h"># 4. More Control Flow Tools</span>
 
@@ -71,7 +72,33 @@ Please enter an integer: 42
 ...     print(&#x27;Zero&#x27;)
 ... elif x == 1:
 ...     print(&#x27;Single&#x27;)
-... else:</pre></div><div role="tabpanel" id="p-pdf" aria-labelledby="t-pdf" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf</span>
+... else:</pre></div><div role="tabpanel" id="p-wiki" aria-labelledby="t-wiki" class="tp" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://en.wikipedia.org/wiki/Markdown</span>
+<span class="c">&lt;!-- https://en.wikipedia.org/wiki/Markdown · http · 43618 chars --&gt;</span>
+
+[infobox and introduction left out here]
+
+<span class="h">## History</span>
+
+Markdown was inspired by pre-existing <span class="l">[conventions]</span><span class="c">(&lt;https://en.wikipedia.org/wiki/Convention_(norm)</span>&gt;) for marking up <span class="l">[plain text]</span><span class="c">(https://en.wikipedia.org/wiki/Plain_text)</span> in <span class="l">[email]</span><span class="c">(https://en.wikipedia.org/wiki/Email)</span> and <span class="l">[usenet]</span><span class="c">(https://en.wikipedia.org/wiki/Usenet)</span> posts,&lt;sup&gt;[\[13\]](https://en.wikipedia.org/wiki/Markdown#cite_note-ArsTechnica2014-13)&lt;/sup&gt; such as the earlier markup languages <span class="l">[setext]</span><span class="c">(https://en.wikipedia.org/wiki/Setext)</span> (c. 1992), <span class="l">[Textile]</span><span class="c">(&lt;https://en.wikipedia.org/wiki/Textile_(markup_language)</span>&gt;) (c. 2002), and <span class="l">[reStructuredText]</span><span class="c">(https://en.wikipedia.org/wiki/ReStructuredText)</span> (c. 2002).[\[9\]](https://en.wikipedia.org/wiki/Markdown#cite_note-philosophy-9)
+
+In 2002, <span class="l">[Aaron Swartz]</span><span class="c">(https://en.wikipedia.org/wiki/Aaron_Swartz)</span> created <span class="l">[atx]</span><span class="c">(&lt;https://en.wikipedia.org/wiki/Atx_(markup_language)</span>&gt;) and referred to it as &quot;the true structured text format&quot;. Gruber created the Markdown language in 2004 with Swartz as his &quot;sounding board&quot;.&lt;sup&gt;[\[14\]](https://en.wikipedia.org/wiki/Markdown#cite_note-Gruber-14)&lt;/sup&gt; The goal of the language was to enable people &quot;to write using an easy-to-read and easy-to-write plain text format, optionally convert it to structurally valid <span class="l">[XHTML]</span><span class="c">(https://en.wikipedia.org/wiki/XHTML)</span> (or <span class="l">[HTML]</span><span class="c">(https://en.wikipedia.org/wiki/HTML)</span>)&quot;.[\[5\]](https://en.wikipedia.org/wiki/Markdown#cite_note-md-5)
+
+Another key design goal was *readability*, that the language be readable as-is, without looking like it has been marked up with tags or formatting instructions,&lt;sup&gt;[\[9\]](https://en.wikipedia.org/wiki/Markdown#cite_note-philosophy-9)&lt;/sup&gt; unlike text formatted with &quot;heavier&quot; <span class="l">[markup languages]</span><span class="c">(https://en.wikipedia.org/wiki/Markup_language)</span>, such as <span class="l">[Rich Text Format]</span><span class="c">(https://en.wikipedia.org/wiki/Rich_Text_Format)</span> (RTF), HTML, or even <span class="l">[wikitext]</span><span class="c">(https://en.wikipedia.org/wiki/Wikitext)</span>, each of which have obvious in-line tags and formatting instructions which can make the text more difficult for humans to read.&lt;sup&gt;\<span class="l">[*[citation needed]</span><span class="c">(https://en.wikipedia.org/wiki/Wikipedia:Citation_needed)</span>* \]&lt;/sup&gt;
+
+Gruber wrote a <span class="l">[Perl]</span><span class="c">(https://en.wikipedia.org/wiki/Perl)</span> script, `Markdown.pl`, which converts marked-up text input to valid, <span class="l">[well-formed]</span><span class="c">(https://en.wikipedia.org/wiki/Well-formed_document)</span> XHTML or HTML, encoding angle brackets (`&lt;`, `&gt;`) and <span class="l">[ampersands]</span><span class="c">(https://en.wikipedia.org/wiki/Ampersand)</span> (`&amp;`), which would be misinterpreted as special characters in those languages. It can take the role of a standalone script, a plugin for <span class="l">[Blosxom]</span><span class="c">(https://en.wikipedia.org/wiki/Blosxom)</span> or <span class="l">[Movable Type]</span><span class="c">(https://en.wikipedia.org/wiki/Movable_Type)</span>, or of a text filter for <span class="l">[BBEdit]</span><span class="c">(https://en.wikipedia.org/wiki/BBEdit)</span>.[\[5\]](https://en.wikipedia.org/wiki/Markdown#cite_note-md-5)</pre></div><div role="tabpanel" id="p-zh" aria-labelledby="t-zh" class="tp" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://zh.wikipedia.org/wiki/Markdown</span>
+<span class="c">&lt;!-- https://zh.wikipedia.org/wiki/Markdown · http · 24966 chars --&gt;</span>
+
+[infobox and introduction left out here]
+
+<span class="h">## 历史</span>
+
+約翰·格魯伯在2004年創造了Markdown語言，在語法上有很大一部分是跟<span class="l">[亚伦·斯沃茨]</span><span class="c">(https://zh.wikipedia.org/wiki/%E4%BA%9A%E4%BC%A6%C2%B7%E6%96%AF%E6%B2%83%E8%8C%A8)</span>共同合作的。這個語言的目的是希望大家使用「易於閱讀、易於撰寫的純文字格式，並選擇性地轉換成有效的XHTML（或是HTML）」。
+
+其中最重要的設計是可讀性，也就是說這個語言應該要能直接在字面上閱讀，而不用记忆格式化指令標記（像是<span class="l">[RTF]</span><span class="c">(https://zh.wikipedia.org/wiki/RTF)</span>與HTML）。
+
+因此，它是現行電子郵件標記格式的慣例，雖然它也借鑒了幾個早期的標記語言，如：<span class="l">[Setext]</span><span class="c">(https://zh.wikipedia.org/w/index.php?title=Setext&amp;action=edit&amp;redlink=1)</span>、<span class="l">[Textile]</span><span class="c">(&lt;https://zh.wikipedia.org/w/index.php?title=Textile_(%E6%A0%87%E8%AE%B0%E8%AF%AD%E8%A8%80)</span>&amp;action=edit&amp;redlink=1&gt;)、<span class="l">[reStructuredText]</span><span class="c">(https://zh.wikipedia.org/wiki/ReStructuredText)</span>。格魯伯也编写了的<span class="l">[Perl]</span><span class="c">(https://zh.wikipedia.org/wiki/Perl)</span>脚本：*Markdown.pl*，用於把Markdown语法编写的内容转换成有效的、结构良好的XHTML或HTML内容，并将左尖括号`&lt;`和号替换成它们各自的<span class="l">[&amp;]</span><span class="c">(https://zh.wikipedia.org/wiki/Ampersand)</span><span class="l">[字符实体引用]</span><span class="c">(https://zh.wikipedia.org/wiki/%E5%AD%97%E7%AC%A6%E5%AE%9E%E4%BD%93%E5%BC%95%E7%94%A8)</span>。它可以用作单独的脚本，<span class="l">[Blosxom]</span><span class="c">(https://zh.wikipedia.org/wiki/Blosxom)</span>和<span class="l">[Movable Type]</span><span class="c">(https://zh.wikipedia.org/wiki/Movable_Type)</span>的插件又或者BBEdit的文本过滤器&lt;sup&gt;[\[4\]](https://zh.wikipedia.org/wiki/Markdown#cite_note-md-4)&lt;/sup&gt;。Markdown也已经被其他人用Perl和别的编程语言重新实现，其中一个Perl<span class="l">[模块]</span><span class="c">(&lt;https://zh.wikipedia.org/wiki/%E6%A8%A1%E5%9D%97_(%E7%A8%8B%E5%BA%8F%E8%AE%BE%E8%AE%A1)</span>&gt;)放在了<span class="l">[CPAN]</span><span class="c">(https://zh.wikipedia.org/wiki/CPAN)</span>(Text::Markdown)上。它基于一个<span class="l">[BSD风格的许可证]</span><span class="c">(https://zh.wikipedia.org/wiki/BSD%E8%AE%B8%E5%8F%AF%E8%AF%81#BSD风格的许可证)</span>分发并可以作为几个<span class="l">[内容管理系统]</span><span class="c">(https://zh.wikipedia.org/wiki/%E5%86%85%E5%AE%B9%E7%AE%A1%E7%90%86%E7%B3%BB%E7%BB%9F)</span>的插件[\[8\]](https://zh.wikipedia.org/wiki/Markdown#cite_note-9)&lt;sup&gt;[\[9\]](https://zh.wikipedia.org/wiki/Markdown#cite_note-10)&lt;/sup&gt;。
+
+<span class="h">### 标准化</span></pre></div><div role="tabpanel" id="p-pdf" aria-labelledby="t-pdf" class="tp" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf</span>
 <span class="c">&lt;!-- https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf · pdf · 70126 chars --&gt;</span>
 
 [pages 1 to 5 left out here]
@@ -91,7 +118,94 @@ executives, managers, and practitioners, regardless of their cybersecurity exper
 Because the outcomes are sector-, country-, and technology-neutral, they provide an
 organization with the flexibility needed to address its unique risks, technologies, and
 mission considerations.
-• CSF Organizational Profiles, which are a mechanism for describing an organization’s</pre></div><div role="tabpanel" id="p-site" aria-labelledby="t-site" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp site https://www.python-httpx.org/ --max-pages 8</span>
+• CSF Organizational Profiles, which are a mechanism for describing an organization’s</pre></div><div role="tabpanel" id="p-xlsx" aria-labelledby="t-xlsx" class="tp wide" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://assets.publishing.service.gov.uk/media/6b20195fb13e8be19e32d1df/Weekly_Fuel_Prices_14-12-26.xlsx</span>
+<span class="c">&lt;!-- https://assets.publishing.service.gov.uk/media/6b20195fb13e8be19e32d1df/Weekly_Fuel_Prices_14-12-26.xlsx · xlsx · 85054 chars --&gt;</span>
+
+[cover, contents and chart sheets left out here]
+
+<span class="h">## Data</span>
+
+Weekly prices time series (from 2003)
+
+ULSP: Ultra low sulphur unleaded petrol.
+
+[more notes]
+
+| Date | ULSP: Pump price (p/litre) | ULSP: Diff on previous week (p/litre) | ULSP: Diff on previous year (p/litre) | ULSP: Duty rate (p/litre) | ULSP: VAT rate (%) | ULSD: Pump price (p/litre) | ULSD: Diff on previous week (p/litre) | ULSD: Diff on previous year (p/litre) | ULSD: Duty rate (p/litre) | ULSD: VAT rate (%) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2003-06-09 | 74.590284 |  |  | 45.82 | 17.5 | 76.773394 |  |  | 45.82 | 17.5 |
+| 2003-06-16 | 74.469143 | -0.121141 |  | 45.82 | 17.5 | 76.689054 | -0.08434 |  | 45.82 | 17.5 |
+| 2003-06-23 | 74.423566 | -0.045577 |  | 45.82 | 17.5 | 76.620546 | -0.068508 |  | 45.82 | 17.5 |
+| 2003-06-30 | 74.352421 | -0.071145 |  | 45.82 | 17.5 | 76.50526 | -0.115286 |  | 45.82 | 17.5 |
+| 2003-07-07 | 74.283737 | -0.068684 |  | 45.82 | 17.5 | 76.457376 | -0.047884 |  | 45.82 | 17.5 |
+| 2003-07-14 | 74.206577 | -0.07716 |  | 45.82 | 17.5 | 76.40812 | -0.049256 |  | 45.82 | 17.5 |
+| 2003-07-21 | 75.06524 | 0.858663 |  | 45.82 | 17.5 | 76.899144 | 0.491024 |  | 45.82 | 17.5 |
+| 2003-07-28 | 75.100855 | 0.035615 |  | 45.82 | 17.5 | 76.861864 | -0.03728 |  | 45.82 | 17.5 |</pre></div><div role="tabpanel" id="p-pptx" aria-labelledby="t-pptx" class="tp" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://assets.publishing.service.gov.uk/media/5a7f5e78ed915d74e622a0af/Tackling_high_blood_pressure_-_standard_slide-set.pptx</span>
+<span class="c">&lt;!-- https://assets.publishing.service.gov.uk/media/5a7f5e78ed915d74e622a0af/Tackling_high_blood_pressure_-_standard_slide-set.pptx · pptx · 16461 chars --&gt;</span>
+<span class="h"># Tackling high blood pressure</span>
+
+<span class="h">## Slide 1: Tackling high blood pressure</span>
+- Core slide deck – prepared 28 January 2015
+
+<span class="h">## Slide 2: Contents</span>
+- what is high blood pressure?
+- why high blood pressure matters
+- current performance
+- the Blood Pressure System Leadership Board
+- the action plan
+  - prevention
+  - detection
+  - management
+  - resource hub
+  - healthier lives hypertension atlas
+  - future plans
+  - contact information
+
+<span class="h">## Slide 3: What is high blood pressure?</span>
+- hypertension is the medical term for high blood pressure, it means that there is too much pressure in your blood vessels, which can damage your blood vessels and cause health problems
+- high blood pressure is a major risk factor for stroke, heart attack, heart failure, chronic kidney disease and dementia
+- certain factors can increase your risk of developing high blood pressure, these include:
+- being overweight or obese
+- eating too much salt
+- not eating enough fruit and vegetables
+- not doing enough exercise
+- being of African or Caribbean descent
+- drinking a lot of alcohol</pre></div><div role="tabpanel" id="p-epub" aria-labelledby="t-epub" class="tp" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://www.gutenberg.org/ebooks/1342.epub3.images</span>
+<span class="c">&lt;!-- https://www.gutenberg.org/cache/epub/1342/pg1342-images-3.epub · epub · 746174 chars --&gt;</span>
+
+[title page and contents left out here]
+
+Chapter I.
+
+IT is a truth universally acknowledged, that a single man in possession of a good fortune must be in want of a wife.
+
+However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered as the rightful property of some one or other of their daughters.
+
+“My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield Park is let at last?”
+
+Mr. Bennet replied that he had not.
+
+“But it is,” returned she; “for Mrs. Long has just been here, and she told me all about it.”
+
+Mr. Bennet made no answer.</pre></div><div role="tabpanel" id="p-feed" aria-labelledby="t-feed" class="tp" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://pypi.org/rss/project/httpx/releases.xml</span>
+<span class="c">&lt;!-- https://pypi.org/rss/project/httpx/releases.xml · feed · 4685 chars --&gt;</span>
+<span class="h"># PyPI recent updates for httpx</span>
+
+<span class="h">## [0.29.0](https://pypi.org/project/httpx/0.29.0/)</span>
+*Thu, 26 Nov 2026 15:58:35 GMT*
+The next generation HTTP client.
+
+<span class="h">## [1.0.dev6](https://pypi.org/project/httpx/1.0.dev6/)</span>
+*Mon, 31 Aug 2026 17:59:54 GMT*
+HTTP, for Python.
+
+<span class="h">## [1.0.dev5](https://pypi.org/project/httpx/1.0.dev5/)</span>
+*Fri, 21 Aug 2026 10:59:57 GMT*
+HTTP, for Python.
+
+<span class="h">## [1.0.dev4](https://pypi.org/project/httpx/1.0.dev4/)</span>
+*Wed, 19 Aug 2026 12:36:32 GMT*
+HTTP, for Python.</pre></div><div role="tabpanel" id="p-site" aria-labelledby="t-site" class="tp" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp site https://www.python-httpx.org/ --max-pages 8</span>
 <span class="ok">ok</span> https://www.python-httpx.org/
 <span class="ok">ok</span> https://www.python-httpx.org/api/
 <span class="ok">ok</span> https://www.python-httpx.org/async/
@@ -110,8 +224,8 @@ $ head llms.txt
 <span class="h">## Pages</span>
 
 - <span class="l">[HTTPX]</span><span class="c">(https://www.python-httpx.org/)</span>: A next-generation HTTP client for Python.
-- <span class="l">[Developer Interface - HTTPX]</span><span class="c">(https://www.python-httpx.org/api/)</span>: A next-generation HTTP client for Python.</pre></div></div>
-    <p class="term-note">Real output, shortened to fit.</p>
+- <span class="l">[Developer Interface - HTTPX]</span><span class="c">(https://www.python-httpx.org/api/)</span>: A next-generation HTTP client for Python.</pre></div></div></div>
+    <p class="term-note">Real output from PageLamp 0.1.2. Long results are shortened here; the notes in brackets mark the gaps.</p>
   </div>
 </section>
 

@@ -14,8 +14,9 @@ for (const list of document.querySelectorAll('[role="tablist"]')) {
   tabs.forEach((tab, i) => {
     tab.addEventListener('click', () => select(tab));
     tab.addEventListener('keydown', (ev) => {
-      const step = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
+      const step = ['ArrowRight', 'ArrowDown'].includes(ev.key) ? 1 : ['ArrowLeft', 'ArrowUp'].includes(ev.key) ? -1 : 0;
       if (!step) return;
+      ev.preventDefault();
       const next = tabs[(i + step + tabs.length) % tabs.length];
       next.focus();
       select(next);
