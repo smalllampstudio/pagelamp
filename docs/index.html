@@ -4,98 +4,141 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PageLamp: web pages, PDFs and Office files as Markdown, on your machine</title>
-<meta name="description" content="A free, open-source command line tool and MCP server that reads web pages, PDFs and Office files as clean Markdown on your own machine. Respects robots.txt.">
+<meta name="description" content="Free, open-source command line tool and MCP server that reads web pages, PDFs and Office files as clean Markdown on your own machine. Respects robots.txt.">
 <link rel="canonical" href="https://smalllampstudio.github.io/pagelamp/">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <meta property="og:title" content="PageLamp">
-<meta property="og:description" content="Read web pages, PDFs and Office files as clean Markdown, on your own machine.">
+<meta property="og:description" content="Web pages, PDFs and Office files as clean Markdown, on your own machine.">
 <meta property="og:image" content="https://smalllampstudio.github.io/pagelamp/img/page.png">
-<style>
-:root {
-  --bg: #fbfbfa; --surface: #ffffff; --line: #e4e3df;
-  --text: #1c1c1a; --text2: #57564f; --mark: #c2410c; --code-bg: #f3f2ee;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #161615; --surface: #1f1f1d; --line: #34332f;
-          --text: #ecebe6; --text2: #a9a79e; --mark: #f08a4b; --code-bg: #262623; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text);
-  font: 1rem/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
-a { color: inherit; }
-code, pre, .cmd { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-.wrap { max-width: 72rem; margin: 0 auto; padding: 0 1.5rem; }
-header { padding: 1.5rem 0; display: flex; justify-content: space-between; align-items: center; }
-header .name { font-weight: 600; }
-header nav a { color: var(--text2); text-decoration: none; margin-left: 1.5rem; }
-header nav a:hover { color: var(--text); }
-.intro { padding: 3rem 0 2.5rem; max-width: 44rem; }
-h1 { font-size: 2.4rem; line-height: 1.15; margin: 0 0 1rem; letter-spacing: -0.01em; }
-.intro p { color: var(--text2); font-size: 1.15rem; margin: 0 0 1.5rem; }
-.cmd { display: inline-flex; align-items: center; gap: .75rem; background: var(--surface);
-  border: 1px solid var(--line); border-radius: .5rem; padding: .7rem 1rem; font-size: 1rem; }
-.cmd button { font: inherit; font-size: .85rem; border: 1px solid var(--line); background: var(--bg);
-  color: var(--text2); border-radius: .35rem; padding: .2rem .6rem; cursor: pointer; }
-section { padding: 2.5rem 0; border-top: 1px solid var(--line); }
-h2 { font-size: 1.35rem; margin: 0 0 .4rem; }
-.lead { color: var(--text2); margin: 0 0 1.5rem; max-width: 44rem; }
-.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-.pane { background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; overflow: hidden; display: flex; flex-direction: column; }
-.pane .label { font-size: .85rem; color: var(--text2); padding: .55rem .9rem; border-bottom: 1px solid var(--line); }
-.pane img { display: block; width: 100%; height: 32rem; object-fit: cover; object-position: top; }
-.pane pre { margin: 0; padding: .9rem; height: 32rem; overflow: auto; font-size: .8rem; line-height: 1.5;
-  white-space: pre-wrap; word-break: break-word; background: var(--code-bg); }
-.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem; }
-.grid3 h3 { font-size: 1rem; margin: 0 0 .4rem; }
-.grid3 p { color: var(--text2); margin: 0 0 .6rem; font-size: .95rem; }
-.grid3 pre { margin: 0; background: var(--code-bg); border-radius: .4rem; padding: .6rem .75rem; font-size: .8rem; overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: .95rem; }
-th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-weight: 600; }
-td:first-child { color: var(--text2); }
-td.us { color: var(--text); font-weight: 500; }
-.note { color: var(--text2); font-size: .85rem; margin-top: .8rem; }
-footer { padding: 2rem 0 3rem; color: var(--text2); font-size: .85rem; border-top: 1px solid var(--line); }
-@media (max-width: 48rem) {
-  .pair, .grid3 { grid-template-columns: 1fr; }
-  h1 { font-size: 1.9rem; }
-  .pane img, .pane pre { height: 22rem; }
-  .table-scroll { overflow-x: auto; }
-}
-</style>
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"PageLamp","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.apache.org/licenses/LICENSE-2.0","url":"https://smalllampstudio.github.io/pagelamp/","codeRepository":"https://github.com/smalllampstudio/pagelamp"}</script>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="wrap">
-<header>
-  <span class="name">PageLamp</span>
-  <nav><a href="https://github.com/smalllampstudio/pagelamp">GitHub</a><a href="https://pypi.org/project/pagelamp/">PyPI</a></nav>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="shade" d="M10.5 4h11l4.5 11H6z"/><rect class="stand" x="15" y="15" width="2" height="9"/><rect class="stand" x="9.5" y="24" width="13" height="3" rx="1.5"/></svg><span>PageLamp</span></a>
+    <nav aria-label="Main">
+      <a href="#formats">Formats</a>
+      <a href="#assistants">MCP</a>
+      <a href="#benchmark">Benchmark</a>
+      <a href="https://github.com/smalllampstudio/pagelamp#readme">Docs</a>
+      <a class="gh" href="https://github.com/smalllampstudio/pagelamp" aria-label="PageLamp on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </nav>
+  </div>
 </header>
 
-<div class="intro">
-  <h1>Web pages, PDFs and Office files as clean Markdown, on your own machine.</h1>
-  <p>A command line tool and MCP server for you, your scripts and your AI assistant. Free, open source, no account.</p>
-  <span class="cmd"><span id="install">pipx install pagelamp</span><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('install').textContent);this.textContent='Copied'">Copy</button></span>
-</div>
+<main id="main">
+<section class="hero wrap">
+  <div class="hero-text">
+    <p class="ver"><a href="https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md">Version 0.1.1</a> · Apache-2.0</p>
+    <h1>Web pages, PDFs and Office files, read as clean Markdown on your own machine.</h1>
+    <p class="sub">A command line tool and MCP server for you, your scripts and your AI assistant. Free and open source. No account, no API key, no monthly page count.</p>
+    <div class="install">
+      <div class="itabs" role="tablist" aria-label="Install with">
+        <button role="tab" aria-selected="true" data-cmd="uv tool install pagelamp">uv</button>
+        <button role="tab" aria-selected="false" data-cmd="pipx install pagelamp">pipx</button>
+        <button role="tab" aria-selected="false" data-cmd="pip install pagelamp">pip</button>
+      </div>
+      <div class="code inst"><pre><span class="p">$</span> <span id="icmd">uv tool install pagelamp</span></pre><button class="copy" type="button" data-copy-from="icmd" aria-label="Copy install command">Copy</button></div>
+      <p class="hint">Python 3.11 or later, macOS or Linux. For pages that need a browser, run <code>pagelamp setup</code> once.</p>
+    </div>
+    <a class="btn" href="https://github.com/smalllampstudio/pagelamp">View on GitHub</a>
+  </div>
+  <div class="term" aria-label="Real PageLamp output">
+    <div class="term-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><div role="tablist" aria-label="Examples" class="ttabs"><button role="tab" id="t-web" aria-controls="p-web" aria-selected="true" tabindex="0">Web page</button><button role="tab" id="t-pdf" aria-controls="p-pdf" aria-selected="false" tabindex="-1">PDF</button><button role="tab" id="t-site" aria-controls="p-site" aria-selected="false" tabindex="-1">Docs site</button></div></div>
+    <div class="term-body"><div role="tabpanel" id="p-web" aria-labelledby="t-web"><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://docs.python.org/3/tutorial/controlflow.html</span>
+<span class="c">&lt;!-- https://docs.python.org/3/tutorial/controlflow.html · http · 39847 chars --&gt;</span>
+<span class="h"># 4. More Control Flow Tools</span>
 
-<section>
-  <h2>The page you see, and what your assistant gets</h2>
-  <p class="lead">Menus, sidebars and footers are left out. Code blocks keep their line breaks. This is real output from <code>pagelamp</code> on a Python docs page.</p>
-  <div class="pair">
-    <div class="pane"><div class="label">docs.python.org, in a browser</div>
-      <img src="img/page.png" alt="The Python tutorial page 'More Control Flow Tools' with its navigation and table of contents" width="880" height="1000"></div>
-    <div class="pane"><div class="label">pagelamp https://docs.python.org/3/tutorial/controlflow.html</div>
-      <pre>&lt;!-- https://docs.python.org/3/tutorial/controlflow.html · http · 39847 chars --&gt;
-# 4. More Control Flow Tools
-
-As well as the [`while`](https://docs.python.org/3/reference/compound_stmts.html#while) statement just introduced, Python uses a few more
+As well as the <span class="l">[`while`]</span><span class="c">(https://docs.python.org/3/reference/compound_stmts.html#while)</span> statement just introduced, Python uses a few more
 that we will encounter in this chapter.
 
-## 4.1. `if` Statements
+<span class="h">## 4.1. `if` Statements</span>
 
-Perhaps the most well-known statement type is the [`if`](https://docs.python.org/3/reference/compound_stmts.html#if) statement.  For
+Perhaps the most well-known statement type is the <span class="l">[`if`]</span><span class="c">(https://docs.python.org/3/reference/compound_stmts.html#if)</span> statement.  For
 example:
 
-```
+<span class="c">```</span>
+&gt;&gt;&gt; x = int(input(&quot;Please enter an integer: &quot;))
+Please enter an integer: 42
+&gt;&gt;&gt; if x &lt; 0:
+...     x = 0
+...     print(&#x27;Negative changed to zero&#x27;)
+... elif x == 0:
+...     print(&#x27;Zero&#x27;)
+... elif x == 1:
+...     print(&#x27;Single&#x27;)
+... else:</pre></div><div role="tabpanel" id="p-pdf" aria-labelledby="t-pdf" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf</span>
+<span class="c">&lt;!-- https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf · pdf · 70126 chars --&gt;</span>
+
+[pages 1 to 5 left out here]
+
+<span class="c">&lt;!-- page 6 --&gt;</span>
+NIST CSWP 29  The NIST Cybersecurity Framework (CSF) 2.0
+February 26, 2024
+  1
+1. Cybersecurity Framework (CSF) Overview
+This document is version 2.0 of the NIST Cybersecurity Framework (Framework or CSF). It
+includes the following components:
+• CSF Core, the nucleus of the CSF, which is a taxonomy of high-level cybersecurity
+outcomes that can help any organization manage its cybersecurity risks. The CSF Core
+components are a hierarchy of Functions, Categories, and Subcategories that detail each
+outcome. These outcomes can be understood by a broad audience, including
+executives, managers, and practitioners, regardless of their cybersecurity expertise.
+Because the outcomes are sector-, country-, and technology-neutral, they provide an
+organization with the flexibility needed to address its unique risks, technologies, and
+mission considerations.
+• CSF Organizational Profiles, which are a mechanism for describing an organization’s</pre></div><div role="tabpanel" id="p-site" aria-labelledby="t-site" hidden><pre><span class="p">$</span> <span class="cmd-line">pagelamp site https://www.python-httpx.org/ --max-pages 8</span>
+<span class="ok">ok</span> https://www.python-httpx.org/
+<span class="ok">ok</span> https://www.python-httpx.org/api/
+<span class="ok">ok</span> https://www.python-httpx.org/async/
+<span class="ok">ok</span> https://www.python-httpx.org/code_of_conduct/
+<span class="ok">ok</span> https://www.python-httpx.org/compatibility/
+<span class="ok">ok</span> https://www.python-httpx.org/contributing/
+<span class="ok">ok</span> https://www.python-httpx.org/environment_variables/
+<span class="ok">ok</span> https://www.python-httpx.org/exceptions/
+Read 8 pages (0 failed). Wrote llms.txt and llms-full.txt.
+
+$ head llms.txt
+<span class="h"># python-httpx.org</span>
+
+&gt; Pages read from https://www.python-httpx.org/
+
+<span class="h">## Pages</span>
+
+- <span class="l">[HTTPX]</span><span class="c">(https://www.python-httpx.org/)</span>: A next-generation HTTP client for Python.
+- <span class="l">[Developer Interface - HTTPX]</span><span class="c">(https://www.python-httpx.org/api/)</span>: A next-generation HTTP client for Python.</pre></div></div>
+    <p class="term-note">Real output, shortened to fit.</p>
+  </div>
+</section>
+
+<section class="sect wrap" id="compare">
+  <div class="head">
+    <h2>Your assistant gets the text, not the page around it</h2>
+    <p>Menus, sidebars, footers and scripts are left out. Headings, links, tables and code blocks stay. On this Python docs page, 140,178 bytes of HTML become 39,847 characters of Markdown.</p>
+  </div>
+  <div class="pair">
+    <figure class="browser">
+      <div class="chrome"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="url">docs.python.org/3/tutorial/controlflow.html</span></div>
+      <img src="img/page.png" alt="The Python tutorial page More Control Flow Tools, with its top bar, table of contents and sidebar" width="880" height="1000" loading="lazy">
+    </figure>
+    <figure class="md">
+      <div class="chrome"><span class="file">controlflow.md</span><span class="size">39,847 chars</span></div>
+      <pre><span class="c">&lt;!-- https://docs.python.org/3/tutorial/controlflow.html · http · 39847 chars --&gt;</span>
+<span class="h"># 4. More Control Flow Tools</span>
+
+As well as the <span class="l">[`while`]</span><span class="c">(https://docs.python.org/3/reference/compound_stmts.html#while)</span> statement just introduced, Python uses a few more
+that we will encounter in this chapter.
+
+<span class="h">## 4.1. `if` Statements</span>
+
+Perhaps the most well-known statement type is the <span class="l">[`if`]</span><span class="c">(https://docs.python.org/3/reference/compound_stmts.html#if)</span> statement.  For
+example:
+
+<span class="c">```</span>
 &gt;&gt;&gt; x = int(input(&quot;Please enter an integer: &quot;))
 Please enter an integer: 42
 &gt;&gt;&gt; if x &lt; 0:
@@ -109,52 +152,123 @@ Please enter an integer: 42
 ...     print(&#x27;More&#x27;)
 ...
 More
-```
-There can be zero or more [`elif`](https://docs.python.org/3/reference/compound_stmts.html#elif) parts, and the [`else`](https://docs.python.org/3/reference/compound_stmts.html#else) part is
+<span class="c">```</span>
+There can be zero or more <span class="l">[`elif`]</span><span class="c">(https://docs.python.org/3/reference/compound_stmts.html#elif)</span> parts, and the <span class="l">[`else`]</span><span class="c">(https://docs.python.org/3/reference/compound_stmts.html#else)</span> part is
 optional.  The keyword ‘`elif`’ is short for ‘else if’, and is useful
 to avoid excessive indentation.  An  `if` … `elif` …
 `elif` … sequence is a substitute for the `switch` or
 `case` statements found in other languages.
 
 If you’re comparing the same value to several constants, or checking for specific types or
-attributes, you may also find the `match` statement useful. For more</pre></div>
+attributes, you may also find the `match` statement useful. For more
+details see <span class="l">[match Statements]</span><span class="c">(https://docs.python.org/3/tutorial/controlflow.html#tut-match)</span>.
+
+<span class="h">## 4.2. `for` Statements</span></pre>
+    </figure>
   </div>
 </section>
 
-<section>
-  <h2>Three ways to use it</h2>
-  <p class="lead">It tries a plain request first and opens headless Chromium only when the page comes back empty.</p>
-  <div class="grid3">
-    <div><h3>Command line</h3><p>One page, many pages, or a whole docs section as llms.txt.</p>
-      <pre>pagelamp https://example.com
-pagelamp report.pdf slides.pptx
-pagelamp site https://docs.example.com/guide/</pre></div>
-    <div><h3>MCP server</h3><p>Gives Claude, Cursor and other MCP clients read_page, read_pages and list_site_pages.</p>
-      <pre>{ "mcpServers": {
-  "pagelamp": {
-    "command": "pagelamp",
-    "args": ["mcp"] } } }</pre></div>
-    <div><h3>Local API</h3><p>For scripts in any language. Listens on localhost only.</p>
-      <pre>pagelamp serve
-curl "localhost:8787/read?url=…"</pre></div>
+<section class="sect wrap" id="formats">
+  <div class="head">
+    <h2>One command for every link you get sent</h2>
+    <p>PageLamp looks at what the address returns and picks the reader for it. A plain request comes first. The browser opens only when a page needs one.</p>
+  </div>
+  <table class="formats"><tr><th scope=row>Articles, blogs, news</th><td>The article only, without menus, sidebars or cookie banners</td></tr><tr><th scope=row>Docs sites</th><td>The site&#x27;s own Markdown when it offers one. Code blocks keep their line breaks</td></tr><tr><th scope=row>Pages built with JavaScript</th><td>Headless Chromium, only when the plain request comes back empty</td></tr><tr><th scope=row>PDF</th><td>Text and headings, page by page</td></tr><tr><th scope=row>Word, PowerPoint, Excel</th><td>Headings, tables and slide notes from .docx, .pptx and .xlsx</td></tr><tr><th scope=row>EPUB</th><td>Chapters in reading order</td></tr><tr><th scope=row>JSON, CSV, RSS and Atom</th><td>Pretty JSON, Markdown tables, a list of feed items</td></tr><tr><th scope=row>GitHub file links</th><td>The raw file instead of the GitHub page around it</td></tr></table>
+  <p class="more">Local files work too: <code>pagelamp report.docx slides.pptx</code>. Other commands: <code>site</code> writes llms.txt for a docs section, <code>watch</code> shows what changed since last time, <code>map</code> lists a site's pages, <code>shot</code> saves a full-page screenshot, <code>serve</code> runs a local HTTP API.</p>
+</section>
+
+<section class="sect wrap split" id="assistants">
+  <div class="head">
+    <h2>Give your assistant the web</h2>
+    <p>As an MCP server, PageLamp gives Claude, Cursor and other MCP clients three tools. Pages are read on your machine and only the text goes to the model.</p>
+    <dl class="tools">
+      <dt><code>read_page</code></dt><dd>One page, PDF or file as Markdown. Long pages come in pieces.</dd>
+      <dt><code>read_pages</code></dt><dd>Up to 10 pages at once.</dd>
+      <dt><code>list_site_pages</code></dt><dd>The pages of a docs site, with titles, before reading any of them.</dd>
+    </dl>
+  </div>
+  <div class="setup">
+    <div role="tablist" aria-label="MCP client" class="ctabs"><button role="tab" id="t-cc" aria-controls="p-cc" aria-selected="true" tabindex="0">Claude Code</button><button role="tab" id="t-cd" aria-controls="p-cd" aria-selected="false" tabindex="-1">Claude Desktop</button><button role="tab" id="t-cu" aria-controls="p-cu" aria-selected="false" tabindex="-1">Cursor</button></div>
+    <div role="tabpanel" id="p-cc" aria-labelledby="t-cc"><div class="code"><pre>claude mcp add pagelamp -- pagelamp mcp</pre><button class="copy" type="button" data-copy="claude mcp add pagelamp -- pagelamp mcp" aria-label="Copy">Copy</button></div><p class="hint">Run once in your terminal.</p></div><div role="tabpanel" id="p-cd" aria-labelledby="t-cd" hidden><div class="code"><pre>{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;pagelamp&quot;,
+      &quot;args&quot;: [&quot;mcp&quot;]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;pagelamp&quot;,
+      &quot;args&quot;: [&quot;mcp&quot;]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">Settings, Developer, Edit Config, then restart Claude.</p></div><div role="tabpanel" id="p-cu" aria-labelledby="t-cu" hidden><div class="code"><pre>{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;pagelamp&quot;,
+      &quot;args&quot;: [&quot;mcp&quot;]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;pagelamp&quot;,
+      &quot;args&quot;: [&quot;mcp&quot;]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">Add to ~/.cursor/mcp.json.</p></div>
   </div>
 </section>
 
-<section>
-  <h2>Compared with hosted services</h2>
-  <p class="lead">PageLamp does not search the web or run an LLM. Your assistant does that part.</p>
-  <div class="table-scroll"><table>
-    <tr><th></th><th>PageLamp</th><th>Firecrawl free plan</th><th>Jina Reader free</th></tr>
-    <tr><td>Pages per month</td><td class="us">No limit</td><td>1,000</td><td>Rate-limited</td></tr>
-    <tr><td>Word, PowerPoint, Excel, EPUB, feeds</td><td class="us">Yes</td><td>Some</td><td>Some</td></tr>
-    <tr><td>Whole site to llms.txt</td><td class="us">Yes</td><td>Paid plans</td><td>No</td></tr>
-    <tr><td>Change tracking with diff</td><td class="us">Yes</td><td>Yes</td><td>No</td></tr>
-    <tr><td>Pages stay on your machine</td><td class="us">Yes</td><td>No</td><td>No</td></tr>
+<section class="sect wrap" id="benchmark">
+  <div class="head">
+    <h2>Article extraction on par with the best libraries</h2>
+    <p>Zyte article-extraction benchmark: 181 real news and blog pages with hand-checked text. F1 over word shingles, measured 2026-12-20. PageLamp uses trafilatura for article pages, so the two score about the same. What PageLamp adds is around the extractor.</p>
+  </div>
+  <ol class="bars" aria-label="F1 score, higher is better"><li><span class="bn">Zyte AutoExtract<small>paid API</small></span><span class="bt"><span class="bf" style="width:94.0%"></span></span><span class="bv">0.970</span></li><li><span class="bn">trafilatura 2.0<small>library</small></span><span class="bt"><span class="bf" style="width:91.6%"></span></span><span class="bv">0.958</span></li><li class=us><span class="bn">PageLamp 0.1<small></small></span><span class="bt"><span class="bf" style="width:91.0%"></span></span><span class="bv">0.955</span></li><li><span class="bn">Diffbot<small>paid API</small></span><span class="bt"><span class="bf" style="width:90.2%"></span></span><span class="bv">0.951</span></li><li><span class="bn">Readability.js<small>Firefox reader view</small></span><span class="bt"><span class="bf" style="width:89.4%"></span></span><span class="bv">0.947</span></li><li><span class="bn">Crawl4AI 0.9.6<small>pruning filter</small></span><span class="bt"><span class="bf" style="width:59.0%"></span></span><span class="bv">0.795</span></li><li><span class="bn">MarkItDown<small></small></span><span class="bt"><span class="bf" style="width:33.0%"></span></span><span class="bv">0.665</span></li><li><span class="bn">html2text<small></small></span><span class="bt"><span class="bf" style="width:32.4%"></span></span><span class="bv">0.662</span></li></ol>
+  <p class="more">Scale starts at 0.5. <a href="https://github.com/smalllampstudio/pagelamp/blob/main/benchmarks/RESULTS.md">Method, precision and recall</a>.</p>
+</section>
+
+<section class="sect wrap" id="hosted">
+  <div class="head">
+    <h2>Compared with hosted services</h2>
+    <p>PageLamp does not search the web or run a model. Your assistant does that part.</p>
+  </div>
+  <div class="tscroll"><table class="cmp">
+    <thead><tr><th></th><th class="us">PageLamp</th><th>Firecrawl free plan</th><th>Jina Reader free</th></tr></thead>
+    <tbody>
+    <tr><th scope=row>Pages per month</th><td class="us">No limit</td><td>1,000</td><td>Rate-limited</td></tr>
+    <tr><th scope=row>Word, PowerPoint, Excel, EPUB, feeds</th><td class="us">Yes</td><td>Some</td><td>Some</td></tr>
+    <tr><th scope=row>Whole docs site to llms.txt</th><td class="us">Yes</td><td>Paid plans</td><td>No</td></tr>
+    <tr><th scope=row>Change tracking with diff</th><td class="us">Yes</td><td>Yes</td><td>No</td></tr>
+    <tr><th scope=row>Pages stay on your machine</th><td class="us">Yes</td><td>No</td><td>No</td></tr>
+    </tbody>
   </table></div>
-  <p class="note">Checked 2026-12-20 on each service's pricing page. Article extraction scores F1 0.955 on the Zyte benchmark; the method and other tools' scores are in the repository. PageLamp respects robots.txt and stops at CAPTCHAs.</p>
+  <p class="more">Checked 2026-12-20 on each service's pricing page.</p>
 </section>
 
-<footer>© 2026 Small Lamp Studio</footer>
-</div>
+<section class="sect wrap duo">
+  <div>
+    <h2>Polite by default</h2>
+    <ul class="plain">
+      <li>Follows robots.txt and waits a second between requests to the same site.</li>
+      <li>Stops at CAPTCHAs and login walls instead of trying to get past them.</li>
+      <li>Refuses localhost and private network addresses, so an assistant cannot use it to reach your router.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>Need it in the cloud?</h2>
+    <p class="body">The same reader runs on Apify for scheduled jobs and other people's machines. $1 per 1,000 pages, $2 when a page needs the browser.</p>
+    <p><a class="arrowless" href="https://apify.com/smalllampstudio/pagelamp-apify">PageLamp on Apify</a></p>
+  </div>
+</section>
+</main>
+
+<footer class="foot wrap">
+  <span>© 2026 Small Lamp Studio</span>
+  <nav aria-label="Elsewhere"><a href="https://github.com/smalllampstudio/pagelamp">GitHub</a><a href="https://pypi.org/project/pagelamp/">PyPI</a><a href="https://apify.com/smalllampstudio/pagelamp-apify">Apify</a><a href="https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md">Changelog</a></nav>
+</footer>
+<script src="app.js" defer></script>
 </body>
 </html>
