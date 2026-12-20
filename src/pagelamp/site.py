@@ -67,6 +67,8 @@ async def sitemap_urls(reader: Reader, start: str) -> list[str]:
     while todo and len(seen) < 6 and len(found) < MAX_SITEMAP_URLS:
         url = todo.pop(0)
         seen.add(url)
+        if reader.settings.respect_robots and not await reader.allowed_by_robots(url):
+            continue
         try:
             r, body = await reader._download(url, 15, max_bytes=10_000_000, retry=False)
         except Exception:
