@@ -52,6 +52,7 @@ USER_AGENT = (
     "(+https://github.com/smalllampstudio/pagelamp)"
 )
 
+MAX_BYTES = 25_000_000  # refuse downloads larger than this
 MIN_CHARS = 400  # below this, auto mode tries the browser
 CHALLENGE_HINTS = re.compile(
     r"just a moment\.\.\.|checking your browser|verify you are human|"
@@ -141,6 +142,29 @@ def error_status(error: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def _pdf_page(url: str, body: bytes, status: int) -> Page:
+    """Text of a PDF, page by page."""
+    import io
+
+    from pypdf import PdfReader
+
+    try:
+        reader = PdfReader(io.BytesIO(body))
+        parts = []
+        for i, pg in enumerate(reader.pages, 1):
+            text = (pg.extract_text() or "").strip()
+            if text:
+                parts.append(f"<!-- page {i} -->\n{text}")
+        title = ((reader.metadata or {}).get("/Title") or "").strip() if reader.metadata else ""
+    except Exception as e:
+        return Page(url=url, ok=False, mode="pdf", status=status, error=f"could not read the PDF: {e}"[:300])
+    text = "\n\n".join(parts)
+    if not text:
+        return Page(url=url, ok=False, mode="pdf", status=status,
+                    error="the PDF has no text layer (it may be scanned images)")
+    return Page(url=url, ok=True, mode="pdf", status=status, title=title, markdown=text, chars=len(text))
+
+
 def same_site_links(html: str, base_url: str) -> list[str]:
     """Every link on the page (menus included) that stays on the same host."""
     from urllib.parse import urljoin
@@ -181,10 +205,59 @@ async def is_private_host(url: str) -> bool:
     return False
 
 
+def extract_main(html: str, url: str | None = None) -> str:
+    """The page's main content as Markdown, found by trafilatura.
+
+    On the Zyte article-extraction benchmark this scores F1 0.96, against 0.74
+    for Crawl4AI's own pruning filter (see benchmarks/ in the repository).
+    """
+    if not html.strip():
+        return ""
+    import trafilatura
+
+    try:
+        return trafilatura.extract(
+            html, url=url, output_format="markdown", favor_precision=True,
+            include_links=True, include_tables=True, include_comments=False,
+            include_images=False,
+        ) or ""
+    except Exception:
+        return ""
+
+
+_OG_TYPE = re.compile(
+    r"""<meta[^>]+(?:property|name)\s*=\s*["']?og:type["']?[^>]*content\s*=\s*["']?([\w.:-]+)"""
+    r"""|<meta[^>]+content\s*=\s*["']?([\w.:-]+)["']?[^>]*(?:property|name)\s*=\s*["']?og:type""",
+    re.I)
+
+
+def looks_like_article(html: str) -> bool:
+    m = _OG_TYPE.search(html[:200_000])
+    kind = (m.group(1) or m.group(2) or "").lower() if m else ""
+    return kind == "article" or bool(re.search(r'"@type"\s*:\s*"(News)?Article|"BlogPosting"', html[:400_000]))
+
+
+def choose_content(article_md: str, pruned_md: str, raw_md: str, is_article: bool) -> str:
+    """Pick the best Markdown for the page.
+
+    Articles: the article extractor wins (it is far more precise).
+    Other pages (docs indexes, app listings, product pages): the extractor tends
+    to drop link lists and side facts, so the pruned page wins when it holds
+    clearly more text.
+    """
+    article_md, pruned_md, raw_md = article_md.strip(), pruned_md.strip(), raw_md.strip()
+    if not is_article and len(pruned_md) > 1.6 * len(article_md) and len(pruned_md) >= 250:
+        return pruned_md
+    return pick_markdown(raw_md, article_md, raw=False)
+
+
 def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
-    """Use the pruned text unless pruning threw most of the page away."""
+    """Use the main content unless the extractor threw most of the page away
+    (list pages, app stores and docs indexes often have little 'article')."""
     raw_md, fit_md = raw_md.strip(), fit_md.strip()
-    if raw or len(fit_md) < 200 or len(fit_md) < 0.15 * len(raw_md):
+    # A whole-page Markdown dump is often 10-100x the article (menus, link lists),
+    # so judge the extract by its own length, not by the ratio.
+    if raw or len(fit_md) < 250:
         return raw_md
     return fit_md
 
@@ -203,6 +276,7 @@ class Reader:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or Settings()
         self._http: AsyncWebCrawler | None = None
+        self._client = None  # httpx.AsyncClient, created on first use
         self._browser: AsyncWebCrawler | None = None
         self._browser_lock = asyncio.Lock()
         self._browser_slots = asyncio.Semaphore(self.settings.max_browser_pages)
@@ -228,7 +302,9 @@ class Reader:
         for crawler in (self._http, self._browser):
             if crawler is not None:
                 await crawler.close()
-        self._http = self._browser = None
+        if self._client is not None:
+            await self._client.aclose()
+        self._http = self._browser = self._client = None
 
     @property
     def browser_open(self) -> bool:
@@ -311,26 +387,89 @@ class Reader:
     # ---- reading ----
 
     @staticmethod
-    def _to_page(res, mode: str, raw: bool) -> Page:  # noqa: D401
+    def _to_page(res, mode: str, raw: bool, url: str | None = None,
+                 html: str | None = None) -> Page:  # noqa: D401
         md = res.markdown
+        page_url = url or res.url
+        html = html if html is not None else (res.html or "")
         raw_md = getattr(md, "raw_markdown", None) or str(md or "")
-        fit_md = getattr(md, "fit_markdown", None) or ""
-        text = pick_markdown(raw_md, fit_md, raw)
+        if raw:
+            text = raw_md.strip()
+        else:
+            text = choose_content(extract_main(html, page_url),
+                                  getattr(md, "fit_markdown", None) or "", raw_md,
+                                  looks_like_article(html))
         title = ((res.metadata or {}).get("title") or "").strip()
-        links = same_site_links(res.html or "", res.url)
+        links = same_site_links(html, page_url)
         return Page(
             links=links,
-            url=res.url, ok=bool(res.success), markdown=text, title=title, mode=mode,
+            url=page_url, ok=bool(res.success), markdown=text, title=title, mode=mode,
             status=res.status_code, chars=len(text),
             error=None if res.success else _short_error(Exception(res.error_message or "fetch failed")),
         )
 
+    async def _download(self, url: str, timeout: int):
+        """GET with httpx: one retry on timeouts and dropped connections, size cap."""
+        import httpx
+
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                follow_redirects=True, max_redirects=8,
+                headers={"User-Agent": self.settings.user_agent,
+                         "Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8",
+                         "Accept-Language": "en-US,en;q=0.8"},
+            )
+        last_error: Exception | None = None
+        for attempt in range(2):
+            try:
+                async with self._client.stream("GET", url, timeout=timeout) as r:
+                    body = bytearray()
+                    async for chunk in r.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > MAX_BYTES:
+                            raise ValueError(f"page is larger than {MAX_BYTES // 1_000_000} MB")
+                    if r.status_code in (502, 503, 504) and attempt == 0:
+                        await asyncio.sleep(3)
+                        continue
+                    return r, bytes(body)
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
+                last_error = e
+                if attempt == 0:
+                    await asyncio.sleep(3)
+        raise last_error or RuntimeError("fetch failed")
+
     async def _fetch_http(self, url: str, raw: bool, timeout: int) -> Page:
         try:
-            res = await (await self._get_http()).arun(url, config=_run_config(timeout, browser=False))
-            return self._to_page(res, "http", raw)
+            r, body = await self._download(url, timeout)
         except Exception as e:
-            return Page(url=url, ok=False, mode="http", error=_short_error(e))
+            msg = str(e) or type(e).__name__
+            if "Timeout" in type(e).__name__:
+                msg = "the site did not answer in time"
+            return Page(url=url, ok=False, mode="http", error=msg[:300])
+        final = str(r.url)
+        ctype = r.headers.get("content-type", "").lower()
+        if r.status_code >= 400:
+            text = body[:20000].decode("utf-8", "replace")
+            return Page(url=final, ok=False, mode="http", status=r.status_code,
+                        markdown=text if "html" in ctype else "", error=f"HTTP {r.status_code}")
+        if "pdf" in ctype or body[:5] == b"%PDF-":
+            return _pdf_page(final, body, r.status_code)
+        if ctype and not any(t in ctype for t in ("html", "xml", "text/plain")):
+            return Page(url=final, ok=False, mode="http", status=r.status_code,
+                        error=f"not a web page ({ctype.split(';')[0]})")
+        html = body.decode(r.encoding or "utf-8", "replace")
+        if "text/plain" in ctype:
+            return Page(url=final, ok=True, mode="text", status=r.status_code,
+                        markdown=html.strip(), chars=len(html.strip()))
+        try:
+            res = await (await self._get_http()).arun("raw:" + html, config=_run_config(timeout, browser=False))
+        except Exception as e:
+            return Page(url=final, ok=False, mode="http", error=_short_error(e))
+        page = self._to_page(res, "http", raw, url=final, html=html)
+        page.status = r.status_code
+        if not page.ok and page.status == 200 and "minimal_text" not in (page.error or ""):
+            page.ok, page.error = bool(page.markdown), page.error if not page.markdown else None
+        return page
 
     async def _fetch_browser(self, url: str, raw: bool, timeout: int) -> Page:
         async with self._browser_slots:
@@ -384,7 +523,8 @@ class Reader:
             thin = empty_shell or (page.ok and (
                 page.chars < MIN_CHARS
                 or (page.chars < 3000 and JS_SHELL_HINTS.search(page.markdown))))
-            if mode == "auto" and thin and not looks_like_challenge(page.markdown, page.status):
+            if mode == "auto" and thin and page.mode == "http" \
+                    and not looks_like_challenge(page.markdown, page.status):
                 page = await self._fetch_browser(url, raw, timeout)
         else:
             page = await self._fetch_browser(url, raw, timeout)

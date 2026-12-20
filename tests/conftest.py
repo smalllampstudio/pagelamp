@@ -26,6 +26,29 @@ document.getElementById('app').innerHTML = '<h1>Rendered by JavaScript</h1>' +
 CHALLENGE = """<!doctype html><html><head><title>Just a moment...</title></head>
 <body><h1>Just a moment...</h1><p>Checking your browser before accessing the site.</p></body></html>"""
 
+def _tiny_pdf(text: str) -> bytes:
+    """A one-page PDF with a real text layer, built by hand."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + o + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF".encode()
+    return bytes(out)
+
+
 ROBOTS = "User-agent: *\nDisallow: /private\n"
 
 
@@ -41,7 +64,28 @@ async def site():
         await asyncio.sleep(0.3)
         return web.Response(text=ARTICLE, content_type="text/html")
 
+    flaky_calls = {"n": 0}
+
+    async def flaky(_request):
+        flaky_calls["n"] += 1
+        if flaky_calls["n"] == 1:
+            return web.Response(text="busy", status=503)
+        return web.Response(text=ARTICLE, content_type="text/html")
+
+    async def pdf(_request):
+        return web.Response(body=_tiny_pdf("PdfMarker fee table"), content_type="application/pdf")
+
+    async def zip_file(_request):
+        return web.Response(body=b"PK\x03\x04", content_type="application/zip")
+
+    async def text(_request):
+        return web.Response(text="plain notes " * 50, content_type="text/plain")
+
     app = web.Application()
+    app.router.add_get("/flaky", flaky)
+    app.router.add_get("/doc.pdf", pdf)
+    app.router.add_get("/file.zip", zip_file)
+    app.router.add_get("/notes.txt", text)
     app.router.add_get("/slow/{n}", slow)
     app.router.add_get("/article", await html(ARTICLE))
     app.router.add_get("/js", await html(JS_PAGE))

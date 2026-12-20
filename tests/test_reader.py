@@ -15,10 +15,12 @@ def test_pick_markdown_prefers_pruned_text():
     assert pick_markdown(raw, fit, raw=True) == raw.strip()
 
 
-def test_pick_markdown_falls_back_when_pruning_overdoes_it():
-    raw = "x" * 5000
-    assert pick_markdown(raw, "x" * 300, raw=False) == raw  # 6% kept: too little
+def test_pick_markdown_falls_back_when_extract_is_tiny():
+    raw = "x" * 50000
     assert pick_markdown(raw, "short", raw=False) == raw
+    assert pick_markdown(raw, "", raw=False) == raw
+    # a real article inside a huge page of menus is kept, whatever the ratio
+    assert pick_markdown(raw, "y" * 400, raw=False) == "y" * 400
 
 
 def test_truncate_cuts_on_a_line_and_says_so():
@@ -181,3 +183,25 @@ async def test_private_addresses_can_be_refused(site):
     async with Reader(Settings(per_host_delay=0, allow_private_hosts=False)) as r:
         page = await r.read(f"{site}/article")
     assert not page.ok and page.mode == "blocked"
+
+
+async def test_pdf_is_read_as_text(site):
+    async with Reader(Settings(per_host_delay=0)) as r:
+        page = await r.read(f"{site}/doc.pdf")
+    assert page.ok, page.error
+    assert page.mode == "pdf" and "PdfMarker" in page.markdown
+
+
+async def test_plain_text_and_non_pages(site):
+    async with Reader(Settings(per_host_delay=0)) as r:
+        txt = await r.read(f"{site}/notes.txt")
+        z = await r.read(f"{site}/file.zip")
+    assert txt.ok and "plain notes" in txt.markdown
+    assert not z.ok and "not a web page" in z.error
+
+
+async def test_one_retry_after_a_busy_answer(site):
+    async with Reader(Settings(per_host_delay=0)) as r:
+        page = await r.read(f"{site}/flaky")
+    assert page.ok, page.error
+    assert "Why visual timers work" in page.markdown
