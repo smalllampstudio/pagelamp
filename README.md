@@ -2,40 +2,45 @@
 
 <!-- mcp-name: io.github.smalllampstudio/pagelamp -->
 
-Read web pages as clean Markdown on your own machine. For you, your scripts and your AI assistant.
+[![PyPI](https://img.shields.io/pypi/v/pagelamp)](https://pypi.org/project/pagelamp/) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) · [Project page](https://smalllampstudio.github.io/pagelamp/)
+
+Read web pages, PDFs and Office files as clean Markdown on your own machine, from the command line or your AI assistant. No account, no API key, no page limit.
+
+````console
+$ pagelamp https://docs.python.org/3/tutorial/controlflow.html --max-chars 450
+<!-- https://docs.python.org/3/tutorial/controlflow.html · http · 39847 chars -->
+# 4. More Control Flow Tools
+
+As well as the [`while`](https://docs.python.org/3/reference/compound_stmts.html#while) statement just introduced, Python uses a few more
+that we will encounter in this chapter.
+
+## 4.1. `if` Statements
+
+Perhaps the most well-known statement type is the [`if`](https://docs.python.org/3/reference/compound_stmts.html#if) statement.  For
+example:
+
+```
+>>> x = int(input("Please enter an integer: "))
+
+[... cut at 450 characters; 39419 more. Continue with start=428, or --start 428 on the command line]
+````
+
+## Install
 
 ```bash
-pagelamp https://en.wikipedia.org/wiki/Pomodoro_Technique
+uv tool install pagelamp      # or: pipx install pagelamp
+pagelamp setup                # downloads headless Chromium once (about 100 MB)
 ```
 
-PageLamp fetches a page, drops the menus, footers and sidebars, and prints the article as
-Markdown. It runs locally, needs no account or API key, and costs nothing per page.
+Without `pagelamp setup`, plain pages still work. Pages that need JavaScript will fail with a note telling you to run it.
 
-We built it for our own research after running out of hosted scraping credits. It runs on the
-same Mac that renders video and runs app tests, so it is written to stay out of the way.
+Add it to Claude Code as an MCP server:
 
-- Every page is first fetched with a plain HTTP
-  request. Headless Chromium starts only when that comes back empty or nearly empty because the page is drawn
-  by JavaScript. At most two browser pages run at once, and the browser closes after five idle
-  minutes.
-- The command lowers its own CPU priority where the system allows it (`os.nice(10)`).
-- It reads robots.txt and skips pages the site asks bots not to read. It
-  waits a second between requests to the same site and names itself in the User-Agent.
-- If a site shows a CAPTCHA or a "checking your browser" page, or refuses the request
-  (403, 429), PageLamp stops and tells you. It does not try to get past those checks.
-- It refuses localhost, private network and cloud metadata addresses unless you pass
-  `--allow-private`. Plain requests are checked when they connect, redirects included. Browser
-  mode checks each request before Chromium looks up the name, so it cannot stop DNS rebinding;
-  run hosted copies in a container without access to private networks.
-- If you use a proxy app in fake-IP mode (Clash, Surge, sing-box), every name resolves to
-  198.18.x.x and PageLamp refuses it until you pass `--allow-fake-ip` (or set
-  `PAGELAMP_ALLOW_FAKE_IP=1`). With that on, the proxy decides where a name goes, so a name that
-  points at a private address is no longer caught.
-- PDFs are read as text.
-- You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a
-  small HTTP API on localhost.
+```bash
+claude mcp add pagelamp -- uvx pagelamp mcp
+```
 
-Python 3.11+ · tested on macOS · Apache-2.0 · [Project page](https://smalllampstudio.github.io/pagelamp/)
+Setup for Codex, Cursor, VS Code, Gemini CLI and nine other clients is [below](#use-it-from-your-ai-assistant).
 
 ## Compared with hosted services
 
@@ -65,19 +70,7 @@ Prices and limits checked 2026-12-20 on each service's pricing page.
 | GitHub file links | The raw file instead of the GitHub page around it |
 | Local files | `pagelamp report.docx` (command line only, up to 25 MB) |
 
-Pages in GBK, Shift_JIS and other encodings are decoded from the page's own charset. Cookie
-and consent banners (elements whose id or class names such a banner, under 3,000 characters)
-and "Skip to content" links are removed, except with `--full-page` or `--selector`.
-
-## Install
-
-```bash
-uv tool install pagelamp      # or: pipx install pagelamp
-pagelamp setup                # downloads headless Chromium once (about 100 MB)
-```
-
-Without `pagelamp setup`, plain pages still work. Pages that need JavaScript will fail with a
-note telling you to run it.
+Pages in GBK, Shift_JIS and other encodings are decoded from the page's own charset. Cookie and consent banners (elements whose id or class names such a banner, under 3,000 characters) and "Skip to content" links are removed, except with `--full-page` or `--selector`.
 
 ## Command line
 
@@ -104,40 +97,249 @@ pagelamp URL --user-agent "Your Name you@example.com"  # for sites that ask read
                                                   #   to say who they are, such as SEC.gov
 ```
 
-When a site can send Markdown itself (many docs sites can, when asked with
-`Accept: text/markdown`), PageLamp uses that instead of converting HTML. Code blocks keep their
-line breaks even when a syntax highlighter puts every line in its own element.
+When a site can send Markdown itself (many docs sites can, when asked with `Accept: text/markdown`), PageLamp uses that instead of converting HTML. Code blocks keep their line breaks even when a syntax highlighter puts every line in its own element.
 
-`pagelamp site` reads the section's `sitemap.xml` first, then follows links that stay under the
-same folder, up to `--max-pages` (default 50), and writes `llms.txt` (a linked index) and
-`llms-full.txt` (every page's text) to the current folder or `--out`.
+`pagelamp site` reads the section's `sitemap.xml` first, then follows links that stay under the same folder, up to `--max-pages` (default 50), and writes `llms.txt` (a linked index) and `llms-full.txt` (every page's text) to the current folder or `--out`.
 
-`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`,
-`pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`,
-`blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links`
-(links to other pages on the same site), `description`, `author`, `published`, `site_name`,
-`language`, `start`, `total_chars` and `next_start`. The dates and names come only from what
-the page states in its markup.
+`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`, `pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links` (links to other pages on the same site), `description`, `author`, `published`, `site_name`, `language`, `start`, `total_chars` and `next_start`. The dates and names come only from what the page states in its markup.
 
 The exit code is 1 only when every page failed.
 
-## Use it from Claude, Cursor or any MCP client
+## Use it from your AI assistant
 
-Add PageLamp as a local (stdio) MCP server. For Claude Code:
+PageLamp is a local (stdio) MCP server. Each setup below runs `uvx pagelamp mcp`, which needs [uv](https://docs.astral.sh/uv/) and nothing else; for pages that need JavaScript, run `uvx pagelamp setup` once. Installed with pipx? Use `pagelamp mcp` instead.
+
+<details>
+<summary>Claude Code</summary>
 
 ```bash
-claude mcp add pagelamp -- pagelamp mcp
+claude mcp add pagelamp -- uvx pagelamp mcp
 ```
 
-For Claude Desktop, Cursor and others, add this to the client's MCP config:
+</details>
+
+<details>
+<summary>Claude Desktop</summary>
+
+Settings, Developer, Edit Config, add this, then restart Claude:
 
 ```json
 {
   "mcpServers": {
-    "pagelamp": { "command": "pagelamp", "args": ["mcp"] }
+    "pagelamp": {
+      "command": "uvx",
+      "args": [
+        "pagelamp",
+        "mcp"
+      ]
+    }
   }
 }
 ```
+
+</details>
+
+<details>
+<summary>Codex</summary>
+
+```bash
+codex mcp add pagelamp -- uvx pagelamp mcp
+```
+
+Or in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.pagelamp]
+command = "uvx"
+args = ["pagelamp", "mcp"]
+```
+
+</details>
+
+<details>
+<summary>Cursor</summary>
+
+Add to `~/.cursor/mcp.json` (or `.cursor/mcp.json` in one project):
+
+```json
+{
+  "mcpServers": {
+    "pagelamp": {
+      "command": "uvx",
+      "args": [
+        "pagelamp",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>VS Code</summary>
+
+Run **MCP: Add Server** from the Command Palette, choose **Command (stdio)** and enter `uvx pagelamp mcp`.
+
+</details>
+
+<details>
+<summary>Gemini CLI</summary>
+
+Add to `~/.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "pagelamp": {
+      "command": "uvx",
+      "args": [
+        "pagelamp",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>Cline</summary>
+
+```bash
+cline mcp add pagelamp --yes -- uvx pagelamp mcp
+```
+
+In the editor extension: MCP Servers, Configure, Configure MCP Servers, then add the JSON from the Cursor section.
+
+</details>
+
+<details>
+<summary>Zed</summary>
+
+Add to Zed's `settings.json`:
+
+```json
+{
+  "context_servers": {
+    "pagelamp": {
+      "command": "uvx",
+      "args": [
+        "pagelamp",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>Windsurf (Devin Desktop)</summary>
+
+```bash
+devin mcp add -s user pagelamp -- uvx pagelamp mcp
+```
+
+Or add the JSON from the Cursor section to `~/.config/devin/mcp_config.json`.
+
+</details>
+
+<details>
+<summary>opencode</summary>
+
+```bash
+opencode mcp add pagelamp --global -- uvx pagelamp mcp
+```
+
+</details>
+
+<details>
+<summary>Kiro</summary>
+
+Add to `~/.kiro/settings/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "pagelamp": {
+      "command": "uvx",
+      "args": [
+        "pagelamp",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>LM Studio</summary>
+
+Program tab, **Install**, **Edit mcp.json**, then add:
+
+```json
+{
+  "mcpServers": {
+    "pagelamp": {
+      "command": "uvx",
+      "args": [
+        "pagelamp",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>JetBrains AI Assistant</summary>
+
+AI Assistant settings, **Model Context Protocol (MCP)**, **Add**, then paste:
+
+```json
+{
+  "mcpServers": {
+    "pagelamp": {
+      "command": "uvx",
+      "args": [
+        "pagelamp",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
+
+<details>
+<summary>Warp</summary>
+
+Add to `~/.warp/.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "pagelamp": {
+      "command": "uvx",
+      "args": [
+        "pagelamp",
+        "mcp"
+      ]
+    }
+  }
+}
+```
+
+</details>
 
 It adds three tools:
 
@@ -147,8 +349,7 @@ It adds three tools:
 | `read_pages(urls, mode, max_chars_each)` | Up to 10 pages in one call, 15,000 characters each by default. |
 | `list_site_pages(url, max_pages)` | The pages of a docs site or section, with titles, so the assistant can pick one to read. |
 
-When a page is refused (robots.txt, a private address, a CAPTCHA, 401, 403 or 429), the tool says so in plain words, so
-the assistant moves on to another source instead of retrying.
+When a page is refused (robots.txt, a private address, a CAPTCHA, 401, 403 or 429), the tool says so in plain words, so the assistant moves on to another source instead of retrying.
 
 ## Local HTTP API
 
@@ -160,13 +361,7 @@ curl -X POST http://127.0.0.1:8787/read -H 'Content-Type: application/json' \
      -d '{"url": "https://example.com", "max_chars": 20000}'
 ```
 
-`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `timeout` and
-`format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section
-(`&file=llms-full.txt` for the full text).
-It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the
-private-address rule refused it, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the
-browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before
-you expose it anywhere else.
+`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `timeout` and `format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section (`&file=llms-full.txt` for the full text). It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the private-address rule refused it, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before you expose it anywhere else.
 
 ## Python
 
@@ -183,21 +378,28 @@ async def main():
 asyncio.run(main())
 ```
 
-`Settings` changes the limits: `max_concurrent` (pages read at once, default 4), `max_browser_pages`, `browser_idle_seconds`, `per_host_delay`,
-`respect_robots`, `allow_private_hosts` (default False) and `user_agent`.
+`Settings` changes the limits: `max_concurrent` (pages read at once, default 4), `max_browser_pages`, `browser_idle_seconds`, `per_host_delay`, `respect_robots`, `allow_private_hosts` (default False) and `user_agent`.
+
+## How it stays out of the way
+
+We built it for our own research after running out of hosted scraping credits. It runs on the same Mac that renders video and runs app tests, so it is written to stay out of the way.
+
+- Every page is first fetched with a plain HTTP request. Headless Chromium starts only when that comes back empty or nearly empty because the page is drawn by JavaScript. At most two browser pages run at once, and the browser closes after five idle minutes.
+- The command lowers its own CPU priority where the system allows it (`os.nice(10)`).
+- It reads robots.txt and skips pages the site asks bots not to read. It waits a second between requests to the same site and names itself in the User-Agent.
+- If a site shows a CAPTCHA or a "checking your browser" page, or refuses the request (403, 429), PageLamp stops and tells you. It does not try to get past those checks.
+- It refuses localhost, private network and cloud metadata addresses unless you pass `--allow-private`. Plain requests are checked when they connect, redirects included. Browser mode checks each request before Chromium looks up the name, so it cannot stop DNS rebinding; run hosted copies in a container without access to private networks.
+- If you use a proxy app in fake-IP mode (Clash, Surge, sing-box), every name resolves to 198.18.x.x and PageLamp refuses it until you pass `--allow-fake-ip` (or set `PAGELAMP_ALLOW_FAKE_IP=1`). With that on, the proxy decides where a name goes, so a name that points at a private address is no longer caught.
+- PDFs are read as text.
+- You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a small HTTP API on localhost.
 
 ## What it will not do
 
-PageLamp reads public pages without getting around bot checks. It has no CAPTCHA
-solving, no fingerprint spoofing and no proxy rotation, and those will not be added. Use
-`--ignore-robots` only on sites you run yourself.
+PageLamp reads public pages without getting around bot checks. It has no CAPTCHA solving, no fingerprint spoofing and no proxy rotation, and those will not be added. Use `--ignore-robots` only on sites you run yourself.
 
 ## How it compares
 
-On the [Zyte article-extraction benchmark](https://github.com/scrapinghub/article-extraction-benchmark)
-(181 real pages with hand-checked article text), PageLamp keeps the article and drops the rest
-about as well as the best open-source extractor, and far better than plain HTML-to-Markdown
-converters:
+On the [Zyte article-extraction benchmark](https://github.com/scrapinghub/article-extraction-benchmark) (181 real pages with hand-checked article text), PageLamp keeps the article and drops the rest about as well as the best open-source extractor, and far better than plain HTML-to-Markdown converters:
 
 | Tool | F1 |
 |---|---|
@@ -217,9 +419,7 @@ Details and the script to reproduce it: [benchmarks/RESULTS.md](benchmarks/RESUL
 | MCP server | built in | no | via its own server | separate package | varies |
 | robots.txt and rate limits | on by default | n/a | off by default | n/a | varies |
 
-PageLamp is built on [trafilatura](https://github.com/adbar/trafilatura) (finding the article)
-and [Crawl4AI](https://github.com/unclecode/crawl4ai) (browser and HTML-to-Markdown). If you need
-large crawls, structured extraction or LLM-based filtering, use Crawl4AI directly.
+PageLamp is built on [trafilatura](https://github.com/adbar/trafilatura) (finding the article) and [Crawl4AI](https://github.com/unclecode/crawl4ai) (browser and HTML-to-Markdown). If you need large crawls, structured extraction or LLM-based filtering, use Crawl4AI directly.
 
 ## Development
 
@@ -230,22 +430,18 @@ pagelamp setup
 pytest
 ```
 
-The tests serve their own pages from localhost; the only outside lookup is DNS for `no-such-host.invalid`. Tests that need the
-browser are skipped when it is not installed.
+The tests serve their own pages from localhost; the only outside lookup is DNS for `no-such-host.invalid`. Tests that need the browser are skipped when it is not installed.
 
-## Support the project
+## Star history
 
-PageLamp is free and will stay free. Bug reports and pull requests are welcome.
+![Stars over time](docs/img/stars.svg)
 
 ## About
 
-PageLamp is made by **[Small Lamp Studio](https://github.com/smalllampstudio)**.
-
-Issues and pull requests are welcome.
+PageLamp is made by **[Small Lamp Studio](https://github.com/smalllampstudio)**. It is free and will stay free. Bug reports and pull requests are welcome.
 
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-This product includes software developed by UncleCode (https://x.com/unclecode) as part of the
-Crawl4AI project (https://github.com/unclecode/crawl4ai).
+This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).

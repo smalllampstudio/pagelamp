@@ -294,44 +294,197 @@ details see <span class="l">[match Statements]</span><span class="c">(https://do
 <section class="sect wrap split" id="assistants">
   <div class="head">
     <h2>Give your assistant the web</h2>
-    <p>As an MCP server, PageLamp gives Claude, Cursor and other MCP clients three tools. Pages are read on your machine and only the text goes to the model.</p>
+    <p>As an MCP server, PageLamp gives Claude, Codex, Cursor and other MCP clients three tools. Pages are read on your machine and only the text goes to the model.</p>
     <dl class="tools">
       <dt><code>read_page</code></dt><dd>One page, PDF or file as Markdown. Long pages come in pieces.</dd>
       <dt><code>read_pages</code></dt><dd>Up to 10 pages at once.</dd>
       <dt><code>list_site_pages</code></dt><dd>The pages of a docs site, with titles, before reading any of them.</dd>
     </dl>
+    <p class="note">Every setup runs <code>uvx pagelamp mcp</code>, which needs <a href="https://docs.astral.sh/uv/">uv</a> and nothing else. For pages that need JavaScript, run <code>uvx pagelamp setup</code> once. Installed with pipx? Use <code>pagelamp mcp</code> instead.</p>
   </div>
   <div class="setup">
-    <div role="tablist" aria-label="MCP client" class="ctabs"><button role="tab" id="t-cc" aria-controls="p-cc" aria-selected="true" tabindex="0">Claude Code</button><button role="tab" id="t-cd" aria-controls="p-cd" aria-selected="false" tabindex="-1">Claude Desktop</button><button role="tab" id="t-cu" aria-controls="p-cu" aria-selected="false" tabindex="-1">Cursor</button></div>
-    <div role="tabpanel" id="p-cc" aria-labelledby="t-cc"><div class="code"><pre>claude mcp add pagelamp -- pagelamp mcp</pre><button class="copy" type="button" data-copy="claude mcp add pagelamp -- pagelamp mcp" aria-label="Copy">Copy</button></div><p class="hint">Run once in your terminal.</p></div><div role="tabpanel" id="p-cd" aria-labelledby="t-cd" hidden><div class="code"><pre>{
+    <div role="tablist" aria-label="MCP client" class="ctabs"><button role="tab" id="t-cc" aria-controls="p-cc" aria-selected="true" tabindex="0">Claude Code</button><button role="tab" id="t-cd" aria-controls="p-cd" aria-selected="false" tabindex="-1">Claude Desktop</button><button role="tab" id="t-cx" aria-controls="p-cx" aria-selected="false" tabindex="-1">Codex</button><button role="tab" id="t-cu" aria-controls="p-cu" aria-selected="false" tabindex="-1">Cursor</button><button role="tab" id="t-vs" aria-controls="p-vs" aria-selected="false" tabindex="-1">VS Code</button><button role="tab" id="t-gm" aria-controls="p-gm" aria-selected="false" tabindex="-1">Gemini CLI</button><button role="tab" id="t-cl" aria-controls="p-cl" aria-selected="false" tabindex="-1">Cline</button><button role="tab" id="t-ze" aria-controls="p-ze" aria-selected="false" tabindex="-1">Zed</button><button role="tab" id="t-dv" aria-controls="p-dv" aria-selected="false" tabindex="-1">Windsurf (Devin Desktop)</button><button role="tab" id="t-oc" aria-controls="p-oc" aria-selected="false" tabindex="-1">opencode</button><button role="tab" id="t-ki" aria-controls="p-ki" aria-selected="false" tabindex="-1">Kiro</button><button role="tab" id="t-lm" aria-controls="p-lm" aria-selected="false" tabindex="-1">LM Studio</button><button role="tab" id="t-jb" aria-controls="p-jb" aria-selected="false" tabindex="-1">JetBrains AI Assistant</button><button role="tab" id="t-wa" aria-controls="p-wa" aria-selected="false" tabindex="-1">Warp</button></div>
+    <div role="tabpanel" id="p-cc" aria-labelledby="t-cc"><div class="code"><pre>claude mcp add pagelamp -- uvx pagelamp mcp</pre><button class="copy" type="button" data-copy="claude mcp add pagelamp -- uvx pagelamp mcp" aria-label="Copy">Copy</button></div><p class="hint">Run once in your terminal.</p></div><div role="tabpanel" id="p-cd" aria-labelledby="t-cd" hidden><div class="code"><pre>{
   &quot;mcpServers&quot;: {
     &quot;pagelamp&quot;: {
-      &quot;command&quot;: &quot;pagelamp&quot;,
-      &quot;args&quot;: [&quot;mcp&quot;]
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
     }
   }
 }</pre><button class="copy" type="button" data-copy="{
   &quot;mcpServers&quot;: {
     &quot;pagelamp&quot;: {
-      &quot;command&quot;: &quot;pagelamp&quot;,
-      &quot;args&quot;: [&quot;mcp&quot;]
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
     }
   }
-}" aria-label="Copy">Copy</button></div><p class="hint">Settings, Developer, Edit Config, then restart Claude.</p></div><div role="tabpanel" id="p-cu" aria-labelledby="t-cu" hidden><div class="code"><pre>{
+}" aria-label="Copy">Copy</button></div><p class="hint">Settings, Developer, Edit Config, then restart Claude.</p></div><div role="tabpanel" id="p-cx" aria-labelledby="t-cx" hidden><div class="code"><pre>codex mcp add pagelamp -- uvx pagelamp mcp</pre><button class="copy" type="button" data-copy="codex mcp add pagelamp -- uvx pagelamp mcp" aria-label="Copy">Copy</button></div><p class="hint">Run once in your terminal. Or add a [mcp_servers.pagelamp] table to ~/.codex/config.toml.</p></div><div role="tabpanel" id="p-cu" aria-labelledby="t-cu" hidden><div class="code"><pre>{
   &quot;mcpServers&quot;: {
     &quot;pagelamp&quot;: {
-      &quot;command&quot;: &quot;pagelamp&quot;,
-      &quot;args&quot;: [&quot;mcp&quot;]
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
     }
   }
 }</pre><button class="copy" type="button" data-copy="{
   &quot;mcpServers&quot;: {
     &quot;pagelamp&quot;: {
-      &quot;command&quot;: &quot;pagelamp&quot;,
-      &quot;args&quot;: [&quot;mcp&quot;]
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
     }
   }
-}" aria-label="Copy">Copy</button></div><p class="hint">Add to ~/.cursor/mcp.json.</p></div>
+}" aria-label="Copy">Copy</button></div><p class="hint">Add to ~/.cursor/mcp.json, or .cursor/mcp.json in one project.</p></div><div role="tabpanel" id="p-vs" aria-labelledby="t-vs" hidden><div class="code"><pre>uvx pagelamp mcp</pre><button class="copy" type="button" data-copy="uvx pagelamp mcp" aria-label="Copy">Copy</button></div><p class="hint">Run MCP: Add Server from the Command Palette, choose Command (stdio) and paste this command.</p></div><div role="tabpanel" id="p-gm" aria-labelledby="t-gm" hidden><div class="code"><pre>{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">Add to ~/.gemini/settings.json.</p></div><div role="tabpanel" id="p-cl" aria-labelledby="t-cl" hidden><div class="code"><pre>cline mcp add pagelamp --yes -- uvx pagelamp mcp</pre><button class="copy" type="button" data-copy="cline mcp add pagelamp --yes -- uvx pagelamp mcp" aria-label="Copy">Copy</button></div><p class="hint">Cline CLI. In the editor extension: MCP Servers, Configure, Configure MCP Servers, then add the Cursor JSON.</p></div><div role="tabpanel" id="p-ze" aria-labelledby="t-ze" hidden><div class="code"><pre>{
+  &quot;context_servers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;context_servers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">Add to Zed&#x27;s settings.json.</p></div><div role="tabpanel" id="p-dv" aria-labelledby="t-dv" hidden><div class="code"><pre>{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">Add to ~/.config/devin/mcp_config.json, or run devin mcp add -s user pagelamp -- uvx pagelamp mcp.</p></div><div role="tabpanel" id="p-oc" aria-labelledby="t-oc" hidden><div class="code"><pre>opencode mcp add pagelamp --global -- uvx pagelamp mcp</pre><button class="copy" type="button" data-copy="opencode mcp add pagelamp --global -- uvx pagelamp mcp" aria-label="Copy">Copy</button></div><p class="hint">Run once in your terminal.</p></div><div role="tabpanel" id="p-ki" aria-labelledby="t-ki" hidden><div class="code"><pre>{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">Add to ~/.kiro/settings/mcp.json.</p></div><div role="tabpanel" id="p-lm" aria-labelledby="t-lm" hidden><div class="code"><pre>{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">Program tab, Install, Edit mcp.json.</p></div><div role="tabpanel" id="p-jb" aria-labelledby="t-jb" hidden><div class="code"><pre>{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">AI Assistant settings, Model Context Protocol (MCP), Add, then paste the JSON.</p></div><div role="tabpanel" id="p-wa" aria-labelledby="t-wa" hidden><div class="code"><pre>{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}</pre><button class="copy" type="button" data-copy="{
+  &quot;mcpServers&quot;: {
+    &quot;pagelamp&quot;: {
+      &quot;command&quot;: &quot;uvx&quot;,
+      &quot;args&quot;: [
+        &quot;pagelamp&quot;,
+        &quot;mcp&quot;
+      ]
+    }
+  }
+}" aria-label="Copy">Copy</button></div><p class="hint">Add to ~/.warp/.mcp.json.</p></div>
   </div>
 </section>
 

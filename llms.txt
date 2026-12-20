@@ -9,7 +9,9 @@ It fetches with plain HTTP first and starts headless Chromium only for JavaScrip
 ## Install
 
 - `uv tool install pagelamp` or `pipx install pagelamp`, then `pagelamp setup` once for the browser.
-- Claude Code: `claude mcp add pagelamp -- pagelamp mcp`.
+- Claude Code: `claude mcp add pagelamp -- uvx pagelamp mcp`.
+- Codex: `codex mcp add pagelamp -- uvx pagelamp mcp`.
+- Other MCP clients (Cursor, Gemini CLI, Kiro, LM Studio, Warp, JetBrains): `{"mcpServers": {"pagelamp": {"command": "uvx", "args": ["pagelamp", "mcp"]}}}`. Setup for 14 clients: https://github.com/smalllampstudio/pagelamp#use-it-from-your-ai-assistant
 
 ## Links
 
