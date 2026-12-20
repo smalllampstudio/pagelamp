@@ -121,6 +121,14 @@ async def site():
         from test_formats import RSS
         return web.Response(body=RSS, content_type="application/rss+xml")
 
+    visits = {"n": 0}
+
+    async def counter(_request):
+        visits["n"] += 1
+        return web.Response(content_type="text/html", text=f"""<!doctype html><html><head>
+<title>Counter</title></head><body><article><h1>Counter</h1><p>Visit number {visits['n']}.</p>{PARA * 4}
+</article></body></html>""")
+
     async def forbidden(_request):
         return web.Response(text="<h1>Forbidden</h1><p>Members only.</p>", status=403,
                             content_type="text/html")
@@ -130,6 +138,7 @@ async def site():
     app.router.add_get("/meta", meta)
     app.router.add_get("/docs-md", docs_md)
     app.router.add_get("/code", code)
+    app.router.add_get("/counter", counter)
     app.router.add_get("/report.docx", report_docx)
     app.router.add_get("/gbk", gbk)
     app.router.add_get("/feed", feed)

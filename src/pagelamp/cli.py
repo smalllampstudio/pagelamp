@@ -117,6 +117,55 @@ async def _site(args) -> int:
     return 0
 
 
+async def _watch(args) -> int:
+    from pathlib import Path
+
+    from .watch import check
+
+    async with Reader(_settings(args)) as reader:
+        changes = await check(reader, args.urls, Path(args.store))
+    changed = 0
+    for c in changes:
+        print(f"{c.status:8} {c.url}" + (f"  ({c.error})" if c.error else ""))
+        if c.diff:
+            changed += 1
+            print(c.diff + "\n")
+    return 3 if changed and args.exit_code else 0
+
+
+async def _map(args) -> int:
+    from .site import canonical, in_scope, scope_of, sitemap_urls
+
+    async with Reader(_settings(args)) as reader:
+        start = canonical(args.url if "://" in args.url else "https://" + args.url)
+        scope = scope_of(start)
+        found = {canonical(u): None for u in await sitemap_urls(reader, start)}
+        page = await reader.read(start, max_chars=1000)
+        for link in page.links:
+            found.setdefault(canonical(link), None)
+    urls = [u for u in found if args.whole_site or in_scope(u, scope)]
+    for u in sorted(urls):
+        print(u)
+    print(f"{len(urls)} pages", file=sys.stderr)
+    return 0 if urls else 1
+
+
+async def _shot(args) -> int:
+    async with Reader(_settings(args)) as reader:
+        png, error = await reader.screenshot(args.url, timeout=args.timeout)
+    if error:
+        print(f"pagelamp: could not take a screenshot of {args.url}: {error}", file=sys.stderr)
+        return 1
+    try:
+        with open(args.output, "wb") as fh:
+            fh.write(png)
+    except OSError as e:
+        print(f"pagelamp: could not write {args.output}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    print(f"Saved {args.output}", file=sys.stderr)
+    return 0
+
+
 def _setup() -> int:
     """Download the small headless Chromium that browser mode needs (about 100 MB, once)."""
     print("Downloading headless Chromium for pages that need JavaScript…")
@@ -163,6 +212,21 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--out", default=".", help="folder for llms.txt and llms-full.txt (default: here)")
     st.add_argument("--no-sitemap", action="store_true", help="only follow links, ignore sitemap.xml")
 
+    w = sub.add_parser("watch", parents=[common],
+                       help="report which pages changed since the last run, with a diff")
+    w.add_argument("urls", nargs="+")
+    w.add_argument("--store", default=".pagelamp-watch", help="folder for the saved copies")
+    w.add_argument("--exit-code", action="store_true", help="exit with 3 when a page changed")
+
+    mp = sub.add_parser("map", parents=[common], help="list a site's pages (sitemap.xml and links), without reading them")
+    mp.add_argument("url")
+    mp.add_argument("--whole-site", action="store_true", help="not only pages under the URL's folder")
+
+    sh = sub.add_parser("shot", parents=[common], help="save a full-page screenshot (PNG)")
+    sh.add_argument("url")
+    sh.add_argument("-o", "--output", default="page.png")
+    sh.add_argument("--timeout", type=_positive, default=30)
+
     sub.add_parser("mcp", parents=[common], help="run as an MCP server over stdio")
 
     s = sub.add_parser("serve", parents=[common], help="run a local HTTP API")
@@ -199,6 +263,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(asyncio.run(_read(args)))
     if args.command == "site":
         sys.exit(asyncio.run(_site(args)))
+    if args.command in ("watch", "map", "shot"):
+        sys.exit(asyncio.run({"watch": _watch, "map": _map, "shot": _shot}[args.command](args)))
     if args.command == "mcp":
         from .mcp_server import run_stdio
         run_stdio(_settings(args))

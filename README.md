@@ -29,6 +29,23 @@ same Mac that renders video and runs app tests, so it is written to stay out of 
 
 Python 3.10+ · tested on macOS · Apache-2.0
 
+## Compared with hosted services
+
+| | PageLamp (free, on your machine) | Firecrawl free plan | Jina Reader free |
+|---|---|---|---|
+| Pages per month | No limit | 1,000 | Rate-limited, token quota |
+| Article text, PDF | Yes | Yes | Yes |
+| Word, PowerPoint, Excel, EPUB, feeds | Yes | Some | Some |
+| Whole site to llms.txt | Yes | Paid feature | No |
+| Change tracking with diff | Yes (`watch`) | Yes | No |
+| Screenshots | Yes | Yes | Yes |
+| Site map | Yes (`map`) | Yes | No |
+| Pages stay on your machine | Yes | No | No |
+| Search the web, LLM extraction | No, your assistant does this | Yes | Search only |
+
+Prices and limits checked 2026-12-20 on each service's pricing page. If you would rather not run
+it yourself, the same reader runs on Apify for $1 per 1,000 pages ($2 when a page needs a browser).
+
 ## What it reads
 
 | Kind | How |
@@ -68,6 +85,9 @@ pagelamp URL --selector "#pricing"                # only this part of the page
 pagelamp URL --max-chars 20000 --start 20000      # the second piece of a long page
 pagelamp site https://docs.example.com/guide/     # a docs section -> llms.txt + llms-full.txt
 pagelamp slides.pptx data.xlsx                    # local files work too
+pagelamp map https://docs.example.com/            # list a site's pages without reading them
+pagelamp watch https://example.com/pricing        # what changed since the last run, as a diff
+pagelamp shot https://example.com -o page.png     # full-page screenshot
 ```
 
 When a site can send Markdown itself (many docs sites can, when asked with

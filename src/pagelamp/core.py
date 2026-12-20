@@ -967,6 +967,38 @@ class Reader:
         page.chars = page.total_chars = len(page.markdown)
         return page
 
+    async def screenshot(self, url: str, timeout: int = 30) -> tuple[bytes | None, str | None]:
+        """A PNG of the whole page, rendered in the headless browser: (png, error)."""
+        import base64
+
+        try:
+            url = _normalise(url)
+        except ValueError as e:
+            return None, str(e)
+        if not self.settings.allow_private_hosts and await is_private_host(url):
+            return None, PRIVATE_ERROR
+        if self.settings.respect_robots and not await self.allowed_by_robots(url):
+            return None, "robots.txt asks automated readers not to fetch this page"
+        await self._wait_turn(url)
+        async with self._browser_slots:
+            self._busy += 1
+            try:
+                crawler = await self._get_browser()
+                cfg = _run_config(timeout, browser=True).clone(screenshot=True)
+                res = await crawler.arun(url, config=cfg)
+                if not res.success or not res.screenshot:
+                    return None, _short_error(Exception(res.error_message or "no screenshot"))
+                if looks_like_challenge(getattr(res.markdown, "raw_markdown", "") or "", res.status_code):
+                    return None, "the site asked for a human check; PageLamp does not get around these"
+                return base64.b64decode(res.screenshot), None
+            except Exception as e:
+                if "ERR_BLOCKED_BY_CLIENT" in str(e):
+                    return None, PRIVATE_ERROR
+                return None, _short_error(e)
+            finally:
+                self._busy -= 1
+                self._last_browser_use = time.monotonic()
+
     async def read_bytes(self, data: bytes, name: str, raw: bool = False,
                          max_chars: int | None = None, start: int = 0) -> Page:
         """Read a document you already have (a local file, an upload): HTML, PDF, Office,

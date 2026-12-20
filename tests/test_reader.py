@@ -409,3 +409,22 @@ async def test_mcp_paging_and_site_tool(site):
         assert "Doc B" in listing
     finally:
         await server._pagelamp_reader.close()
+
+
+async def test_watch_reports_new_same_changed(site, tmp_path):
+    from pagelamp.watch import check
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0, cache_seconds=0)) as r:
+        first = await check(r, [f"{site}/counter"], tmp_path)
+        second = await check(r, [f"{site}/counter"], tmp_path)
+    assert first[0].status == "new"
+    assert second[0].status == "changed" and "+" in second[0].diff and "Visit number 2" in second[0].diff
+
+
+async def test_screenshot_png(site):
+    import shutil
+    from pathlib import Path
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        png, error = await r.screenshot(f"{site}/article")
+    if error and "pagelamp setup" in error:
+        pytest.skip("headless browser not installed")
+    assert error is None and png[:8] == b"\x89PNG\r\n\x1a\n"
