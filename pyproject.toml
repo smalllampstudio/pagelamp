@@ -7,7 +7,7 @@ name = "pagelamp"
 dynamic = ["version"]
 description = "Read web pages as clean Markdown on your own machine. CLI, MCP server and local API. Light on CPU, polite to websites."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Small Lamp Studio" }]
