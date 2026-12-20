@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pagelamp"
+dynamic = ["version"]
+description = "Read web pages as clean Markdown on your own machine. CLI, MCP server and local API. Light on CPU, polite to websites."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Small Lamp Studio" }]
+keywords = ["markdown", "web-scraping", "mcp", "llm", "crawl4ai", "ai-agents", "html-to-markdown"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Text Processing :: Markup :: Markdown",
+]
+dependencies = [
+  "crawl4ai>=0.9.6,<0.10",
+  "mcp>=2.4,<3",
+  "aiohttp>=3.9",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+pagelamp = "pagelamp.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/smalllampstudio/pagelamp"
+Issues = "https://github.com/smalllampstudio/pagelamp/issues"
+Changelog = "https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/pagelamp/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pagelamp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["browser: needs the headless browser from `pagelamp setup`"]

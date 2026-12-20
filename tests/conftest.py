@@ -1,0 +1,67 @@
+"""A tiny local website so the tests never touch the internet."""
+import shutil
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+
+PARA = (
+    "<p>Visual timers help people see time pass. This paragraph is long enough to count as "
+    "real content, so the cleaner keeps it and the reader does not need a browser.</p>"
+)
+
+ARTICLE = f"""<!doctype html><html><head><title>Test Article</title></head><body>
+<nav><a href="/">Home</a> <a href="/about">About</a> <a href="/menu-only">MenuOnlyLink</a></nav>
+<main><h1>Why visual timers work</h1>{PARA * 12}</main>
+<footer>FooterText Copyright 2026</footer>
+</body></html>"""
+
+JS_PAGE = """<!doctype html><html><head><title>JS Page</title></head><body>
+<div id="app"></div>
+<script>
+document.getElementById('app').innerHTML = '<h1>Rendered by JavaScript</h1>' +
+  '<p>RenderedMarker. </p>'.repeat(1) + '<p>' + 'This text only exists after scripts run. '.repeat(30) + '</p>';
+</script></body></html>"""
+
+CHALLENGE = """<!doctype html><html><head><title>Just a moment...</title></head>
+<body><h1>Just a moment...</h1><p>Checking your browser before accessing the site.</p></body></html>"""
+
+ROBOTS = "User-agent: *\nDisallow: /private\n"
+
+
+@pytest.fixture
+async def site():
+    async def html(body, status=200):
+        async def handler(_request):
+            return web.Response(text=body, status=status, content_type="text/html")
+        return handler
+
+    app = web.Application()
+    app.router.add_get("/article", await html(ARTICLE))
+    app.router.add_get("/js", await html(JS_PAGE))
+    app.router.add_get("/challenge", await html(CHALLENGE, status=503))
+    app.router.add_get("/private/page", await html(ARTICLE))
+    app.router.add_get("/robots.txt", await html(ROBOTS))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    tcp = web.TCPSite(runner, "127.0.0.1", 0)
+    await tcp.start()
+    port = tcp._server.sockets[0].getsockname()[1]
+    yield f"http://127.0.0.1:{port}"
+    await runner.cleanup()
+
+
+def _browser_installed() -> bool:
+    cache = Path.home() / "Library/Caches/ms-playwright"
+    alt = Path.home() / ".cache/ms-playwright"
+    return any(p.exists() and any(p.glob("chromium_headless_shell-*")) for p in (cache, alt)) \
+        or shutil.which("chromium") is not None
+
+
+def pytest_collection_modifyitems(config, items):
+    if _browser_installed():
+        return
+    skip = pytest.mark.skip(reason="headless browser not installed (run `pagelamp setup`)")
+    for item in items:
+        if "browser" in item.keywords:
+            item.add_marker(skip)

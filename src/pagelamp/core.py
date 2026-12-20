@@ -1,0 +1,340 @@
+"""Fetch a web page and turn it into clean Markdown.
+
+The plan for every page:
+1. Check robots.txt (unless told not to). A disallowed page is not fetched.
+2. Fetch it with a plain HTTP request. No browser, almost no CPU.
+3. Only if that comes back empty or as a JavaScript shell, open headless
+   Chromium. At most two browser pages run at once, and the browser closes
+   after a few idle minutes.
+4. If the site answers with a "prove you are human" page, stop and say so.
+   PageLamp never tries to get past those checks.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import time
+import urllib.robotparser
+from dataclasses import asdict, dataclass
+from urllib.parse import urlsplit
+
+os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
+
+from crawl4ai import (  # noqa: E402
+    AsyncWebCrawler,
+    BrowserConfig,
+    CacheMode,
+    CrawlerRunConfig,
+    DefaultMarkdownGenerator,
+    HTTPCrawlerConfig,
+    PruningContentFilterLXML,
+)
+from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
+
+from . import __version__  # noqa: E402
+
+logging.getLogger("crawl4ai").setLevel(logging.ERROR)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+MODES = ("auto", "http", "browser")
+PRODUCT_TOKEN = "PageLamp"
+USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    f"(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 {PRODUCT_TOKEN}/{__version__} "
+    "(+https://github.com/smalllampstudio/pagelamp)"
+)
+
+MIN_CHARS = 400  # below this, auto mode tries the browser
+CHALLENGE_HINTS = re.compile(
+    r"just a moment\.\.\.|checking your browser|verify you are human|"
+    r"are you a robot|captcha|attention required|access denied|"
+    r"enable javascript and cookies to continue",
+    re.I,
+)
+JS_SHELL_HINTS = re.compile(r"enable javascript|please turn on javascript|requires javascript", re.I)
+
+
+@dataclass
+class Page:
+    url: str
+    ok: bool
+    markdown: str = ""
+    title: str = ""
+    mode: str = ""
+    status: int | None = None
+    chars: int = 0
+    truncated: bool = False
+    error: str | None = None
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass
+class Settings:
+    max_browser_pages: int = 2
+    browser_idle_seconds: int = 300
+    per_host_delay: float = 1.0  # seconds between two requests to the same site
+    respect_robots: bool = True
+    user_agent: str = USER_AGENT
+
+
+def _normalise(url: str) -> str:
+    url = url.strip()
+    if not re.match(r"^https?://", url, re.I):
+        url = "https://" + url
+    return url
+
+
+def looks_like_challenge(markdown: str, status: int | None) -> bool:
+    short = len(markdown) < 3000
+    if status in (403, 429, 503) and short:
+        return True
+    return short and bool(CHALLENGE_HINTS.search(markdown))
+
+
+def _run_config(timeout: int, browser: bool) -> CrawlerRunConfig:
+    extra = {"wait_until": "load", "delay_before_return_html": 2.0} if browser else {}
+    return CrawlerRunConfig(
+        cache_mode=CacheMode.BYPASS,
+        markdown_generator=DefaultMarkdownGenerator(
+            content_filter=PruningContentFilterLXML(threshold=0.45, threshold_type="dynamic"),
+            options={"ignore_images": True, "body_width": 0},
+        ),
+        excluded_tags=["nav", "footer", "aside", "form", "script", "style", "noscript"],
+        remove_overlay_elements=True,
+        page_timeout=timeout * 1000,
+        verbose=False,
+        **extra,
+    )
+
+
+_STATUS_IN_ERROR = re.compile(r"HTTP (\d{3})")
+
+
+def _short_error(e: Exception) -> str:
+    """Crawl4AI errors carry a code listing; keep the line that says what happened."""
+    text = str(e)
+    m = _STATUS_IN_ERROR.search(text)
+    if m:
+        return f"HTTP {m.group(1)}"
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("Error:"):
+            return line[6:].strip()[:300]
+    return text.strip().splitlines()[0][:300] if text.strip() else type(e).__name__
+
+
+def error_status(error: str | None) -> int | None:
+    m = _STATUS_IN_ERROR.search(error or "")
+    return int(m.group(1)) if m else None
+
+
+def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
+    """Use the pruned text unless pruning threw most of the page away."""
+    raw_md, fit_md = raw_md.strip(), fit_md.strip()
+    if raw or len(fit_md) < 200 or len(fit_md) < 0.15 * len(raw_md):
+        return raw_md
+    return fit_md
+
+
+def truncate(text: str, max_chars: int | None) -> tuple[str, bool]:
+    if not max_chars or len(text) <= max_chars:
+        return text, False
+    cut = text.rfind("\n", 0, max_chars)
+    cut = cut if cut > max_chars * 0.8 else max_chars
+    return text[:cut].rstrip() + f"\n\n[... cut at {max_chars} characters]", True
+
+
+class Reader:
+    """Reads pages. Keep one Reader per process and reuse it."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or Settings()
+        self._http: AsyncWebCrawler | None = None
+        self._browser: AsyncWebCrawler | None = None
+        self._browser_lock = asyncio.Lock()
+        self._browser_slots = asyncio.Semaphore(self.settings.max_browser_pages)
+        self._busy = 0
+        self._last_browser_use = 0.0
+        self._reaper: asyncio.Task | None = None
+        self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+        self._host_locks: dict[str, asyncio.Lock] = {}
+        self._host_last: dict[str, float] = {}
+
+    # ---- lifecycle ----
+
+    async def __aenter__(self) -> "Reader":
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        if self._reaper:
+            self._reaper.cancel()
+        for crawler in (self._http, self._browser):
+            if crawler is not None:
+                await crawler.close()
+        self._http = self._browser = None
+
+    @property
+    def browser_open(self) -> bool:
+        return self._browser is not None
+
+    async def _get_http(self) -> AsyncWebCrawler:
+        if self._http is None:
+            strategy = AsyncHTTPCrawlerStrategy(
+                browser_config=HTTPCrawlerConfig(
+                    headers={"User-Agent": self.settings.user_agent}, follow_redirects=True
+                ),
+                max_connections=8,
+            )
+            self._http = AsyncWebCrawler(crawler_strategy=strategy, config=BrowserConfig(verbose=False))
+            await self._http.start()
+        return self._http
+
+    async def _get_browser(self) -> AsyncWebCrawler:
+        async with self._browser_lock:
+            if self._browser is None:
+                cfg = BrowserConfig(
+                    headless=True,
+                    text_mode=True,
+                    light_mode=True,
+                    user_agent=self.settings.user_agent,
+                    verbose=False,
+                    extra_args=["--renderer-process-limit=2"],
+                )
+                self._browser = AsyncWebCrawler(config=cfg)
+                await self._browser.start()
+                if self._reaper is None or self._reaper.done():
+                    self._reaper = asyncio.create_task(self._close_when_idle())
+            self._last_browser_use = time.monotonic()
+            return self._browser
+
+    async def _close_when_idle(self) -> None:
+        while True:
+            await asyncio.sleep(min(30, self.settings.browser_idle_seconds))
+            async with self._browser_lock:
+                idle = time.monotonic() - self._last_browser_use
+                if self._browser and self._busy == 0 and idle >= self.settings.browser_idle_seconds:
+                    await self._browser.close()
+                    self._browser = None
+                    return
+
+    # ---- politeness ----
+
+    async def allowed_by_robots(self, url: str) -> bool:
+        parts = urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+        if origin not in self._robots:
+            parser: urllib.robotparser.RobotFileParser | None = urllib.robotparser.RobotFileParser()
+            try:
+                import httpx
+
+                async with httpx.AsyncClient(timeout=10, follow_redirects=True,
+                                             headers={"User-Agent": self.settings.user_agent}) as c:
+                    r = await c.get(origin + "/robots.txt")
+                if r.status_code in (401, 403):
+                    parser.disallow_all = True
+                elif r.status_code >= 400:
+                    parser.allow_all = True
+                else:
+                    parser.parse(r.text.splitlines())
+            except Exception:
+                parser = None  # robots.txt unreachable: treat as allowed
+            self._robots[origin] = parser
+        parser = self._robots[origin]
+        return True if parser is None else parser.can_fetch(PRODUCT_TOKEN, url)
+
+    async def _wait_turn(self, url: str) -> None:
+        host = urlsplit(url).netloc
+        lock = self._host_locks.setdefault(host, asyncio.Lock())
+        async with lock:
+            wait = self._host_last.get(host, 0) + self.settings.per_host_delay - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._host_last[host] = time.monotonic()
+
+    # ---- reading ----
+
+    @staticmethod
+    def _to_page(res, mode: str, raw: bool) -> Page:  # noqa: D401
+        md = res.markdown
+        raw_md = getattr(md, "raw_markdown", None) or str(md or "")
+        fit_md = getattr(md, "fit_markdown", None) or ""
+        text = pick_markdown(raw_md, fit_md, raw)
+        title = ((res.metadata or {}).get("title") or "").strip()
+        return Page(
+            url=res.url, ok=bool(res.success), markdown=text, title=title, mode=mode,
+            status=res.status_code, chars=len(text),
+            error=None if res.success else (res.error_message or "fetch failed")[:300],
+        )
+
+    async def _fetch_http(self, url: str, raw: bool, timeout: int) -> Page:
+        try:
+            res = await (await self._get_http()).arun(url, config=_run_config(timeout, browser=False))
+            return self._to_page(res, "http", raw)
+        except Exception as e:
+            return Page(url=url, ok=False, mode="http", error=_short_error(e))
+
+    async def _fetch_browser(self, url: str, raw: bool, timeout: int) -> Page:
+        async with self._browser_slots:
+            self._busy += 1
+            try:
+                crawler = await self._get_browser()
+                res = await crawler.arun(url, config=_run_config(timeout, browser=True))
+                return self._to_page(res, "browser", raw)
+            except Exception as e:
+                if "Executable doesn't exist" in str(e) or "playwright install" in str(e):
+                    msg = "this page needs the headless browser; run `pagelamp setup` once"
+                else:
+                    msg = _short_error(e)
+                return Page(url=url, ok=False, mode="browser", error=msg)
+            finally:
+                self._busy -= 1
+                self._last_browser_use = time.monotonic()
+
+    async def read(self, url: str, mode: str = "auto", raw: bool = False,
+                   max_chars: int | None = None, timeout: int = 30) -> Page:
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {', '.join(MODES)}")
+        url = _normalise(url)
+        if self.settings.respect_robots and not await self.allowed_by_robots(url):
+            return Page(url=url, ok=False, mode="robots",
+                        error="robots.txt asks automated readers not to fetch this page")
+        await self._wait_turn(url)
+
+        if mode in ("auto", "http"):
+            page = await self._fetch_http(url, raw, timeout)
+            if page.status is None:
+                page.status = error_status(page.error)
+            # Only a page that loaded but came back nearly empty (a JavaScript app)
+            # is worth a browser. Errors, refusals and rate limits are not.
+            # Crawl4AI labels a near-empty page "blocked (minimal_text)"; with a 200
+            # status that is just a page whose content is drawn by JavaScript.
+            empty_shell = (not page.ok and page.status == 200
+                           and "minimal_text" in (page.error or ""))
+            thin = empty_shell or (page.ok and (
+                page.chars < MIN_CHARS
+                or (page.chars < 3000 and JS_SHELL_HINTS.search(page.markdown))))
+            if mode == "auto" and thin and not looks_like_challenge(page.markdown, page.status):
+                page = await self._fetch_browser(url, raw, timeout)
+        else:
+            page = await self._fetch_browser(url, raw, timeout)
+
+        if page.status == 429:
+            return Page(url=url, ok=False, mode=page.mode, status=429,
+                        error="the site says too many requests; wait before trying again")
+        if looks_like_challenge(page.markdown, page.status):
+            return Page(url=url, ok=False, mode=page.mode, status=page.status,
+                        error="the site asked for a human check (CAPTCHA or bot challenge); "
+                              "PageLamp does not get around these")
+        page.markdown, page.truncated = truncate(page.markdown, max_chars)
+        page.chars = len(page.markdown)
+        return page
+
+    async def read_many(self, urls: list[str], **kw) -> list[Page]:
+        return list(await asyncio.gather(*(self.read(u, **kw) for u in urls)))

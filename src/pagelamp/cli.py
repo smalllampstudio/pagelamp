@@ -1,0 +1,115 @@
+"""Command line: pagelamp read | mcp | serve | setup."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import subprocess
+import sys
+
+from . import __version__
+from .core import MODES, Reader, Settings
+
+
+CREDIT = ("This product includes software developed by UncleCode (https://x.com/unclecode) "
+          "as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).")
+
+
+def _be_nice() -> None:
+    try:
+        os.nice(10)  # give the rest of the machine priority
+    except Exception:
+        pass
+
+
+def _settings(args) -> Settings:
+    s = Settings(respect_robots=not args.ignore_robots, max_browser_pages=args.max_browser_pages)
+    if args.user_agent:
+        s.user_agent = args.user_agent
+    return s
+
+
+async def _read(args) -> int:
+    async with Reader(_settings(args)) as reader:
+        pages = await reader.read_many(args.urls, mode=args.mode, raw=args.full_page,
+                                       max_chars=args.max_chars, timeout=args.timeout)
+    failed = 0
+    parts = []
+    for p in pages:
+        if not p.ok:
+            failed += 1
+            print(f"pagelamp: could not read {p.url}: {p.error}", file=sys.stderr)
+        if args.json:
+            parts.append(json.dumps(p.to_dict(), ensure_ascii=False))
+        elif p.ok:
+            head = f"<!-- {p.url} · {p.mode} · {p.chars} chars -->\n"
+            parts.append(head + (f"# {p.title}\n\n" if p.title else "") + p.markdown)
+    text = ("\n" if args.json else "\n\n---\n\n").join(parts)
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+    elif text:
+        sys.stdout.write(text + "\n")
+    return 1 if failed == len(pages) else 0
+
+
+def _setup() -> int:
+    """Download the small headless Chromium that browser mode needs (about 100 MB, once)."""
+    print("Downloading headless Chromium for pages that need JavaScript…")
+    return subprocess.call([sys.executable, "-m", "playwright", "install", "chromium-headless-shell"])
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="pagelamp",
+        description="Read web pages as clean Markdown, locally.",
+        epilog=CREDIT,
+    )
+    p.add_argument("--version", action="version", version=f"pagelamp {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--ignore-robots", action="store_true",
+                        help="skip the robots.txt check (only for sites you run)")
+    common.add_argument("--max-browser-pages", type=int, default=2,
+                        help="browser pages open at once (default 2)")
+    common.add_argument("--user-agent", help="send this User-Agent instead of the default")
+
+    r = sub.add_parser("read", parents=[common], help="print pages as Markdown")
+    r.add_argument("urls", nargs="+")
+    r.add_argument("--mode", choices=MODES, default="auto",
+                   help="auto: plain request first, browser only when needed (default)")
+    r.add_argument("--full-page", action="store_true", help="keep menus, footers and sidebars")
+    r.add_argument("--max-chars", type=int, help="cut each page at this many characters")
+    r.add_argument("--timeout", type=int, default=30, help="seconds per page (default 30)")
+    r.add_argument("--json", action="store_true", help="one JSON object per page")
+    r.add_argument("-o", "--output", help="write to a file instead of the screen")
+
+    sub.add_parser("mcp", parents=[common], help="run as an MCP server over stdio")
+
+    s = sub.add_parser("serve", parents=[common], help="run a local HTTP API")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8787)
+
+    sub.add_parser("setup", help="download the headless browser (once)")
+    return p
+
+
+def main(argv: list[str] | None = None) -> None:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # `pagelamp https://...` is short for `pagelamp read https://...`
+    if argv and argv[0] not in {"read", "mcp", "serve", "setup", "-h", "--help", "--version"}:
+        argv.insert(0, "read")
+    args = build_parser().parse_args(argv)
+    _be_nice()
+    if args.command == "read":
+        sys.exit(asyncio.run(_read(args)))
+    if args.command == "mcp":
+        from .mcp_server import run_stdio
+        run_stdio(_settings(args))
+    elif args.command == "serve":
+        from .http_server import serve
+        serve(args.host, args.port, _settings(args))
+    elif args.command == "setup":
+        sys.exit(_setup())
