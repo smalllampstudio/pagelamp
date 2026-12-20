@@ -82,6 +82,7 @@ class Page:
 @dataclass
 class Settings:
     max_browser_pages: int = 2
+    max_concurrent: int = 4  # pages being read at the same time, all sites together
     browser_idle_seconds: int = 300
     per_host_delay: float = 1.0  # seconds between two requests to the same site
     respect_robots: bool = True
@@ -186,6 +187,7 @@ class Reader:
         self._browser: AsyncWebCrawler | None = None
         self._browser_lock = asyncio.Lock()
         self._browser_slots = asyncio.Semaphore(self.settings.max_browser_pages)
+        self._read_slots = asyncio.Semaphore(self.settings.max_concurrent)
         self._busy = 0
         self._last_browser_use = 0.0
         self._reaper: asyncio.Task | None = None
@@ -330,6 +332,15 @@ class Reader:
 
     async def read(self, url: str, mode: str = "auto", raw: bool = False,
                    max_chars: int | None = None, timeout: int = 30) -> Page:
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {', '.join(MODES)}")
+        # A long list is read a few pages at a time; the timeout counts from
+        # when a page's turn comes, not from when it was queued.
+        async with self._read_slots:
+            return await self._read(url, mode, raw, max_chars, timeout)
+
+    async def _read(self, url: str, mode: str, raw: bool,
+                    max_chars: int | None, timeout: int) -> Page:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
         url = _normalise(url)

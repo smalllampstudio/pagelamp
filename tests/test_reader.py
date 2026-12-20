@@ -154,3 +154,24 @@ async def test_same_site_links_are_listed(site):
         page = await r.read(f"{site}/article")
     assert f"{site}/about" in page.links
     assert all(link.startswith(site) for link in page.links)
+
+
+async def test_long_list_is_read_a_few_at_a_time(site):
+    """Regression: 100+ URLs at once used to time out while queued."""
+    async with Reader(Settings(per_host_delay=0, max_concurrent=3)) as r:
+        busy = peak = 0
+        original = r._read
+
+        async def counting(*a, **k):
+            nonlocal busy, peak
+            busy += 1
+            peak = max(peak, busy)
+            try:
+                return await original(*a, **k)
+            finally:
+                busy -= 1
+
+        r._read = counting
+        pages = await r.read_many([f"{site}/slow/{i}" for i in range(12)], timeout=5)
+    assert all(p.ok for p in pages), [p.error for p in pages if not p.ok]
+    assert peak <= 3

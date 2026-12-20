@@ -36,7 +36,13 @@ async def site():
             return web.Response(text=body, status=status, content_type="text/html")
         return handler
 
+    async def slow(_request):
+        import asyncio
+        await asyncio.sleep(0.3)
+        return web.Response(text=ARTICLE, content_type="text/html")
+
     app = web.Application()
+    app.router.add_get("/slow/{n}", slow)
     app.router.add_get("/article", await html(ARTICLE))
     app.router.add_get("/js", await html(JS_PAGE))
     app.router.add_get("/challenge", await html(CHALLENGE, status=503))

@@ -111,7 +111,7 @@ async def main():
 asyncio.run(main())
 ```
 
-`Settings` changes the limits: `max_browser_pages`, `browser_idle_seconds`, `per_host_delay`,
+`Settings` changes the limits: `max_concurrent` (pages read at once, default 4), `max_browser_pages`, `browser_idle_seconds`, `per_host_delay`,
 `respect_robots` and `user_agent`.
 
 ## What it will not do
