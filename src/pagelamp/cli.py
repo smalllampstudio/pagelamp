@@ -119,6 +119,9 @@ async def _read(args) -> int:
         if not p.ok:
             failed += 1
             print(f"pagelamp: could not read {p.url}: {p.error}", file=sys.stderr)
+            from .report import hint
+            if hint(p.url, p.error or ""):
+                print(f"pagelamp: {hint(p.url, p.error or '')}", file=sys.stderr)
         if args.json:
             parts.append(json.dumps(p.to_dict(), ensure_ascii=False))
         elif p.ok:
@@ -146,6 +149,33 @@ async def _read(args) -> int:
     elif text:
         sys.stdout.write(text + "\n")
     return 1 if failed == len(pages) else 0
+
+
+async def _report(args) -> int:
+    from .report import issue_url, open_in_browser
+
+    try:
+        url = _normalise(args.url)
+    except ValueError as e:
+        print(f"pagelamp: {args.url}: {e}", file=sys.stderr)
+        return 2
+    info = {}
+    if not args.no_read:
+        print(f"pagelamp: reading {url} once to see what happens ...", file=sys.stderr)
+        async with Reader(_settings(args)) as reader:
+            page = (await reader.read_many([url], mode=args.mode))[0]
+        info = {"ok": page.ok, "used_mode": page.mode, "chars": page.total_chars or page.chars,
+                "error": page.error or "", "note": page.note or ""}
+        print(f"pagelamp: {'read' if page.ok else 'could not read'}"
+              + (f" ({page.mode}, {info['chars']} characters)" if page.ok else f": {page.error}"),
+              file=sys.stderr)
+    address = issue_url(url, mode=args.mode, **info)
+    print("pagelamp: this opens a new GitHub issue with the page address (without its ?query or "
+          "#part), the mode, the error and your PageLamp, Python and system versions, never the "
+          "page's text. Check it there: nothing is sent until you press Submit.", file=sys.stderr)
+    if args.no_open or not open_in_browser(address):
+        print(address)
+    return 0
 
 
 async def _site(args) -> int:
@@ -311,6 +341,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=_port, default=8787)
 
     sub.add_parser("setup", help="download the headless browser (once)")
+
+    rp = sub.add_parser("report", parents=[common],
+                        help="report a page PageLamp read badly: opens a filled-in GitHub issue")
+    rp.add_argument("url")
+    rp.add_argument("--mode", choices=MODES, default="auto", help="the mode you used (default auto)")
+    rp.add_argument("--no-read", action="store_true", help="do not read the page again first")
+    rp.add_argument("--no-open", action="store_true", help="only print the issue address")
     return p
 
 
@@ -363,6 +400,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(asyncio.run(_read(args)))
     if args.command == "site":
         sys.exit(asyncio.run(_site(args)))
+    if args.command == "report":
+        sys.exit(asyncio.run(_report(args)))
     if args.command in ("watch", "map", "shot"):
         sys.exit(asyncio.run({"watch": _watch, "map": _map, "shot": _shot}[args.command](args)))
     if args.command == "mcp":

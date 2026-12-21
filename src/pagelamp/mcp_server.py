@@ -184,7 +184,9 @@ def _mode(mode: str) -> str:
 
 def _format(page, include_links: bool = False) -> str:
     if not page.ok and not (page.start and page.hidden):
-        return f"Could not read {page.url}: {page.error}"
+        from .report import hint
+        tip = hint(page.url, page.error or "")
+        return f"Could not read {page.url}: {page.error}" + (f"\n(For the user: {tip}.)" if tip else "")
     head = f"Source: {page.url}\n"
     for label, value in (("Title", page.title), ("Description", page.description),
                          ("Author", page.author), ("Published", page.published)):

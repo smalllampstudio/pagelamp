@@ -22,6 +22,8 @@
 - The check keeps ordinary product specifications and small icon labels. It cleans selected invisible characters in titles and body text. Soft hyphens no longer add to the count.
 - Plain reads reuse CSS matches across siblings.
 - The check can miss unusual wording and mistake ordinary copy for an instruction. Very deep pages get a note if parsing stops early.
+- `pagelamp report <url>` opens a GitHub issue filled in with the page address, the error and your versions, for a page PageLamp read badly. Nothing is sent until you press Submit, and the page's text is never included. A failed read on the command line, and "Could not read" in MCP, point to it.
+- A daily check reads a fixed list of real pages (scripts/sites.json) and opens an issue when one no longer comes out whole.
 
 ## 0.1.3
 
