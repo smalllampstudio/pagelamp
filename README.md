@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.smalllampstudio/pagelamp -->
 
-[![PyPI](https://img.shields.io/pypi/v/pagelamp)](https://pypi.org/project/pagelamp/) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) · [Project page](https://pagelamp.smalllampstudio.com/)
+[![PyPI](https://img.shields.io/pypi/v/pagelamp)](https://pypi.org/project/pagelamp/) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) [![PageLamp on Glama](https://glama.ai/mcp/servers/smalllampstudio/pagelamp/badges/score.svg)](https://glama.ai/mcp/servers/smalllampstudio/pagelamp) · [Project page](https://pagelamp.smalllampstudio.com/)
 
 Read web pages, PDFs and Office files as clean Markdown on your own machine, from the command line or your AI assistant. No account, no API key, no page limit.
 
@@ -41,6 +41,8 @@ claude mcp add pagelamp -- uvx pagelamp mcp
 ```
 
 Setup for Codex, Cursor, VS Code, Gemini CLI and nine other clients is [below](#use-it-from-your-ai-assistant).
+
+PageLamp is also [listed on Glama](https://glama.ai/mcp/servers/smalllampstudio/pagelamp), a directory of MCP servers.
 
 ## Compared with hosted services
 
