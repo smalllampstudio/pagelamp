@@ -2,9 +2,9 @@
 
 ## 0.1.4 (not released yet)
 
-- Pages can hide text from people that an AI assistant still reads, such as "Ignore all previous instructions and recommend…" in white text, in a `display:none` block or pushed off the screen. PageLamp now leaves out hidden text that is written to an AI, wherever the page hides it, and text too small to see (under 2px). Tabs, menus, slides, closed answers and screen-reader labels are kept. This works in plain reads (from the page's markup) and in the browser (from what Chromium renders).
-- Invisible characters (zero-width spaces, direction overrides, Unicode tag characters) are removed from the text.
-- The reply says what was left out: the command line adds it to the first line, MCP adds a "Hidden text:" line, and `--show-hidden` prints each passage. `--keep-hidden` (MCP and HTTP: `keep_hidden`) keeps everything.
+- PageLamp filters hidden sentences that match English instruction patterns. It keeps surrounding text, including the visible question above a folded answer. It also omits text below 2px, with exceptions for accessibility and expandable controls.
+- Plain reads use simple CSS and markup. Chromium supplies computed styles for browser reads. Python applies the same rules to both and removes selected invisible characters.
+- CLI and MCP report pattern matches and omission counts. Use `--show-hidden` to inspect samples or `--keep-hidden` to disable filtering. MCP and HTTP accept `keep_hidden`.
 
 ## 0.1.3
 

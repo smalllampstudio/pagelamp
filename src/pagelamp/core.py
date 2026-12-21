@@ -44,7 +44,7 @@ from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E4
 
 from . import __version__  # noqa: E402
 from .formats import convert, decode, kind_of  # noqa: E402
-from .hidden import (VISIBILITY_JS, browser_report, count_invisible, drop_hidden_html,  # noqa: E402
+from .hidden import (VISIBILITY_JS, count_invisible, drop_hidden_html,  # noqa: E402
                      strip_invisible, summary)
 
 logging.getLogger("crawl4ai").setLevel(logging.ERROR)
@@ -184,7 +184,8 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
     extra = {"wait_until": "load", "delay_before_return_html": 2.0} if browser else {}
     if browser and want.wait_for:
         extra["wait_for"] = "css:" + want.wait_for
-    if want.selector:
+    # Let Python see ancestor styles. Select only when converting the filtered HTML.
+    if want.selector and (not browser or want.keep_hidden):
         extra["css_selector"] = want.selector
     if browser and not want.keep_hidden:
         extra["js_code"] = VISIBILITY_JS
@@ -197,7 +198,9 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
         # --full-page keeps menus, footers and sidebars
         excluded_tags=(["script", "style", "noscript"] if raw else
                        ["nav", "footer", "aside", "form", "script", "style", "noscript"]),
-        remove_overlay_elements=True,
+        # Crawl4AI's overlay remover also discards positioned paragraphs
+        # before capture. Use our consent-banner pass after measurement.
+        remove_overlay_elements=not browser or want.keep_hidden,
         page_timeout=timeout * 1000,
         base_url=base_url,  # links in HTML we fetched ourselves resolve against the page URL
         verbose=False,
@@ -486,12 +489,12 @@ _CONSENT_MARKER = re.compile(
 
 
 def _prepare_html(html: str, keep_all: bool,
-                  keep_hidden: bool = False) -> tuple[str, str, list[dict] | None]:
+                  keep_hidden: bool = False, *, browser: bool = False) -> tuple[str, str, list[dict] | None]:
     """(html without consent banners and hidden text, the same with code lines fixed,
     what hidden text was removed or None if it was kept). Runs in a thread."""
     found = None
     if not keep_hidden:
-        html, found = drop_hidden_html(html)
+        html, found = drop_hidden_html(html, browser=browser)
     if not keep_all:
         html = drop_consent_banners(html)
     return html, _fix_code_lines(html), found
@@ -1003,10 +1006,8 @@ class Reader:
         text = tidy_markdown(text)
         hidden = None
         if not keep_hidden:
-            if found is None:
-                found = browser_report(html) or []
             text, left = strip_invisible(text)
-            hidden = summary(found, max(left, count_invisible(html)))
+            hidden = summary(found or [], max(left, count_invisible(html)))
         title = ((res.metadata or {}).get("title") or "").strip()
         links = same_site_links(html, page_url)
         meta = page_metadata(html, page_url)
@@ -1137,15 +1138,23 @@ class Reader:
             try:
                 crawler = await self._get_browser()
                 res = await crawler.arun(url, config=_run_config(timeout, browser=True, want=want))
-                if res.success and res.html and "<pre" in res.html:
-                    # Redo the Markdown from the rendered HTML with code lines kept apart.
+                html, found = res.html or "", None
+                if res.success and html and (not want.keep_hidden or "<pre" in html):
+                    # Both Markdown and article extraction must see the same filtered
+                    # document. Reusing stale Markdown would undo the sentence edits.
+                    html, fixed, found = await asyncio.to_thread(
+                        _prepare_html, html, raw or bool(want.selector) or want.keep_hidden,
+                        want.keep_hidden, browser=True)
                     again = await (await self._get_http()).arun(
-                        "raw:" + await asyncio.to_thread(_fix_code_lines, res.html),
+                        "raw:" + fixed,
                         config=_run_config(timeout, browser=False, base_url=res.url, want=want))
                     if again.success:
                         res.markdown = again.markdown
-                return await asyncio.to_thread(self._to_page, res, "browser", raw, None, None,
-                                               want.selector, None, want.keep_hidden)
+                    elif not want.keep_hidden:
+                        return Page(url=url, mode="browser", ok=False,
+                                    error="could not convert filtered HTML to Markdown")
+                return await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
+                                               want.selector, found, want.keep_hidden)
             except Exception as e:
                 if "Executable doesn't exist" in str(e) or "playwright install" in str(e):
                     msg = NO_BROWSER
@@ -1283,13 +1292,19 @@ class Reader:
                               "PageLamp does not get around these")
         if not page.ok and page.status in (401, 403):
             page.error = f"the site refused the request (HTTP {page.status})"
-        if page.ok and page.hidden is None and not want.keep_hidden:
-            # Markdown a site serves itself, PDFs, feeds: no styles, but invisible characters.
+        self._clean_document(page, want.keep_hidden)
+        return page
+
+    @staticmethod
+    def _clean_document(page: Page, keep_hidden: bool) -> None:
+        """Apply the same final text pass to local and fetched documents."""
+        if page.ok and page.hidden is None and not keep_hidden:
             page.markdown, n = strip_invisible(page.markdown)
             if n:
                 page.hidden = summary([], n)
+                if not page.markdown.strip():
+                    page.ok, page.error = False, "the document has no readable text"
         page.chars = page.total_chars = len(page.markdown)
-        return page
 
     async def screenshot(self, url: str, timeout: int = 30) -> tuple[bytes | None, str | None]:
         """A PNG of the whole page, rendered in the headless browser: (png, error)."""
@@ -1363,7 +1378,7 @@ class Reader:
             page.error = None if page.ok else "the file has no readable text"
         else:
             page = await asyncio.to_thread(file_page, label, data, kind)
-        page.chars = page.total_chars = len(page.markdown)
+        self._clean_document(page, keep_hidden)
         return _cut(page, start, max_chars)
 
     async def read_many(self, urls: list[str], **kw) -> list[Page]:  # noqa: D102

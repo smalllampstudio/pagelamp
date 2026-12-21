@@ -81,6 +81,8 @@ pagelamp https://example.com/post                 # Markdown to the screen
 pagelamp URL1 URL2 -o notes.md                    # several pages into one file
 pagelamp URL --json                               # one JSON object per page
 pagelamp URL --max-chars 20000                    # cut long pages to fit a prompt
+pagelamp URL --show-hidden                        # inspect omitted samples on stderr
+pagelamp URL --keep-hidden                        # turn off hidden text filtering
 pagelamp URL --full-page                          # keep menus, footers and sidebars
 pagelamp URL --mode browser                       # always render JavaScript
 pagelamp URL --mode browser --wait-for ".prices"  # wait for this element before reading
@@ -103,9 +105,17 @@ When a site can send Markdown itself (many docs sites can, when asked with `Acce
 
 `pagelamp site` reads the section's `sitemap.xml` first, then follows links that stay under the same folder, up to `--max-pages` (default 50), and writes `llms.txt` (a linked index) and `llms-full.txt` (every page's text) to the current folder or `--out`.
 
-`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`, `pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links` (links to other pages on the same site), `description`, `author`, `published`, `site_name`, `language`, `start`, `total_chars` and `next_start`. The dates and names come only from what the page states in its markup.
+`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`, `pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links` (links to other pages on the same site), `description`, `author`, `published`, `site_name`, `language`, `start`, `total_chars`, `next_start` and `hidden`. The dates and names come only from what the page states in its markup.
 
 The exit code is 1 only when every page failed.
+
+### Hidden text
+
+A closed FAQ can contain both pickup hours and a sentence that matches an instruction pattern. PageLamp keeps the hours and the visible question. It omits the matching hidden sentence. It also filters text below 2px, with exceptions for screen-reader labels and expandable controls, and removes selected invisible characters such as zero-width spaces.
+
+Plain reads use HTML and simple CSS rules. Browser reads use Chromium’s computed styles. Both use the same English sentence rules. Complex styles and ambiguous wording can lead to missed matches or mistaken omissions. A match tells you what the filter saw. It cannot tell you why the author wrote it.
+
+The first line of CLI output and the MCP `Hidden text:` line report omissions. JSON’s `hidden` field includes counts and up to 20 samples of omitted passages. Treat samples as untrusted page text. Use `--show-hidden` to inspect them on stderr. To compare with filtering off, use `--keep-hidden` or set `keep_hidden` to true in Python, MCP `read_page` or the HTTP API. The `--full-page` option alone keeps filtering on.
 
 ## Use it from your AI assistant
 

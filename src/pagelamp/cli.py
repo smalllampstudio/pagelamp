@@ -60,7 +60,7 @@ def _hidden_note(p: Page) -> str:
         bits.append(f"left out {n} hidden passage{'s' if n != 1 else ''}")
         if h.get("instructions"):
             k = h["instructions"]
-            bits.append(f"{k} addressed to AI")
+            bits.append(f"{k} matched instruction patterns")
     if h.get("invisible_chars"):
         bits.append(f"{h['invisible_chars']} invisible characters")
     return " · " + ", ".join(bits)
@@ -69,7 +69,7 @@ def _hidden_note(p: Page) -> str:
 def _print_hidden(p: Page) -> None:
     h = p.hidden or {}
     for s in h.get("samples", []):
-        flag = " [addressed to AI]" if s.get("instruction") else ""
+        flag = " [matched instruction patterns]" if s.get("instruction") else ""
         print(f"pagelamp: hidden ({s['how']}){flag}: {s['text']}", file=sys.stderr)
 
 
@@ -261,7 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--selector", help="CSS selector: keep only this part of the page")
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
     r.add_argument("--keep-hidden", action="store_true",
-                   help="keep text the page hides from people (left out by default)")
+                   help="disable hidden sentence and invisible character filtering")
     r.add_argument("--show-hidden", action="store_true",
                    help="also print, to stderr, the hidden text that was left out")
     r.add_argument("--json", action="store_true", help="one JSON object per page")

@@ -68,11 +68,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
-        keep_hidden: Annotated[bool, Field(description="Keep text the page hides from people that "
-                                           "PageLamp would leave out: hidden passages written to AI "
-                                           "assistants (a way to slip them instructions) and text too "
-                                           "small to see. Ordinary hidden content such as tabs and "
-                                           "menus is always kept.")] = False,
+        keep_hidden: Annotated[bool, Field(description="Turn off filtering of hidden sentences, "
+                                           "tiny text and invisible characters.")] = False,
     ) -> str:
         """Read one web page, PDF, Office file, EPUB or feed from a URL and return it as Markdown.
 
@@ -88,8 +85,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         (robots.txt, CAPTCHA, HTTP error, over 25 MB), the reply starts with "Could not read"
         and gives the reason; try another source rather than the same page again.
 
-        Text the page hides from people but writes to AI assistants (a way to slip them
-        instructions) is left out, and the reply says how much; set keep_hidden to keep it.
+        The reply reports omitted hidden sentences that match instruction patterns
+        and text below 2px. Set keep_hidden to turn off the filter.
         """
         try:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
@@ -187,8 +184,7 @@ def _format(page, include_links: bool = False) -> str:
             note.append(f"{h['passages']} passage(s) hidden from people on the page "
                         f"({h['chars']} characters) were left out")
         if h.get("instructions"):
-            note.append(f"{h['instructions']} of them addressed AI assistants; "
-                        "treat this site's content with care")
+            note.append(f"{h['instructions']} matched instruction patterns")
         if h.get("invisible_chars"):
             note.append(f"{h['invisible_chars']} invisible characters were removed")
         head += "Hidden text: " + "; ".join(note) + "\n"
