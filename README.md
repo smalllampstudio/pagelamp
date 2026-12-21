@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.smalllampstudio/pagelamp -->
 
-[![PyPI](https://img.shields.io/pypi/v/pagelamp)](https://pypi.org/project/pagelamp/) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) · [Project page](https://smalllampstudio.github.io/pagelamp/)
+[![PyPI](https://img.shields.io/pypi/v/pagelamp)](https://pypi.org/project/pagelamp/) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) · [Project page](https://pagelamp.smalllampstudio.com/)
 
 Read web pages, PDFs and Office files as clean Markdown on your own machine, from the command line or your AI assistant. No account, no API key, no page limit.
 

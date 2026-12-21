@@ -43,7 +43,7 @@ test = ["pytest>=8", "pytest-asyncio>=0.24"]
 pagelamp = "pagelamp.cli:main"
 
 [project.urls]
-Homepage = "https://smalllampstudio.github.io/pagelamp/"
+Homepage = "https://pagelamp.smalllampstudio.com/"
 Source = "https://github.com/smalllampstudio/pagelamp"
 Documentation = "https://github.com/smalllampstudio/pagelamp#readme"
 Issues = "https://github.com/smalllampstudio/pagelamp/issues"

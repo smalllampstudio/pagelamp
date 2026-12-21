@@ -15,7 +15,7 @@ It fetches with plain HTTP first and starts headless Chromium only for JavaScrip
 
 ## Links
 
-- Project page: https://smalllampstudio.github.io/pagelamp/
+- Project page: https://pagelamp.smalllampstudio.com/
 - Source and full docs: https://github.com/smalllampstudio/pagelamp
 - PyPI: https://pypi.org/project/pagelamp/
 - MCP Registry: io.github.smalllampstudio/pagelamp
