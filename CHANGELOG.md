@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.3
 
-- MCP: every tool parameter now has its own description, and the tools are marked as read-only for clients that show or use that.
+- MCP: every tool parameter now has its own description, and the three reading modes are listed as choices.
+- MCP: each tool says when to use it, when to use one of the others, and what comes back when a page cannot be read.
+- MCP: the tools are marked as read-only for clients that show or use that.
 
 ## 0.1.2
 

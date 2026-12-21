@@ -1,4 +1,5 @@
 """What MCP clients are told about the tools: every parameter explained, honest hints."""
+from pagelamp.core import Settings
 from pagelamp.mcp_server import build_server
 
 
@@ -39,3 +40,23 @@ async def test_unknown_mode_is_not_rejected():
     result = await server.call_tool("read_page", {"url": "http://127.0.0.1:9/", "mode": "fast"})
     assert "validation" not in str(result).lower()
     assert "Could not read" in str(result) or "Error" in str(result)
+
+
+async def test_each_tool_says_when_to_use_the_others():
+    tools = await _tools()
+    for name, tool in tools.items():
+        text = " ".join(tool.description.split())
+        for other in set(tools) - {name}:
+            assert other in text, f"{name} does not mention {other}"
+        assert "Use it when" in text
+        assert "cannot be read" in text  # what happens on failure
+
+
+async def test_read_pages_keeps_order_and_reports_failures(site):
+    server = build_server(Settings(allow_private_hosts=True, per_host_delay=0))
+    try:
+        text = str(await server.call_tool(
+            "read_pages", {"urls": [f"{site}/private/page", f"{site}/article"]}))
+        assert text.index("Could not read") < text.index("Why visual timers work")
+    finally:
+        await server._pagelamp_reader.close()

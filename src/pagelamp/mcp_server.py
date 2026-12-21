@@ -69,12 +69,17 @@ def build_server(settings: Settings | None = None) -> MCPServer:
     ) -> str:
         """Read one web page, PDF, Office file, EPUB or feed from a URL and return it as Markdown.
 
-        Use it when you have the address. For several addresses use read_pages; to find
-        pages in a docs site use list_site_pages. It does not search the web.
+        Use it when you have one address, or to continue a long page. For 2 to 10 addresses
+        use read_pages; to find pages in a docs site use list_site_pages. It does not search
+        the web and cannot sign in, so pages behind a login are not readable.
 
         Long pages come back in pieces: when the text ends with "Continue with
-        start=N", call again with start_index=N to get the next piece.
-        If the page cannot be read (robots.txt, CAPTCHA, HTTP error), the reply says why.
+        start=N", call again with start_index=N to get the next piece. Pages are kept
+        in memory for 10 minutes, so the next piece does not load the page again.
+
+        Requests to one site are spaced about a second apart. If the page cannot be read
+        (robots.txt, CAPTCHA, HTTP error, over 25 MB), the reply starts with "Could not read"
+        and gives the reason; try another source rather than the same page again.
         """
         try:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
@@ -85,15 +90,23 @@ def build_server(settings: Settings | None = None) -> MCPServer:
 
     @server.tool(title="Read several pages", annotations=HINTS)
     async def read_pages(
-        urls: Annotated[list[str], Field(description="Page or file addresses, at most 10.")],
+        urls: Annotated[list[str], Field(description="Page or file addresses, 1 to 10, e.g. "
+                                         '["https://example.com/a", "https://example.com/b.pdf"].')],
         mode: Mode = "auto",
         max_chars_each: Annotated[int, Field(description="Cut each page at this length in characters "
                                              "(1,000 to 200,000). Use read_page with start_index "
                                              "to get the rest of a cut page.")] = 15000,
     ) -> str:
-        """Read up to 10 web pages or files at once and return each one's Markdown, one after another.
+        """Read 2 to 10 web pages or files in one call and return each one's Markdown.
 
-        A page that cannot be read is reported in its place; the others are still returned.
+        Use it when you already have several addresses, for example to compare pages or read
+        the ones picked from list_site_pages. For one address, a CSS selector or the rest of
+        a long page use read_page. To find addresses first use list_site_pages.
+
+        Results come back in the order given, separated by "---", each with its source URL.
+        A page that cannot be read shows "Could not read" and the reason in its place; the
+        others are still returned. More than 10 addresses returns an error and reads nothing.
+        Pages on the same site are requested about a second apart. It cannot sign in.
         """
         if len(urls) > 10:
             return "Error: read_pages takes at most 10 URLs per call."
@@ -110,8 +123,14 @@ def build_server(settings: Settings | None = None) -> MCPServer:
     ) -> str:
         """List the pages of a docs site or section, with titles, without returning their text.
 
-        Reads sitemap.xml and follows links under the folder of the given URL. Use it to
-        find the right page, then read it with read_page.
+        Use it when you know the site but not the page; then read the ones you need with
+        read_page, or read_pages for several. If you already have the address, skip this
+        tool. It lists pages, it does not search their text.
+
+        It reads sitemap.xml and follows links under the folder of the given URL, visiting
+        each page about a second apart, so 30 pages can take half a minute or more. The
+        result is a Markdown list of titles, links and descriptions. Pages that cannot be
+        read are left out, as are PDFs and other files; if none can be read, the reply says why.
         """
         from .site import read_site
 
