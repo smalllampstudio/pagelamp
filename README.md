@@ -49,14 +49,14 @@ Setup for Codex, Cursor, VS Code, Gemini CLI and nine other clients is [below](#
 | Pages per month | No limit | 1,000 | Rate-limited, token quota |
 | Article text, PDF | Yes | Yes | Yes |
 | Word, PowerPoint, Excel, EPUB, feeds | Yes | Some | Some |
-| Whole site to llms.txt | Yes | Paid feature | No |
+| Whole site to llms.txt | Yes | Removed | No |
 | Change tracking with diff | Yes (`watch`) | Yes | No |
 | Screenshots | Yes | Yes | Yes |
 | Site map | Yes (`map`) | Yes | No |
 | Pages stay on your machine | Yes | No | No |
 | Search the web, LLM extraction | No, your assistant does this | Yes | Search only |
 
-Prices and limits checked 2026-12-20 on each service's pricing page.
+Prices and limits checked 2026-12-20 on each service's pricing page. Firecrawl removed its llms.txt endpoint on 2026-12-10; [its docs](https://docs.firecrawl.dev/features/alpha/llmstxt) point to map and batch scrape instead.
 
 ## What it reads
 

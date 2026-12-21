@@ -30,9 +30,9 @@
   <div class="wrap bar">
     <a class="brand" href="./"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="shade" d="M10.5 4h11l4.5 11H6z"/><rect class="stand" x="15" y="15" width="2" height="9"/><rect class="stand" x="9.5" y="24" width="13" height="3" rx="1.5"/></svg><span>PageLamp</span></a>
     <nav aria-label="Main">
-      <a href="#formats">Formats</a>
+      <a class="wide-only" href="#formats">Formats</a>
       <a href="#assistants">MCP</a>
-      <a href="#benchmark">Benchmark</a>
+      <a class="wide-only" href="#benchmark">Benchmark</a>
       <a href="#faq">FAQ</a>
       <a href="https://github.com/smalllampstudio/pagelamp#readme">Docs</a>
       <a class="gh" href="https://github.com/smalllampstudio/pagelamp" aria-label="PageLamp on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
@@ -48,9 +48,9 @@
     <p class="sub">A command line tool and MCP server for you, your scripts and your AI assistant. Free and open source. No account, no API key, no monthly page count.</p>
     <div class="install">
       <div class="itabs" role="tablist" aria-label="Install with">
-        <button role="tab" aria-selected="true" data-cmd="uv tool install pagelamp">uv</button>
-        <button role="tab" aria-selected="false" data-cmd="pipx install pagelamp">pipx</button>
-        <button role="tab" aria-selected="false" data-cmd="pip install pagelamp">pip</button>
+        <button role="tab" aria-selected="true" tabindex="0" data-cmd="uv tool install pagelamp">uv</button>
+        <button role="tab" aria-selected="false" tabindex="-1" data-cmd="pipx install pagelamp">pipx</button>
+        <button role="tab" aria-selected="false" tabindex="-1" data-cmd="pip install pagelamp">pip</button>
       </div>
       <div class="code inst"><pre><span class="p">$</span> <span id="icmd">uv tool install pagelamp</span></pre><button class="copy" type="button" data-copy-from="icmd" aria-label="Copy install command">Copy</button></div>
       <p class="hint">Python 3.11 or later, macOS or Linux. For pages that need a browser, run <code>pagelamp setup</code> once.</p>
@@ -297,7 +297,7 @@ details see <span class="l">[match Statements]</span><span class="c">(https://do
     <h2>One command for every link you get sent</h2>
     <p>PageLamp looks at what the address returns and picks the reader for it. A plain request comes first. The browser opens only when a page needs one.</p>
   </div>
-  <table class="formats"><tr><th scope=row>Articles, blogs, news</th><td>The article only, without menus, sidebars or cookie banners</td></tr><tr><th scope=row>Docs sites</th><td>The site&#x27;s own Markdown when it offers one. Code blocks keep their line breaks</td></tr><tr><th scope=row>Pages built with JavaScript</th><td>Headless Chromium, only when the plain request comes back empty</td></tr><tr><th scope=row>PDF</th><td>Text and headings, page by page</td></tr><tr><th scope=row>Word, PowerPoint, Excel</th><td>Headings, tables and slide notes from .docx, .pptx and .xlsx</td></tr><tr><th scope=row>EPUB</th><td>Chapters in reading order</td></tr><tr><th scope=row>JSON, CSV, RSS and Atom</th><td>Pretty JSON, Markdown tables, a list of feed items</td></tr><tr><th scope=row>GitHub file links</th><td>The raw file instead of the GitHub page around it</td></tr></table>
+  <table class="formats"><tr><th scope=row>Articles, blogs, news</th><td>The article only, without menus, sidebars or cookie banners</td></tr><tr><th scope=row>Docs sites</th><td>The site&#x27;s own Markdown when it offers one. Code blocks keep their line breaks</td></tr><tr><th scope=row>Pages built with JavaScript</th><td>Headless Chromium, only when the plain request comes back empty or nearly empty</td></tr><tr><th scope=row>PDF</th><td>Text and headings, page by page</td></tr><tr><th scope=row>Word, PowerPoint, Excel</th><td>Headings, tables and slide notes from .docx, .pptx and .xlsx</td></tr><tr><th scope=row>EPUB</th><td>Chapters in reading order</td></tr><tr><th scope=row>JSON, CSV, RSS and Atom</th><td>Pretty JSON, Markdown tables, a list of feed items</td></tr><tr><th scope=row>GitHub file links</th><td>The raw file instead of the GitHub page around it</td></tr></table>
   <p class="more">Local files work too: <code>pagelamp report.docx slides.pptx</code>. Other commands: <code>site</code> writes llms.txt for a docs section, <code>watch</code> shows what changed since last time, <code>map</code> lists a site's pages, <code>shot</code> saves a full-page screenshot, <code>serve</code> runs a local HTTP API.</p>
 </section>
 
@@ -306,7 +306,7 @@ details see <span class="l">[match Statements]</span><span class="c">(https://do
     <h2>Give your assistant the web</h2>
     <p>As an MCP server, PageLamp gives Claude, Codex, Cursor and other MCP clients three tools. Pages are read on your machine and only the text goes to the model.</p>
     <dl class="tools">
-      <dt><code>read_page</code></dt><dd>One page, PDF or file as Markdown. Long pages come in pieces.</dd>
+      <dt><code>read_page</code></dt><dd>One page or file link as Markdown. Long pages come in pieces.</dd>
       <dt><code>read_pages</code></dt><dd>Up to 10 pages at once.</dd>
       <dt><code>list_site_pages</code></dt><dd>The pages of a docs site, with titles, before reading any of them.</dd>
     </dl>
@@ -512,17 +512,17 @@ details see <span class="l">[match Statements]</span><span class="c">(https://do
     <h2>Compared with hosted services</h2>
     <p>PageLamp does not search the web or run a model. Your assistant does that part.</p>
   </div>
-  <div class="tscroll"><table class="cmp">
-    <thead><tr><th></th><th class="us">PageLamp</th><th>Firecrawl free plan</th><th>Jina Reader free</th></tr></thead>
-    <tbody>
-    <tr><th scope=row>Pages per month</th><td class="us">No limit</td><td>1,000</td><td>Rate-limited</td></tr>
-    <tr><th scope=row>Word, PowerPoint, Excel, EPUB, feeds</th><td class="us">Yes</td><td>Some</td><td>Some</td></tr>
-    <tr><th scope=row>Whole docs site to llms.txt</th><td class="us">Yes</td><td>Paid plans</td><td>No</td></tr>
-    <tr><th scope=row>Change tracking with diff</th><td class="us">Yes</td><td>Yes</td><td>No</td></tr>
-    <tr><th scope=row>Pages stay on your machine</th><td class="us">Yes</td><td>No</td><td>No</td></tr>
+  <div class="tscroll"><table class="cmp" role="table">
+    <thead role="rowgroup"><tr role="row"><td role="cell" class="corner"></td><th scope="col" role="columnheader" class="us">PageLamp</th><th scope="col" role="columnheader">Firecrawl free plan</th><th scope="col" role="columnheader">Jina Reader free</th></tr></thead>
+    <tbody role="rowgroup">
+    <tr role="row"><th scope="row" role="rowheader">Pages per month</th><td role="cell" class="us">No limit</td><td role="cell">1,000</td><td role="cell">Rate-limited</td></tr>
+    <tr role="row"><th scope="row" role="rowheader">Word, PowerPoint, Excel, EPUB, feeds</th><td role="cell" class="us">Yes</td><td role="cell">Some</td><td role="cell">Some</td></tr>
+    <tr role="row"><th scope="row" role="rowheader">Whole docs site to llms.txt</th><td role="cell" class="us">Yes</td><td role="cell">Removed</td><td role="cell">No</td></tr>
+    <tr role="row"><th scope="row" role="rowheader">Change tracking with diff</th><td role="cell" class="us">Yes</td><td role="cell">Yes</td><td role="cell">No</td></tr>
+    <tr role="row"><th scope="row" role="rowheader">Pages stay on your machine</th><td role="cell" class="us">Yes</td><td role="cell">No</td><td role="cell">No</td></tr>
     </tbody>
   </table></div>
-  <p class="more">Checked 2026-12-20 on each service's pricing page.</p>
+  <p class="more">Limits checked 2026-12-20 on each service's pricing page. Firecrawl removed its llms.txt endpoint on 2026-12-10; <a href="https://docs.firecrawl.dev/features/alpha/llmstxt">its docs</a> point to map and batch scrape instead.</p>
 </section>
 
 <section class="sect wrap duo">
@@ -530,7 +530,7 @@ details see <span class="l">[match Statements]</span><span class="c">(https://do
     <h2>Polite by default</h2>
     <ul class="plain">
       <li>Follows robots.txt and waits a second between requests to the same site.</li>
-      <li>Stops at CAPTCHAs and login walls instead of trying to get past them.</li>
+      <li>Stops at CAPTCHAs and at pages that refuse access, and says so.</li>
       <li>Refuses localhost and private network addresses, so an assistant cannot use it to reach your router.</li>
     </ul>
   </div>
@@ -541,9 +541,10 @@ details see <span class="l">[match Statements]</span><span class="c">(https://do
   </div>
 </section>
 
-<section class="sect wrap" id="faq">
+<section class="sect wrap split faq-split" id="faq">
   <div class="head">
     <h2>Questions</h2>
+    <p>Not answered here? <a class="arrowless" href="https://github.com/smalllampstudio/pagelamp/issues">Ask on GitHub</a>.</p>
   </div>
   <div class="faq">
     <details><summary><h3>Is there a free alternative to Firecrawl or Jina Reader?</h3></summary><p>PageLamp is one. It turns a URL into Markdown on your own machine, with no account, no API key and no monthly page count. It does not search the web or run a model, and it is not built for crawling millions of pages. For reading the pages your assistant or script needs, it does the same job for free.</p></details>
