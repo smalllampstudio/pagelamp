@@ -1006,6 +1006,7 @@ class Reader:
             text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
                                   looks_like_article(html), long_document_share(html, article))
         text = tidy_markdown(text)
+        title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
         hidden = None
         if not keep_hidden:
@@ -1015,10 +1016,10 @@ class Reader:
                                           "chars": len(description), "instruction": True}]
                 meta["description"] = ""
             text, left = strip_invisible(text)
-            hidden = summary(found or [], max(left, count_invisible(html)))
+            title, title_count = strip_invisible(title)
+            hidden = summary(found or [], max(left + title_count, count_invisible(html)))
             if notes:
                 hidden["notes"] = notes
-        title = ((res.metadata or {}).get("title") or "").strip()
         links = same_site_links(html, page_url)
         return Page(
             links=links, **meta, hidden=hidden,
@@ -1309,8 +1310,9 @@ class Reader:
         """Apply the same final text pass to local and fetched documents."""
         if page.ok and page.hidden is None and not keep_hidden:
             page.markdown, n = strip_invisible(page.markdown)
-            if n:
-                page.hidden = summary([], n)
+            page.title, title_count = strip_invisible(page.title or "")
+            if n or title_count:
+                page.hidden = summary([], n + title_count)
                 if not page.markdown.strip():
                     page.ok, page.error = False, "the document has no readable text"
         page.chars = page.total_chars = len(page.markdown)

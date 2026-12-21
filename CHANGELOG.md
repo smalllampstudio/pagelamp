@@ -2,10 +2,11 @@
 
 ## 0.1.4 (not released yet)
 
-- PageLamp omits a whole hidden passage if it addresses an AI assistant or matches an instruction pattern. It checks page descriptions too. It keeps visible text, including content readers can open in tabs and FAQs.
-- Both modes use the same size, position and contrast checks. Plain reads warn about linked stylesheets and keep child text when its inherited size is uncertain. Browser reads remove common newsletter overlays.
-- Soft hyphens no longer add to the invisible character count. If the parser hits its nesting limit, PageLamp skips the hidden text check and reports the gap.
-- Known limits include text on background images, complex CSS and custom controls. Simple patterns can miss unusual wording or omit a quoted example inside a hidden passage.
+- PageLamp checks a hidden element as a unit. A matching heading and the instructions below it disappear together. Visible descendants, FAQ answers and ordinary product specifications stay readable.
+- Plain reads now handle descendant and attribute selectors, screen rules, simple CSS variables and relative offsets. They report unresolved styles and warn about linked stylesheets when visibility is in doubt.
+- Both modes keep text over uncertain backgrounds and check percentage RGB and OKLCH colors. Browser reads remove common fixed popups and keep card titles and price badges.
+- PageLamp checks descriptions for instruction patterns and removes selected invisible characters from titles and body text. Soft hyphens no longer add to the count. If nesting exceeds the parser limit, PageLamp skips the hidden text check and reports the gap.
+- The filter can miss unfamiliar wording or custom controls. It can also omit ordinary text inside a hidden element that contains a match.
 - CLI and MCP report pattern matches and omission counts. Use `--show-hidden` to inspect samples or `--keep-hidden` to disable filtering. MCP and HTTP accept `keep_hidden`.
 
 ## 0.1.3

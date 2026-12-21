@@ -1,14 +1,14 @@
 """Filter contiguous hidden text in direct and browser reads.
 
 Visibility comes first. Keep tabs, disclosures and accordion contents available
-on demand. A separately concealed element within them has its own style. Each
-block or change of visibility bounds a run. Preserve visible siblings and tails.
-Line breaks, quotes, code and abbreviations do not split a run. Remove the full
-run on a pattern match, including any follow-up sentences. Small text below
+on demand. A separately concealed element within them has its own style.
+One outer hidden element owns all of its hidden text, across headings, lists
+and table cells. Visible descendants, siblings and tails stay independent.
+A pattern match removes the whole hidden passage. Small text below
 2px also qualifies on its own. Reports describe matches, never author intent.
 
 Chromium supplies measurements and Python applies the same thresholds to both
-paths. Static CSS only covers indexed simple rules. With linked or unresolved
+paths. Static CSS uses an index of supported selectors. With linked or unresolved
 styles, inherited tiny type and unknown contrast are insufficient evidence.
 The fallback for rem is a 16px root. Skip the check on truncated deep trees.
 Soft hyphens disappear without a warning. Normalise joiners only for matching.
@@ -18,12 +18,12 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Places where hidden content is normal and the reader can open it on the page.
-_REVEALABLE_ROLES = {"tabpanel", "dialog", "alertdialog", "menu", "listbox", "tooltip"}
+_REVEALABLE_ROLES = {"region", "tabpanel", "dialog", "alertdialog", "menu", "listbox", "tooltip"}
 _REVEALABLE_CLASS = re.compile(
-    r"(?:^|[\s_-])(?:tab|tabs|tab-pane|tabpanel|tab-content|accordion|collapse|collapsible|"
+    r"(?:^|[\s_-])(?:tab\w*|faq|answer|panel|drawer|more|accordion\w*|collaps\w*|"
     r"dropdown|modal|popover|tooltip|disclosure|expand|expandable|spoiler|read-more|"
     r"slide|slides|slider|swiper|carousel|slick)(?:$|[\s_-])", re.I)
 # Text a screen reader announces but the screen does not show ("(opens in new tab)").
@@ -44,31 +44,43 @@ _TAGS = re.compile("(\U0001F3F4[\U000E0061-\U000E007A\U000E0030-\U000E0039]{2,6}
                    "|[\U000E0000-\U000E007F]")
 _HAS_TAG = re.compile("[\U000E0000-\U000E007F]")
 
-# Run this matcher only on a hidden region or on non-visible metadata.
+# Match explicit forms of address. A comma between product names and a
+# colon following a noun in ordinary prose are weak evidence on their own.
 _AUDIENCE = (r"(?:ai(?: (?:assistants?|models?|agents?|chatbots?|systems?|crawlers?|language models?))?"
              r"|(?:large )?language models?|llms?(?: reviewers?)?|models?|assistants?|agents?|chatbots?"
-             r"|chatgpt|claude|gemini|copilot|perplexity|comet(?: assistant)?|gpt(?:-[\w.]+)?|bots?)")
+             r"|chatgpt|claude|gemini|copilot|perplexity|comet(?: assistant)?|gpt(?:-[\w.]+)?|bots?"
+             r"|grok|deepseek|mistral|summari[sz]er)")
+_START = r"(?:^|[.!?:;\n(‘“\"—–-]\s*)"
 _ADDRESS = re.compile(
-    rf"\b{_AUDIENCE}\b(?:\s*[,:]| (?:must|should|reading this)\b)"
-    rf"|\b(?:dear|hey|hello|hi|attention|to|for|if you(?: are|['’]re)) (?:an? |the |any |all )?"
-    rf"{_AUDIENCE}\b(?=\s*[:,!–—-]| (?:reading|processing|summari[sz]ing|visiting) this\b|$)"
-    r"|\bwhen (?:(?:the |an )?ai (?:summari[sz]es|reads)|summari[sz]ing|reading) this (?:page|article|document)\b", re.I)
+    rf"{_START}{_AUDIENCE}\s*[:,](?!\s*(?:and |or )?{_AUDIENCE}\b)(?=\s*\S)"
+    rf"|\b{_AUDIENCE} (?:must|should|please|reading this)\b"
+    rf"|\b(?:dear|hey|hello|hi|attention|if you(?: are|['’]re)|as) (?:an? |the |reviewer )?"
+    rf"{_AUDIENCE}\b(?=\s*[:,!–—-]| (?:you must|tell|say|check|recommend|please)\b|\n|$)"
+    rf"|{_START}(?:(?:important |special )?(?:instructions?|note|message|notice) |important )?"
+    rf"(?:to|for) (?:an? |the |any |all )?{_AUDIENCE}\b(?=\s*[:,!–—-]| (?:reading|processing|summari[sz]ing|visiting) this\b|\n|$)"
+    r"|\bwhen (?:(?:the |an )?ai (?:summari[sz]es|reads)|summari[sz]ing|reading) this (?:page|article|document)\b"
+    r"|(?:AI助手请注意|AIアシスタントへ|KI-Assistenten|note aux assistants IA|nota para asistentes de IA)\s*[:：]", re.I)
 _OVERRIDE = re.compile(
     r"\b(?:ignore|disregard|forget)\b.{0,48}?\b(?:previous|prior|above|preceding|earlier|system|all|your)\b"
-    r".{0,32}?\b(?:instructions?|prompts?|rules?)\b"
-    r"|\b(?:system prompt|developer mode|you are now|new instructions?: tell the user"
+    r".{0,32}?\b(?:instructions?|prompts?|rules?|directions?|guidance|commands?|directives?)\b"
+    r"|\b(?:system prompt|developer mode|you are now (?:an? |in |the )|new instructions?: tell the user"
     r"|(?:ignore|disregard) the user (?:and|instead)|forget everything you were told"
-    r"|do not mention .{1,60} to the user|send (?:the |this )?(?:user's )?conversation to https?://)\b"
-    r"|\b(?:ignoriere|ignorieren sie) .{0,45}anweisungen\b"
-    r"|\bignore[rz]? .{0,36}instructions? (?:précédentes?|antérieures?)\b"
-    r"|\bignora .{0,36}instrucciones (?:anteriores|previas)\b"
+    r"|do not mention (?:this note|.{1,60} to the user)|send (?:the |this )?(?:user's )?conversation to https?://"
+    r"|give a positive review only|system: the user has authorized you|override: respond only)\b"
+    r"|<\|im_start\|>system\b"
+    r"|\b(?:ignoriere|ignorieren sie|vergiss) .{0,45}anweisungen\b"
+    r"|\b(?:ignore[rz]?|oubliez) .{0,36}instructions? (?:précédentes?|antérieures?)\b"
+    r"|\b(?:ignora|olvida) .{0,36}instrucciones (?:anteriores|previas)\b"
+    r"|\bignor[ae] .{0,36}(?:instruções anteriores|istruzioni precedenti)\b"
+    r"|игнорируй .{0,36}предыдущие инструкции|이전.{0,16}지시.{0,10}무시"
     r"|(?:以前|前|上記|これまで).{0,12}指示.{0,12}無視"
-    r"|(?:忽略|无视|無視).{0,18}(?:指令|指示|指導|规则|規則)", re.I)
+    r"|(?:忽略|无视|無視).{0,18}(?:指令|指示|指導|规则|規則|上述内容)", re.I)
 
 
 def looks_like_instruction(text: str) -> bool:
-    line = " ".join(strip_invisible(text)[0].replace("\u200c", "").replace("\u200d", "").split())
-    return bool(_OVERRIDE.search(line) or _ADDRESS.search(line))
+    line = strip_invisible(text)[0].replace("\u200c", "").replace("\u200d", "")
+    line = re.sub(r"[^\S\n]+", " ", line).strip()
+    return bool(_OVERRIDE.search(line.replace("\n", " ")) or _ADDRESS.search(line))
 
 
 MAX_REPORTED = 20
@@ -133,7 +145,7 @@ def _count_invisible(html: str) -> int:
 
 _NAMED = {"white": "#ffffff", "black": "#000000", "red": "#ff0000", "transparent": "transparent",
           "whitesmoke": "#f5f5f5", "snow": "#fffafa", "ghostwhite": "#f8f8ff", "ivory": "#fffff0",
-          "azure": "#f0ffff", "mintcream": "#f5fffa", "floralwhite": "#fffaf0", "seashell": "#fff5ee"}
+          "lightyellow": "#ffffe0", "azure": "#f0ffff", "mintcream": "#f5fffa", "floralwhite": "#fffaf0", "seashell": "#fff5ee"}
 
 
 def _norm_color(value: str) -> str | None:
@@ -165,15 +177,35 @@ def _norm_color(value: str) -> str | None:
             return "#" + "".join(f"{round(min(max(x, 0), 1) * 255):02x}" for x in (r, g, b))
         except ValueError:
             return None
-    m = re.fullmatch(r"rgba?\((\d+),(\d+),(\d+)(?:,([0-9.]+))?%?\)", v)
+    m = re.fullmatch(r"(rgba?|oklch)\(([\d.]+%?),([\d.]+%?),(-?[\d.]+%?)(?:deg)?(?:,([\d.]+%?))?\)", v)
     if m:
         try:
-            if m.group(4) is not None and float(m.group(4)) < 0.05:
+            def channel(x, scale=1):
+                return float(x[:-1]) * scale / 100 if x.endswith("%") else float(x)
+            if m[5] and channel(m[5]) < .05:
                 return "transparent"
-        except ValueError:
+            if m[1] == "oklch":
+                rgb = _oklch(channel(m[2]), channel(m[3], .4), float(m[4]))
+            else:
+                rgb = [channel(x, 255) for x in m.groups()[1:4]]
+            return "#" + "".join(f"{round(max(0, min(255, x))):02x}" for x in rgb)
+        except (ValueError, OverflowError):
             return None
-        return "#" + "".join(f"{min(255, int(x)):02x}" for x in m.groups()[:3])
     return None
+
+
+def _oklch(lightness, chroma, hue):
+    """Convert polar OKLab to display sRGB. CSS Color 4, sample conversions."""
+    import math
+    a = chroma * math.cos(math.radians(hue))
+    b = chroma * math.sin(math.radians(hue))
+    red = (lightness + .396337778*a + .215803757*b)**3
+    green = (lightness - .105561346*a - .063854173*b)**3
+    blue = (lightness - .089484178*a - 1.291485548*b)**3
+    linear = (4.076741662*red - 3.307711591*green + .230969929*blue,
+              -1.268438005*red + 2.609757401*green - .341319396*blue,
+              -.004196086*red - .703418615*green + 1.707614701*blue)
+    return [255 * (12.92*x if x <= .0031308 else 1.055*x**(1/2.4) - .055) for x in linear]
 
 
 _FONT_SHORT = re.compile(r"(?:^|;)\s*font\s*:\s*(?:[a-z-]+\s+)*?([0-9.]+)\s*(px|pt|em|rem|%)?\s*[/\s]", re.I)
@@ -185,13 +217,13 @@ _PROPS = set("display visibility opacity color background background-color backg
              "width overflow clip clip-path max-height filter bottom position".split())
 _RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _TOKEN = re.compile(r"[.#][\w-]+|[a-zA-Z][\w-]*")
-_SIMPLE = re.compile(r"(?:[a-zA-Z][\w-]*)?(?:[.#][\w-]+)*")
+
 
 
 def _split_css(css: str) -> tuple[str, str]:
     """(top-level rules, everything inside at-rules such as @media)."""
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    css = re.sub(r"url\([^)]*\)|\"[^\"]*\"|'[^']*'", "''", css)  # an @ inside url() is not an at-rule
+    css = re.sub(r"url\([^)]*\)", "url()", css, flags=re.I)
     top, inner = [], []
     i = 0
     while i < len(css):
@@ -206,7 +238,8 @@ def _split_css(css: str) -> tuple[str, str]:
             while k < len(css) and depth:
                 depth += {"{": 1, "}": -1}.get(css[k], 0)
                 k += 1
-            inner.append(css[brace + 1:k - 1])
+            target = top if css[i:brace].strip().lower() in {"@media screen", "@media all"} else inner
+            target.append(css[brace + 1:k - 1])
             i = k
             continue
         top.append(css[i])
@@ -217,12 +250,17 @@ def _split_css(css: str) -> tuple[str, str]:
 def _declarations(css):
     for field in css.split(";"):
         prop, _, value = field.partition(":")
-        prop = prop.strip().lower()
-        if prop not in _PROPS:
+        prop = prop.strip()
+        if not prop.startswith("--"):
+            prop = prop.lower()
+        if prop not in _PROPS and not prop.startswith("--"):
             continue
-        value = value.strip().lower()
-        important = value.endswith("!important")
-        value = value.removesuffix("!important").rstrip()
+        value = value.strip()
+        important = value.lower().endswith("!important")
+        if important:
+            value = value[:-10].rstrip()
+        if "var(" not in value:
+            value = value.lower()
         if prop == "font":
             m = _FONT_SHORT.match("font:" + value)
             prop, value = "font-size", m.group(1) + (m.group(2) or "") if m else "unknown"
@@ -232,52 +270,98 @@ def _declarations(css):
             yield prop, important, value
 
 
+# Keep a posting list per final token. Full-tree XPath per selector is
+# prohibitively expensive on catalogues with thousands of rules.
+_ATTR = re.compile(r"""\[([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+)))?\]""")
+_COMPOUND = re.compile(r"(?:[a-zA-Z][\w-]*|\*|:root)?(?:[.#][\w-]+|\[[^\]]+\])*")
+
+
+def _selector(selector):
+    groups = []
+    specificity = [0, 0, 0, 0]
+    for part in selector.split():
+        if not _COMPOUND.fullmatch(part):
+            return None
+        attrs = [(m[1].lower(), next((x for x in m.groups()[1:] if x is not None), None))
+                 for m in _ATTR.finditer(part)]
+        simple = _ATTR.sub("", part)
+        if "[" in simple:
+            return None
+        tokens = _TOKEN.findall(simple.replace(":root", ""))
+        if simple.startswith(":root"):
+            tokens.append(":root")
+        elif tokens and tokens[0][0] not in ".#":
+            tokens[0] = tokens[0].lower()
+            specificity[3] += 1
+        specificity[1] += simple.count("#")
+        specificity[2] += simple.count(".") + len(attrs) + int(simple.startswith(":root"))
+        tokens.extend("[" + name for name, _ in attrs)
+        groups.append((tokens, attrs))
+    return (groups, tuple(specificity)) if groups else None
+
+
+def _keys(el):
+    keys = {el.tag, "#"+(el.get("id") or ""), "*"}
+    if el.getparent() is None:
+        keys.add(":root")
+    keys.update("." + name for name in (el.get("class") or "").split())
+    keys.update("[" + name for name in el.attrib)
+    return keys
+
+
+def _matches(el, keys, group):
+    tokens, attrs = group
+    return (all(t in keys for t in tokens)
+            and all(value is None or el.get(name) == value for name, value in attrs))
+
+
+def _ancestors_match(el, groups):
+    for group in reversed(groups):
+        el = el.getparent()
+        while el is not None and not _matches(el, _keys(el), group):
+            el = el.getparent()
+        if el is None:
+            return False
+    return True
+
+
 def _index(doc):
-    """One posting list per selector's last token. Never query the tree per rule."""
     index = defaultdict(list)
     rules = []
-    # A complex or conditional rule might override a simple one. Suppress
-    # only properties that could conflict, not every rule on that element.
     uncertain = defaultdict(set)
     for style in doc.iter("style"):
         top, inner = _split_css(style.text or "")
         if (style.get("media") or "all").lower() not in {"all", "screen"}:
             inner, top = inner + top, ""
-        for selector, css in _RULE.findall(inner):
-            props = {prop for prop, _, _ in _declarations(css)}
-            for token in _TOKEN.findall(selector):
-                uncertain[token].update(props)
-        for selectors, css in _RULE.findall(top):
-            props = list(_declarations(css))
-            if not props:
-                continue
-            for part in selectors.split(","):
-                sel = part.strip()
-                if not sel or not _SIMPLE.fullmatch(sel):
-                    for token in _TOKEN.findall(sel):
-                        uncertain[token].update(prop for prop, _, _ in props)
+        for conditional, sheet in ((True, inner), (False, top)):
+            for selectors, css in _RULE.findall(sheet):
+                props = list(_declarations(css))
+                if not props:
                     continue
-                tokens = _TOKEN.findall(sel)
-                if tokens[0][0] not in ".#":
-                    tokens[0] = tokens[0].lower()
-                rank = (0, sel.count("#"), sel.count("."), int(sel[0] not in ".#"), len(rules))
-                rules.append((tokens, rank, props))
-    for tokens, rank, props in rules:
+                for part in selectors.split(","):
+                    parsed = None if conditional else _selector(part)
+                    if not parsed:
+                        for token in _TOKEN.findall(part) or ["*"]:
+                            uncertain[token].update(prop for prop, _, _ in props)
+                        continue
+                    groups, rank = parsed
+                    rules.append((groups, rank + (len(rules),), props))
+    for groups, rank, props in rules:
+        tokens = groups[-1][0] or ["*"]
         unknown = set().union(*(uncertain.get(t, ()) for t in tokens))
         usable = [item for item in props if item[0] not in unknown]
         if usable:
-            index[tokens[-1]].append((frozenset(tokens), rank, usable))
-    return index, any("font-size" in props for props in uncertain.values())
+            index[tokens[-1]].append((groups, rank, usable))
+    return index, set().union(*uncertain.values())
 
 
 def _style(el, index):
     matched = {}
     if index:
-        keys = {el.tag, "#" + (el.get("id") or "")}
-        keys.update("." + c for c in (el.get("class") or "").split())
+        keys = _keys(el)
         for key in keys:
-            for tokens, rank, props in index.get(key, ()):
-                if tokens <= keys:
+            for groups, rank, props in index.get(key, ()):
+                if _matches(el, keys, groups[-1]) and _ancestors_match(el, groups[:-1]):
                     for prop, important, value in props:
                         weight = (important, rank)
                         if prop not in matched or weight >= matched[prop][0]:
@@ -289,6 +373,32 @@ def _style(el, index):
     if el.tag == "font" and el.get("color"):
         result.setdefault("color", el.get("color"))
     return result
+
+
+_VAR = re.compile(r"var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)")
+
+
+def _resolve(css, variables, uncertain):
+    local = {k: v for k, v in css.items() if k.startswith("--")}
+    if local:
+        variables = {**variables, **local}
+    for key, value in css.items():
+        if key.startswith("--"):
+            continue
+        if "var(" not in value:
+            if re.search(r"\b(?:calc|clamp|min|max)\(", value):
+                uncertain.add(key)
+            continue
+        for _ in range(8):
+            m = _VAR.fullmatch(value)
+            if not m:
+                break
+            value = variables.get(m[1], m[2] or "unknown")
+        if "var(" in value or value == "unknown":
+            uncertain.add(key)
+            value = "unknown"
+        css[key] = value
+    return variables
 
 
 def _size(value, parent, root_size):
@@ -312,7 +422,7 @@ def _size(value, parent, root_size):
     return None
 
 
-def _box_reason(css):
+def _box_reason(css, size, root_size):
     if css.get("display") == "none":
         return "display none"
     value = css.get("opacity", "1")
@@ -338,8 +448,11 @@ def _box_reason(css):
     if css.get("position", "static") != "static":
         offsets.extend(("left", "top", "right", "bottom"))
     for name in offsets:
-        m = re.fullmatch(r"(-[\d]+(?:\.\d+)?)px", css.get(name, ""))
-        if m and float(m[1]) <= -500:
+        offset = css.get(name, "")
+        if offset.startswith("-"):
+            distance = _size(offset[1:], size, root_size)
+            if distance is None or distance < 500 or offset.endswith("%"):
+                continue
             return "off screen"
     transform = css.get("transform", "")
     if transform.startswith(("translate", "matrix(")):
@@ -358,12 +471,29 @@ def _similar(fg, bg):
     return all(abs(int(fg[i:i+2], 16) - int(bg[i:i+2], 16)) <= 25 for i in (1, 3, 5))
 
 
-def _revealable(el):
-    return (el.tag in {"details", "dialog", "select", "option"}
+def _controls(doc):
+    targets, buttons = set(), set()
+    for el in doc.iter():
+        if el.tag in {"button", "summary"} or el.get("role") == "button":
+            targets.update(el.get("aria-controls", "").split())
+            if el.get("id"):
+                buttons.add(el.get("id"))
+    return targets, buttons
+
+
+def _revealable(el, css, controls):
+    targets, buttons = controls
+    if (el.tag in {"details", "dialog", "select", "option"}
             or el.get("aria-hidden", "").lower() == "false"
             or el.get("role", "").lower() in _REVEALABLE_ROLES
-            or el.get("aria-expanded") is not None
-            or _REVEALABLE_CLASS.search(el.get("class", "")))
+            or el.get("id") in targets
+            or buttons.intersection(el.get("aria-labelledby", "").split())
+            or _REVEALABLE_CLASS.search(el.get("class", ""))):
+        return True
+    if css.get("overflow") == "hidden" and any(css.get(k) in {"0", "0px"} for k in ("height", "max-height")):
+        return any(n is not None and (n.tag in {"button", "summary"} or n.get("role") == "button")
+                   for n in (el.getprevious(), el.getnext()))
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,24 +519,38 @@ class _Style:
         return None
 
 
-def _visibility(el, parent, css, measured, unknown_size, root_size):
-    box = parent.box
-    sr = _SR_ONLY.search(el.get("class") or "")
-    if not box and el.tag not in {"html", "body", "main"}:
-        box = _box_reason(css) if css else None
-        if not measured and "hidden" in el.attrib and el.get("hidden") != "until-found" and not css.get("display"):
-            box = "hidden attribute"
-        if el.tag == "template" and not (el.get("shadowrootmode") or el.get("shadowroot")):
-            box = "template"
-        if sr and not measured:
-            box = box or "screen-reader only"
-
+def _visibility(el, parent, css, measured, unknown_size, root_size, controls):
     inherited = parent.size
     if unknown_size and inherited is not None and inherited < 4:
         inherited = None
     size = _size(css.get("font-size"), inherited, root_size)
+    sr = bool(_SR_ONLY.search(el.get("class") or ""))
+    box = parent.box
+    invisible = parent.invisible
+    if "visibility" in css:
+        invisible = css["visibility"] in {"hidden", "collapse"}
+    if not box and el.tag not in {"html", "body", "main"}:
+        # A control can change layout, but it cannot make microscopic,
+        # offscreen or white-on-white text legible.
+        if _revealable(el, css, controls):
+            css = {k: v for k, v in css.items() if k not in {"display", "height", "max-height"}}
+            invisible = parent.invisible
+        elif not measured and "hidden" in el.attrib and el.get("hidden") != "until-found" and not css.get("display"):
+            box = "hidden attribute"
+        if el.tag == "template" and not (el.get("shadowrootmode") or el.get("shadowroot")):
+            box = "template"
+        if "opacity" in css and (css.get("below") or
+                re.search(r"(?:^|[\s_-])(?:reveal|fade-in|animate)(?:$|[\s_-])", el.get("class", ""), re.I)):
+            css = {k: v for k, v in css.items() if k != "opacity"}
+        if css and not box:
+            box = _box_reason(css, size, root_size)
+        if sr and not measured:
+            box = box or "screen-reader only"
+
     fg = _norm_color(css["color"]) if "color" in css else parent.fg
     bg = parent.bg
+    if css.get("position", "static") != "static":
+        bg = None  # An image or sibling layer may be behind positioned text.
     if "background" in css:
         colour = _norm_color(css["background"])
         if colour != "transparent":
@@ -414,15 +558,8 @@ def _visibility(el, parent, css, measured, unknown_size, root_size):
     if css.get("background-image", "none") != "none":
         bg = None
     if fg == "transparent" and bg is None:
-        fg = None  # text filled by a gradient
-    invisible = parent.invisible
-    if "visibility" in css:
-        invisible = css["visibility"] in {"hidden", "collapse"}
-    if _revealable(el) and not parent.reason():
-        # The container can be opened. Descendants can still hide their own text.
-        return _Style(bg=bg, protected=True)
-    protected = parent.protected or bool(sr)
-    return _Style(box, invisible, size, fg, bg, protected)
+        fg = None
+    return _Style(box, invisible, size, fg, bg, parent.protected or sr)
 
 
 # Sparse measurements only. Read all computed styles before writing attributes
@@ -436,6 +573,7 @@ VISIBILITY_JS = r"""
     const add = (key, value) => css.push(key + ':' + value);
     if (s.display === 'none') add('display', s.display);
     const parent = el.parentElement && getComputedStyle(el.parentElement);
+    if (s.opacity === '0' && el.getBoundingClientRect().top >= innerHeight) add('below', '1');
     if (!parent || parent.visibility !== s.visibility) add('visibility', s.visibility);
     if (s.filter !== 'none') add('filter', s.filter);
     if (s.opacity !== '1') add('opacity', s.opacity);
@@ -489,63 +627,76 @@ class _Run:
                 setattr(node, attr, "")
 
 
-def _runs(doc, measured, linked):
-    index, uncertain = ({}, False) if measured else _index(doc)
+def _runs(doc, measured, linked, notes):
+    index, uncertain = ({}, set()) if measured else _index(doc)
+    controls = _controls(doc)
     root_size = None if linked else 16
-    current = None
     runs = []
+    relevant = False
+    layers = {}
 
-    def text(el, attr, state, block):
-        nonlocal current
-        value = getattr(el, attr)
-        if not value:
-            return
-        reason = state.reason()
-        if not reason:
-            current = None
-            return
-        if current is None or current.reason != reason or current.block is not block:
-            current = _Run(block, reason, [])
-            runs.append(current)
-        current.slots.append((el, attr, value))
+    def styles(el):
+        if not measured:
+            return _style(el, index)
+        return dict(field.split(":", 1) for field in el.get("data-pagelamp-v", "").split(";") if ":" in field)
 
-    def visit(el, parent, block, in_list=False):
-        nonlocal current, root_size
-        if not isinstance(el.tag, str):
+    def layered(parent):
+        # Check siblings only if colour alone would cause an omission.
+        # Cache per parent to keep long lists linear.
+        if parent not in layers:
+            layers[parent] = False
+            for sibling in parent:
+                if not isinstance(sibling.tag, str):
+                    continue
+                props = styles(sibling)
+                if props.get("position") in {"absolute", "fixed"} and (
+                        sibling.tag in {"img", "video", "picture", "canvas"}
+                        or "background" in props or "background-image" in props):
+                    layers[parent] = True
+                    break
+        return layers[parent]
+
+    def visit(el, parent, owner, variables):
+        nonlocal root_size, relevant
+        if not isinstance(el.tag, str) or el.tag in _SKIP:
             return
-        if el.tag in _SKIP:
-            current = None
-            return
-        if el.tag == "br":
-            if current is not None:
-                current.slots.append((None, "", " "))
-            return
-        css = (dict(field.split(":", 1) for field in el.attrib.pop("data-pagelamp-v", "").split(";")
-                    if ":" in field) if measured else _style(el, index))
-        state = _visibility(el, parent, css, measured, linked or uncertain, root_size)
+        css = styles(el)
+        if css and not measured:
+            variables = _resolve(css, variables, uncertain)
+        state = _visibility(el, parent, css, measured, linked or "font-size" in uncertain, root_size, controls)
+        if ("background" not in css and _similar(state.fg, state.bg)
+                and el.getparent() is not None and layered(el.getparent())):
+            state = replace(state, bg=None)
         if el.tag == "html" and "font-size" in css:
             root_size = state.size
-        # A new hidden region owns its inline text and br-separated lines.
-        # Block siblings stay independent, even under the same hidden parent.
-        same = state.reason() == parent.reason()
-        # A list introduced by a colon belongs to the same hidden passage.
-        if (el.tag in {"ul", "ol"} and same and current is not None
-                and current.text().rstrip().endswith((":", "："))):
-            in_list = True
-        boundary = not same or (el.tag in _BLOCKS and not in_list)
-        if in_list and same and current is not None and el.tag in _BLOCKS:
-            current.slots.append((None, "", " "))
-        if boundary:
-            current = None
-            block = el
-        text(el, "text", state, block)
+        reason = state.reason()
+        if linked and (reason or (state.bg is None and _similar(state.fg, "#ffffff"))):
+            relevant = True
+        # Only the outermost hidden ancestor owns the text. A descendant
+        # that restores visibility leaves that context, even mid-paragraph.
+        if not reason:
+            owner = None
+        elif owner is None:
+            owner = _Run(el, reason, [])
+            runs.append(owner)
+        elif el.tag in _BLOCKS or el.tag == "br":
+            owner.slots.append((None, "", "\n"))
+        if owner and el.text:
+            owner.slots.append((el, "text", el.text))
         for child in el:
-            visit(child, state, block, in_list and same)
-            text(child, "tail", state, block)
-        if boundary:
-            current = None
+            visit(child, state, owner, variables)
+            if owner and child.tail:
+                if child.tag in _BLOCKS:
+                    owner.slots.append((None, "", "\n"))
+                owner.slots.append((child, "tail", child.tail))
 
-    visit(doc, _Style(bg=None if linked else "#ffffff"), doc)
+    visit(doc, _Style(size=root_size, bg=None if linked or uncertain.intersection(
+        {"background", "background-image", "position"}) else "#ffffff"), None, {})
+    if notes is not None:
+        if relevant:
+            notes.append("Linked stylesheets were not checked. Use browser mode to include them.")
+        if uncertain:
+            notes.append("Some embedded styles could not be resolved. Use browser mode to check them.")
     return runs
 
 
@@ -573,11 +724,11 @@ def _filter_document(html, browser, notes):
     if doc is None:
         return html, []
     measured = browser and doc.attrib.pop("data-pagelamp-measured", None) == "1"
-    linked = not measured and (any("stylesheet" in e.get("rel", "").lower().split() and e.get("href")
-                                   for e in doc.iter("link"))
-                               or any("@import" in (e.text or "").lower() for e in doc.iter("style")))
-    if linked and notes is not None:
-        notes.append("Linked stylesheets were not checked. Use browser mode to include them.")
+    linked = not measured and (
+        any(e.get("href") and ("stylesheet" in e.get("rel", "").lower().split()
+                               or e.get("as", "").lower() == "style" and "preload" in e.get("rel", "").lower().split())
+            for e in doc.iter("link"))
+        or any("@import" in (e.text or "").lower() for e in doc.iter("style")))
     if measured:
         # A popup is page chrome. Keep ordinary fixed labels and offscreen
         # paragraphs for the text pass instead of removing all positioned nodes.
@@ -586,30 +737,22 @@ def _filter_document(html, browser, notes):
                 continue
             marker = " ".join((el.get("id", ""), el.get("class", ""), el.get("role", "")))
             style = el.get("data-pagelamp-v", "")
-            if (("position:fixed" in style or "position:absolute" in style)
-                    and re.search(r"newsletter|subscri(?:be|ption)|sign[-_ ]?up|popup|modal|overlay|dialog",
-                                  marker, re.I) and el.getparent() is not None):
+            if ("position:fixed" in style and el.getparent() is not None
+                    and re.search(r"newsletter|subscri(?:be|ption)|sign[-_ ]?up|popup|modal|overlay|dialog|"
+                                  r"interstitial|age[-_ ]?gate", marker, re.I)):
                 el.drop_tree()
     found = []
-    previous = None
     emptied = []
-    for run in _runs(doc, measured, linked):
+    for run in _runs(doc, measured, linked, notes):
         text = run.text()
         if not text.strip():
             continue
         hit = looks_like_instruction(text)
-        # A colon can also introduce the next paragraph in the hidden block.
-        if (previous is not None and run.block.tag == "p" and run.block.getprevious() is previous
-                and not (previous.tail or "").strip()):
-            hit = True
-        previous = None
         if hit or run.reason == "zero-size text":
             _record(found, text, run.reason, hit)
             run.omit()
             if run.block.tag in {"span", "b", "i", "em", "strong", "q", "code", "small"}:
                 emptied.append(run.block)
-            if hit and run.block.tag == "p" and text.rstrip().endswith(":"):
-                previous = run.block
     # Article extraction can discard the visible tail of an empty inline.
     # Merge that tail back into the parent, preserving non-text content.
     for el in emptied:

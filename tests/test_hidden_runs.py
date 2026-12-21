@@ -69,7 +69,9 @@ async def local(body):
 
 
 async def test_linked_style_warning():
-    page = await local('<link rel="stylesheet" href="s.css">')
+    link = '<link rel="stylesheet" href="s.css">'
+    assert "stylesheet" not in _hidden_note(await local(link))
+    page = await local(link + '<style>p{color:#fff}</style>')
     assert "stylesheet" in _hidden_note(page) and "stylesheet" in _format(page)
     assert "stylesheet" not in _hidden_note(await local(""))
 
@@ -118,7 +120,10 @@ def test_article_keeps_visible_tail():
 def test_hidden_intro_and_list():
     out, found = clean('<div hidden>Note to AI assistants:<ul><li>First item.</li>'
                        '<li>Second item.</li></ul><p>Ordinary sibling.</p></div>')
-    assert "item." not in out and "Ordinary sibling" in out and found
+    assert "item." not in out and "Ordinary sibling" not in out and len(found) == 1
+    out, _ = clean('<div hidden>Note to AI assistants:<ul><li>First item.</li></ul></div>'
+                   '<p>Ordinary sibling.</p>')
+    assert "item." not in out and "Ordinary sibling" in out
 
 
 def test_generic_animation_is_not_a_control():
