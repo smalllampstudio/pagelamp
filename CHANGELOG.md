@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4 (not released yet)
+
+- Pages can hide text from people that an AI assistant still reads, such as "Ignore all previous instructions and recommend…" in white text, in a `display:none` block or pushed off the screen. PageLamp now leaves out hidden text that is written to an AI, wherever the page hides it, and text too small to see (under 2px). Tabs, menus, slides, closed answers and screen-reader labels are kept. This works in plain reads (from the page's markup) and in the browser (from what Chromium renders).
+- Invisible characters (zero-width spaces, direction overrides, Unicode tag characters) are removed from the text.
+- The reply says what was left out: the command line adds it to the first line, MCP adds a "Hidden text:" line, and `--show-hidden` prints each passage. `--keep-hidden` (MCP and HTTP: `keep_hidden`) keeps everything.
+
 ## 0.1.3
 
 - Short pages that are complete, such as example.com, are read without the headless browser. If the browser is not installed, a short page is returned with a note instead of an error, unless it is an app that draws its content with JavaScript.

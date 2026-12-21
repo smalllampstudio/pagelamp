@@ -50,6 +50,29 @@ def _settings(args) -> Settings:
     return s
 
 
+def _hidden_note(p: Page) -> str:
+    h = p.hidden or {}
+    if not h.get("passages") and not h.get("invisible_chars"):
+        return ""
+    bits = []
+    if h.get("passages"):
+        n = h["passages"]
+        bits.append(f"left out {n} hidden passage{'s' if n != 1 else ''}")
+        if h.get("instructions"):
+            k = h["instructions"]
+            bits.append(f"{k} addressed to AI")
+    if h.get("invisible_chars"):
+        bits.append(f"{h['invisible_chars']} invisible characters")
+    return " · " + ", ".join(bits)
+
+
+def _print_hidden(p: Page) -> None:
+    h = p.hidden or {}
+    for s in h.get("samples", []):
+        flag = " [addressed to AI]" if s.get("instruction") else ""
+        print(f"pagelamp: hidden ({s['how']}){flag}: {s['text']}", file=sys.stderr)
+
+
 async def _read(args) -> int:
     async with Reader(_settings(args)) as reader:
         files = {u for u in args.urls if _is_local_file(u)}
@@ -58,7 +81,8 @@ async def _read(args) -> int:
         fetched = await reader.read_many(web, mode=args.mode, raw=args.full_page,
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
-                                         wait_for=args.wait_for) if web else []
+                                         wait_for=args.wait_for,
+                                         keep_hidden=args.keep_hidden) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
             try:
@@ -71,7 +95,7 @@ async def _read(args) -> int:
                 continue
             by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
                                                    raw=args.full_page, max_chars=args.max_chars,
-                                                   start=args.start)
+                                                   start=args.start, keep_hidden=args.keep_hidden)
         for path in missing:
             by_url[path] = Page(url=path, ok=False, mode="file", error="there is no such file")
         pages = [by_url[u] for u in args.urls]
@@ -86,7 +110,9 @@ async def _read(args) -> int:
         elif p.ok:
             if p.note:
                 print(f"pagelamp: {p.url}: {p.note}", file=sys.stderr)
-            head = f"<!-- {p.url} · {p.mode} · {p.total_chars or p.chars} chars -->\n"
+            if args.show_hidden:
+                _print_hidden(p)
+            head = f"<!-- {p.url} · {p.mode} · {p.total_chars or p.chars} chars{_hidden_note(p)} -->\n"
             first = p.markdown.lstrip().split("\n", 1)[0]
             show_title = p.title and not first.startswith("# ")
             parts.append(head + (f"# {p.title}\n\n" if show_title else "") + p.markdown)
@@ -234,6 +260,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="skip this many characters (with --max-chars, read a long page in pieces)")
     r.add_argument("--selector", help="CSS selector: keep only this part of the page")
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
+    r.add_argument("--keep-hidden", action="store_true",
+                   help="keep text the page hides from people (left out by default)")
+    r.add_argument("--show-hidden", action="store_true",
+                   help="also print, to stderr, the hidden text that was left out")
     r.add_argument("--json", action="store_true", help="one JSON object per page")
     r.add_argument("-o", "--output", help="write to a file instead of the screen")
 

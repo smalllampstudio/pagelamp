@@ -80,6 +80,8 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
             max_chars = _int(params, "max_chars", None, 1, 2_000_000)
             timeout = _int(params, "timeout", 30, 1, 120)
             start = _int(params, "start", 0, 0, 100_000_000)
+            kh = params.get("keep_hidden", False)
+            keep_hidden = kh is True or str(kh).lower() in ("1", "true", "yes")
             selector = params.get("selector")
             if selector is not None and (not isinstance(selector, str) or len(selector) > 500):
                 raise BadRequest("selector must be a CSS selector of at most 500 characters")
@@ -87,7 +89,8 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
             return web.json_response({"error": str(e)}, status=400)
         try:
             page = await reader.read(url, mode=mode, raw=raw, max_chars=max_chars, timeout=timeout,
-                                     start=start, selector=selector or None)
+                                     start=start, selector=selector or None,
+                                     keep_hidden=keep_hidden)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         status = _status_for(page)
