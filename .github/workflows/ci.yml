@@ -2,9 +2,17 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**.md", "llms.txt"]
   pull_request:
+  schedule:
+    - cron: "41 4 * * 1"   # Mondays: also finds problems with new versions of the dependencies
+  workflow_dispatch:
 permissions:
   contents: read
+# A newer push replaces the run of an older one that is still waiting or running.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -19,8 +27,9 @@ jobs:
           - os: ubuntu-latest
             python: "3.13"
           # GitHub's macOS runners queue for a long time; one version is enough there.
+          # The weekly run and runs started by hand use the oldest supported Python instead.
           - os: macos-latest
-            python: "3.13"
+            python: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '3.11' || '3.13' }}
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
