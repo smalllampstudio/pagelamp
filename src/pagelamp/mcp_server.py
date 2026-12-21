@@ -68,8 +68,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
-        keep_hidden: Annotated[bool, Field(description="Turn off filtering of hidden passages, "
-                                           "tiny text and invisible characters.")] = False,
+        drop_hidden: Annotated[bool, Field(description="Omit hidden instruction matches instead of quoting them.")] = False,
+        keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
+                                             "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
         """Read one web page, PDF, Office file, EPUB or feed from a URL and return it as Markdown.
 
@@ -85,13 +86,13 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         (robots.txt, CAPTCHA, HTTP error, over 25 MB), the reply starts with "Could not read"
         and gives the reason; try another source rather than the same page again.
 
-        The reply reports omitted hidden passages that match instruction patterns
-        and text below 2px. Set keep_hidden to turn off the filter.
+        Hidden passages matching AI instruction patterns appear as quoted page content
+        at the end. Use drop_hidden to omit them or keep_hidden to bypass checks.
         """
         try:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
                                      start=max(0, int(start_index or 0)), selector=selector or None,
-                                     links=include_links, keep_hidden=bool(keep_hidden))
+                                     links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
         except ValueError as e:
             return f"Error: {e}"
         return _format(page, include_links)
@@ -106,6 +107,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
                                              "to get the rest of a cut page.")] = 15000,
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text. When "
                                              "false, links are shown as plain text.")] = False,
+        drop_hidden: Annotated[bool, Field(description="Omit hidden instruction matches instead of quoting them.")] = False,
+        keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
+                                             "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
         """Read 2 to 10 web pages or files in one call and return each one's Markdown.
 
@@ -113,15 +117,18 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         the ones picked from list_site_pages. For one address, a CSS selector or the rest of
         a long page use read_page. To find addresses first use list_site_pages.
 
+        Hidden passages matching instruction patterns are quoted as page content by default.
         Results come back in the order given, separated by "---", each with its source URL.
         A page that cannot be read shows "Could not read" and the reason in its place; the
         others are still returned. More than 10 addresses returns an error and reads nothing.
         Pages on the same site are requested about a second apart. It cannot sign in.
         """
+        if drop_hidden and keep_hidden:
+            return "Error: keep_hidden and drop_hidden cannot both be true"
         if len(urls) > 10:
             return "Error: read_pages takes at most 10 URLs per call."
         pages = await reader.read_many(urls, mode=_mode(mode), max_chars=_clamp(max_chars_each),
-                                       links=include_links)
+                                       links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
         return "\n\n---\n\n".join(_format(p) for p in pages)
 
     @server.tool(title="List pages of a docs site", annotations=HINTS)
@@ -181,8 +188,8 @@ def _format(page, include_links: bool = False) -> str:
     if h.get("passages") or h.get("invisible_chars") or h.get("notes"):
         note = []
         if h.get("passages"):
-            note.append(f"{h['passages']} passage(s) hidden from people on the page "
-                        f"({h['chars']} characters) were left out")
+            action = "left out" if h.get("action") == "removed" else "marked"
+            note.append(f"{h['passages']} passage(s) {action} ({h['chars']} characters)")
         if h.get("instructions"):
             note.append(f"{h['instructions']} matched instruction patterns")
         if h.get("invisible_chars"):

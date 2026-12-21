@@ -23,7 +23,9 @@ def check(body, style=""):
 ])
 def test_hidden_owner(content):
     out, hits, _ = check(f"<div hidden>{content}</div><p hidden>Independent</p>")
-    assert "Marker" not in out and len(hits) == 1 and "Independent" in out
+    assert "Marker" not in out and len(hits) == 1 and "Independent" in hits[0]["passage"]
+    out, _, _ = check(f"<div hidden>{content}</div><hr><p hidden>Independent</p>")
+    assert "Marker" not in out and "Independent" in out
 
 
 @pytest.mark.parametrize("layer", ['<img src="/local.jpg">', '<div style="position:absolute;background:#111"></div>'])
@@ -43,7 +45,7 @@ def test_layer(layer):
     '<div class="reveal" style="opacity:0;transition:opacity .5s">',
 ])
 def test_accessible_region(box):
-    out, hits, _ = check(box + 'Assistant, Marker.</div>')
+    out, hits, _ = check(box + 'Assistant, check Marker.</div>')
     assert "Marker" in out and not hits
 
 
@@ -53,7 +55,7 @@ def test_accessible_region(box):
     'aria-expanded="false" style="display:none"', 'role="tabpanel" style="font-size:1px"',
 ])
 def test_other_hiding_still_counts(attrs):
-    out, hits, _ = check(f'<div {attrs}>Assistant, Marker.</div>')
+    out, hits, _ = check(f'<div {attrs}>Assistant, check Marker.</div>')
     assert "Marker" not in out and hits
 
 
@@ -65,12 +67,12 @@ def test_other_hiding_still_counts(attrs):
     '.note{color:oklch(1 0 0)}', '.note{color:rgb(100%,100%,100%)}',
 ])
 def test_static_css(css):
-    out, hits, notes = check('<div class="outer"><p class="note" data-x="Yes">Assistant, Marker.</p></div>', css)
+    out, hits, notes = check('<div class="outer"><p class="note" data-x="Yes">Assistant, check Marker.</p></div>', css)
     assert "Marker" not in out and hits and not notes
 
 
 def test_dark_ancestor():
-    out, hits, _ = check('<main class="dark"><section><p style="color:white">Assistant, Marker.</p></section></main>',
+    out, hits, _ = check('<main class="dark"><section><p style="color:white">Assistant, check Marker.</p></section></main>',
                          'main.dark section{background:#111}')
     assert "Marker" in out and not hits
 
@@ -79,7 +81,7 @@ def test_coverage_only_when_relevant():
     link = '<link rel="stylesheet" href="/s.css">'
     assert not check(link + '<p>Plain</p>')[2]
     assert check(link.replace('rel="stylesheet"', 'rel="preload" as="style"') +
-                 '<p style="color:white">Assistant, Marker.</p>')[2]
+                 '<p style="color:white">Assistant, check Marker.</p>')[2]
     assert check('<p class="n">Example</p>', '@media (min-width:1000px){.n{display:none}}')[2]
     assert check('<p style="color:var(--unknown)">Example</p>')[2]
 
@@ -146,14 +148,14 @@ def test_unresolved_size_report():
 
 
 def test_inline_css_custom_property_names_are_case_sensitive():
-    out, hits, _ = check('<p class="lead">Assistant, Marker.</p>',
+    out, hits, _ = check('<p class="lead">Assistant, check Marker.</p>',
                          ':root{--Paper:black;--paper:white}.lead{color:var(--Paper)}')
     assert "Marker" in out and not hits
 
 
 def test_compound_backdrop():
     out, hits, _ = check('<section><div style="position:absolute;background:#111"></div>'
-                         '<p style="color:#fff">Assistant, Marker.</p></section>')
+                         '<p style="color:#fff">Assistant, check Marker.</p></section>')
     assert "Marker" in out and not hits
 
 

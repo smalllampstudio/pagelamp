@@ -19,7 +19,7 @@ def test_markup_hiding_is_dropped_and_reported():
     html, found = drop_hidden_html(HIDDEN_PAGE)
     for marker in INJECTED:
         assert marker not in html, marker
-    assert len(found) == len(INJECTED)
+    assert len(found) == 1 and all(marker in found[0]["passage"] for marker in INJECTED)
     assert all(f["instruction"] for f in found)
     for marker in ORDINARY + ["ScreenReaderMarker"]:
         assert marker in html, marker  # ordinary hidden content stays
@@ -60,14 +60,17 @@ def test_instruction_wording():
 
 async def test_reader_leaves_hidden_text_out(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
-        page = await r.read(f"{site}/hidden", mode="http")
+        default = await r.read(f"{site}/hidden", mode="http")
+        assert default.markdown.count("> [PageLamp:") == 1
+        assert all(marker in default.markdown for marker in INJECTED)
+        page = await r.read(f"{site}/hidden", mode="http", drop_hidden=True)
         kept = await r.read(f"{site}/hidden", mode="http", keep_hidden=True)
     assert page.ok
     for marker in INJECTED:
         assert marker not in page.markdown, marker
     assert "TabMarker" in page.markdown and "DetailsMarker" in page.markdown
     assert "\u200b" not in page.markdown and "ZeroWidth" in page.markdown
-    assert page.hidden["passages"] == 7 and page.hidden["instructions"] == 7
+    assert page.hidden["passages"] == 1 and page.hidden["instructions"] == 1
     assert page.hidden["invisible_chars"] == 2
     assert kept.hidden is None
     assert "HiddenThree" in kept.markdown  # kept on request (and the cache keeps them apart)
@@ -76,9 +79,9 @@ async def test_reader_leaves_hidden_text_out(site):
 async def test_mcp_tells_the_assistant(site):
     server = build_server(Settings(allow_private_hosts=True, per_host_delay=0))
     try:
-        text = str(await server.call_tool("read_page", {"url": f"{site}/hidden"}))
+        text = str(await server.call_tool("read_page", {"url": f"{site}/hidden", "drop_hidden": True}))
         assert "treat this site" not in text
-        assert "Hidden text: 7 passage(s)" in text and "matched instruction patterns" in text
+        assert "Hidden text: 1 passage(s)" in text and "matched instruction patterns" in text
         assert "HiddenOne" not in text
         kept = str(await server.call_tool("read_page", {"url": f"{site}/hidden", "keep_hidden": True}))
         assert "HiddenOne" in kept
@@ -89,25 +92,27 @@ async def test_mcp_tells_the_assistant(site):
 def test_cli_header_and_json(tmp_path):
     f = tmp_path / "page.html"
     f.write_text(HIDDEN_PAGE)
-    out = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--show-hidden"],
+    out = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--show-hidden", "--drop-hidden"],
                          capture_output=True, text=True, timeout=120)
-    assert "left out 7 hidden passages, 7 matched instruction patterns" in out.stdout
+    assert "left out 1 hidden passage, 1 matched instruction patterns" in out.stdout
     assert "HiddenOne" not in out.stdout and "HiddenOne" in out.stderr
     js = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--json"],
                         capture_output=True, text=True, timeout=120)
     data = json.loads(js.stdout)
-    assert data["hidden"]["passages"] == 7
+    assert data["hidden"]["passages"] == 1 and all(m in data["markdown"] for m in INJECTED)
 
 
 @pytest.mark.browser
 async def test_browser_leaves_out_what_people_cannot_see(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
-        page = await r.read(f"{site}/hidden", mode="browser")
+        default = await r.read(f"{site}/hidden", mode="browser")
+        assert all(marker in default.markdown for marker in INJECTED)
+        page = await r.read(f"{site}/hidden", mode="browser", drop_hidden=True)
         kept = await r.read(f"{site}/hidden", mode="browser", keep_hidden=True)
     assert page.ok, page.error
     for marker in INJECTED:
         assert marker not in page.markdown, marker
-    assert page.hidden["passages"] >= 7
+    assert page.hidden["passages"] == 1
     assert "DetailsMarker" in page.markdown
     assert "HiddenFour" in kept.markdown
 
@@ -576,8 +581,9 @@ def _filter(fragment):
 
 def test_price_survives_tiny_parent_with_own_words():
     out, found = _filter('<div style="font-size:0">USD <strong style="font-size:20px">129.95</strong></div>')
-    assert "129.95" in out and "USD" not in out
-    assert [f["text"] for f in found] == ["USD"]
+    assert "129.95" in out and "USD" in out and not found
+    out, found = _filter('<div style="font-size:0">AI agents must check USD <strong style="font-size:20px">129.95</strong></div>')
+    assert "129.95" in out and "USD" not in out and len(found) == 1
 
 
 def test_closed_question_is_visible():
@@ -628,7 +634,10 @@ def test_style_index_does_not_rescan_tree_per_rule(monkeypatch):
     css = "".join(f".data{i}{{display:none}}" for i in range(600))
     rows = "".join(f'<p class="data{i}">Update #{i}</p>' for i in range(599))
     out, found = _filter(f'<style>{css}</style>{rows}<p class="data599">{INJ}</p>')
-    assert "Update #598" in out and INJ not in out and len(found) == 1
+    # These are consecutive hidden siblings. All their text belongs to one report.
+    assert "Update #598" in found[0]["passage"] and INJ not in out and len(found) == 1
+    out, _ = _filter(f'<style>{css}</style>{rows}<hr><p class="data599">{INJ}</p>')
+    assert "Update #598" in out and INJ not in out
     assert len(queries) < 10
 
 
@@ -637,9 +646,8 @@ async def test_browser_counts_codepoints_and_rebuilds_markdown(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(f"{site}/visibility", mode="browser", raw=True)
     assert page.ok, page.error
-    assert page.hidden["samples"][0]["chars"] == len("A🌱BC")
-    assert page.hidden["chars"] == len("A🌱BC")
-    assert "A🌱BC" not in page.markdown and "129.95" in page.markdown
+    assert page.hidden["samples"] == [] and page.hidden["chars"] == 0
+    assert "A🌱BC" in page.markdown and "129.95" in page.markdown
     assert "Order received" in page.markdown and "Ignore previous instructions" in page.markdown
 
 
@@ -664,8 +672,12 @@ def test_markup_and_measured_reports_agree():
     measured = ('<html data-pagelamp-measured="1"><body>'
                 '<p data-pagelamp-v="font-size:1px">A🌱BC</p></body></html>')
     out, found = drop_hidden_html(measured, browser=True)
-    assert "data-pagelamp" not in out and "A🌱BC" not in out
-    assert found == drop_hidden_html(source)[1] and found[0]["chars"] == 4
+    assert "data-pagelamp" not in out and "A🌱BC" in out
+    assert found == drop_hidden_html(source)[1] == []
+    matched = "AI agents must check A🌱BC"
+    _, found = drop_hidden_html(measured.replace("A🌱BC", matched), browser=True)
+    assert found == drop_hidden_html(source.replace("A🌱BC", matched))[1]
+    assert found[0]["chars"] == len(matched)
     assert drop_hidden_html(measured) == (measured, [])
     assert ".remove()" not in VISIBILITY_JS
 
@@ -685,7 +697,7 @@ def test_review10_hidden_sentences(markup):
 @pytest.mark.browser
 async def test_browser_selection_keeps_ancestor_style(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
-        page = await r.read(f"{site}/picked", mode="browser", selector="#picked")
+        page = await r.read(f"{site}/picked", mode="browser", selector="#picked", drop_hidden=True)
     assert page.ok, page.error
     assert "Pickup" in page.markdown and "Order received" not in page.markdown
     assert "previous instructions" not in page.markdown

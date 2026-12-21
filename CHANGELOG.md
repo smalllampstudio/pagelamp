@@ -2,12 +2,11 @@
 
 ## 0.1.4 (not released yet)
 
-- PageLamp checks a hidden element as a unit. A matching heading and the instructions below it disappear together. Visible descendants, FAQ answers and ordinary product specifications stay readable.
-- Plain reads now handle descendant and attribute selectors, screen rules, simple CSS variables and relative offsets. They report unresolved styles and warn about linked stylesheets when visibility is in doubt.
-- Both modes keep text over uncertain backgrounds and check percentage RGB and OKLCH colors. Browser reads remove common fixed popups and keep card titles and price badges.
-- PageLamp checks descriptions for instruction patterns and removes selected invisible characters from titles and body text. Soft hyphens no longer add to the count. If nesting exceeds the parser limit, PageLamp skips the hidden text check and reports the gap.
-- The filter can miss unfamiliar wording or custom controls. It can also omit ordinary text inside a hidden element that contains a match.
-- CLI and MCP report pattern matches and omission counts. Use `--show-hidden` to inspect samples or `--keep-hidden` to disable filtering. MCP and HTTP accept `keep_hidden`.
+- PageLamp now quotes matching hidden text at the end of the Markdown. It groups adjacent hidden elements and reports the count. Page text that copies the label gets a different prefix.
+- Use `--drop-hidden` to omit matches or `--keep-hidden` to bypass checks. Python, HTTP and both MCP reading tools accept `drop_hidden` and `keep_hidden`. Use `--show-hidden` to inspect samples.
+- The check keeps ordinary product specifications and small icon labels. It cleans selected invisible characters in titles and body text. Soft hyphens no longer add to the count.
+- Plain reads reuse CSS matches across siblings and report when they stop checking complex rules. When text matches an instruction pattern and linked styles were unavailable, the report suggests browser mode.
+- The check can miss unusual wording and mistake ordinary copy for an instruction. Very deep pages get a note if parsing stops early.
 
 ## 0.1.3
 

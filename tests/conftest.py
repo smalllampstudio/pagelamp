@@ -183,6 +183,16 @@ async def site():
     app.router.add_get("/slow/{n}", slow)
     app.router.add_get("/article", await html(ARTICLE))
     app.router.add_get("/hidden", await html(HIDDEN_PAGE))
+    for name, style in (("darkcss", "<style>:root{color-scheme:dark}body{color:#f0f0f0}</style>"),
+                        ("darkmeta", "")):
+        app.router.add_get("/" + name, await html(
+            '<html><head><meta name="color-scheme" content="dark">' + style +
+            '</head><body><main><h1>Lighting</h1><p>Models: S, M and L. ReadMarker.</p>'
+            + PARA + '</main></body></html>'))
+    app.router.add_get("/tasks", await html(
+        '<html><body><main>' + PARA + '<div class="carousel" role="tabpanel" '
+        'style="max-height:0;overflow:hidden">Get it done. Quick answers or long tasks. '
+        'Run several tasks with Claude. ReadMarker.</div></main></body></html>'))
     app.router.add_get("/visibility", await html(
         f'<html><body>{PARA}<i style="font-size:1px">A🌱BC</i>'
         '<p style="font-size:0;font-size:16px">Order received</p>'

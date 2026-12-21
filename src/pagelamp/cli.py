@@ -57,7 +57,8 @@ def _hidden_note(p: Page) -> str:
     bits = []
     if h.get("passages"):
         n = h["passages"]
-        bits.append(f"left out {n} hidden passage{'s' if n != 1 else ''}")
+        verb = "left out" if h.get("action") == "removed" else "marked"
+        bits.append(f"{verb} {n} hidden passage{'s' if n != 1 else ''}")
         if h.get("instructions"):
             k = h["instructions"]
             bits.append(f"{k} matched instruction patterns")
@@ -83,7 +84,7 @@ async def _read(args) -> int:
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
                                          wait_for=args.wait_for,
-                                         keep_hidden=args.keep_hidden) if web else []
+                                         keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
             try:
@@ -96,7 +97,7 @@ async def _read(args) -> int:
                 continue
             by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
                                                    raw=args.full_page, max_chars=args.max_chars,
-                                                   start=args.start, keep_hidden=args.keep_hidden)
+                                                   start=args.start, keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden)
         for path in missing:
             by_url[path] = Page(url=path, ok=False, mode="file", error="there is no such file")
         pages = [by_url[u] for u in args.urls]
@@ -261,10 +262,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="skip this many characters (with --max-chars, read a long page in pieces)")
     r.add_argument("--selector", help="CSS selector: keep only this part of the page")
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
-    r.add_argument("--keep-hidden", action="store_true",
-                   help="disable hidden passage and invisible character filtering")
+    hidden = r.add_mutually_exclusive_group()
+    hidden.add_argument("--keep-hidden", action="store_true", help="disable hidden text checks and character cleanup")
+    hidden.add_argument("--drop-hidden", action="store_true", help="omit matching passages instead of quoting them")
     r.add_argument("--show-hidden", action="store_true",
-                   help="also print, to stderr, the hidden text that was left out")
+                   help="print samples of matching hidden text to stderr")
     r.add_argument("--json", action="store_true", help="one JSON object per page")
     r.add_argument("-o", "--output", help="write to a file instead of the screen")
 
