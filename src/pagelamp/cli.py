@@ -84,6 +84,8 @@ async def _read(args) -> int:
         if args.json:
             parts.append(json.dumps(p.to_dict(), ensure_ascii=False))
         elif p.ok:
+            if p.note:
+                print(f"pagelamp: {p.url}: {p.note}", file=sys.stderr)
             head = f"<!-- {p.url} · {p.mode} · {p.total_chars or p.chars} chars -->\n"
             first = p.markdown.lstrip().split("\n", 1)[0]
             show_title = p.title and not first.startswith("# ")

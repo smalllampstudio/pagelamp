@@ -2,6 +2,9 @@
 
 ## 0.1.3
 
+- Short pages that are complete, such as example.com, are read without the headless browser. If the browser is not installed, a short page is returned with a note instead of an error, unless it is an app that draws its content with JavaScript.
+- MCP: links are shown as plain text unless `include_links` is true. Before, their addresses were always in the text. `read_pages` has `include_links` too. The command line keeps links as before.
+- Wikipedia and other MediaWiki pages start with the introduction; the infobox comes after it.
 - MCP: every tool parameter now has its own description, and the three reading modes are listed as choices.
 - MCP: each tool says when to use it, when to use one of the others, and what comes back when a page cannot be read.
 - MCP: the tools are marked as read-only for clients that show or use that.

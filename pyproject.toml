@@ -53,6 +53,9 @@ Changelog = "https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md"
 [tool.hatch.version]
 path = "src/pagelamp/__init__.py"
 
+[tool.hatch.build.targets.sdist]
+exclude = ["notes-local"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/pagelamp"]
 

@@ -61,11 +61,13 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         max_chars: Annotated[int, Field(description="Length of each piece in characters "
                                         "(1,000 to 200,000).")] = 20000,
         start_index: Annotated[int, Field(description="Where to start in the page's Markdown. Use the "
-                                          "N from \"Continue with start=N\" to get the next piece.")] = 0,
+                                          "N from \"Continue with start=N\" to get the next piece, and keep "
+                                          "the other settings the same.")] = 0,
         selector: Annotated[str, Field(description='CSS selector, e.g. "main" or "#pricing", to return '
                                        "only that part of the page. Empty for the usual main content.")] = "",
-        include_links: Annotated[bool, Field(description="Also list the links on the page that stay on "
-                                             "the same site.")] = False,
+        include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
+                                             "list the page's same-site links at the end. When false, "
+                                             "links are shown as plain text.")] = False,
     ) -> str:
         """Read one web page, PDF, Office file, EPUB or feed from a URL and return it as Markdown.
 
@@ -83,7 +85,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         """
         try:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
-                                     start=max(0, int(start_index or 0)), selector=selector or None)
+                                     start=max(0, int(start_index or 0)), selector=selector or None,
+                                     links=include_links)
         except ValueError as e:
             return f"Error: {e}"
         return _format(page, include_links)
@@ -96,6 +99,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         max_chars_each: Annotated[int, Field(description="Cut each page at this length in characters "
                                              "(1,000 to 200,000). Use read_page with start_index "
                                              "to get the rest of a cut page.")] = 15000,
+        include_links: Annotated[bool, Field(description="Keep the addresses of links in the text. When "
+                                             "false, links are shown as plain text.")] = False,
     ) -> str:
         """Read 2 to 10 web pages or files in one call and return each one's Markdown.
 
@@ -110,7 +115,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         """
         if len(urls) > 10:
             return "Error: read_pages takes at most 10 URLs per call."
-        pages = await reader.read_many(urls, mode=_mode(mode), max_chars=_clamp(max_chars_each))
+        pages = await reader.read_many(urls, mode=_mode(mode), max_chars=_clamp(max_chars_each),
+                                       links=include_links)
         return "\n\n---\n\n".join(_format(p) for p in pages)
 
     @server.tool(title="List pages of a docs site", annotations=HINTS)
@@ -164,6 +170,8 @@ def _format(page, include_links: bool = False) -> str:
                          ("Author", page.author), ("Published", page.published)):
         if value:
             head += f"{label}: {value}\n"
+    if page.note:
+        head += f"Note: {page.note}\n"
     if page.start:
         head += f"Piece starting at character {page.start} of {page.total_chars}\n"
     body = page.markdown or "(no more text on this page)"

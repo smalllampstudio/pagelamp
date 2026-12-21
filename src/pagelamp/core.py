@@ -60,7 +60,8 @@ MAX_BYTES = 25_000_000  # refuse downloads larger than this
 ROBOTS_TTL = 3600  # seconds a robots.txt answer is kept
 MAX_CACHED_SITES = 2048
 CACHE_PAGES = 128
-MIN_CHARS = 400  # below this, auto mode tries the browser
+MIN_CHARS = 400  # below this, auto mode tries the browser unless the page looks complete
+NO_BROWSER = "this page needs the headless browser; run `pagelamp setup` once"
 MAX_ROBOTS_BYTES = 512_000
 MAX_LINKS = 500
 CHALLENGE_HINTS = re.compile(
@@ -101,6 +102,10 @@ class Page:
     start: int = 0  # where this piece of the Markdown begins (see read(start=...))
     total_chars: int = 0  # length of the whole Markdown before start and max_chars
     next_start: int | None = None  # pass as start= to read the rest of a cut page
+    note: str = ""  # something the reader should know although the page was read
+
+    # Set while reading a page with little text, see short_page_kind(). Not part of the result.
+    short_kind = "unsure"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -536,7 +541,10 @@ def page_metadata(html: str, url: str | None = None) -> dict:
                                             date_config={"extensive_search": False,
                                                          "original_date": True})
         if meta is not None:
-            out.update(description=(meta.description or "")[:500], author=(meta.author or "")[:200],
+            # A wiki page has no single author; trafilatura picks up its "Authority control" box.
+            wiki = re.search(r'<meta name="generator" content="MediaWiki', html[:20_000])
+            author = "" if wiki else (meta.author or "")
+            out.update(description=(meta.description or "")[:500], author=author[:200],
                        published=meta.date or "", site_name=(meta.sitename or "")[:200])
     except Exception:
         pass
@@ -553,6 +561,37 @@ _EDIT_LINKS = re.compile(r'<span class="mw-editsection">.*?</span>\s*</span>', r
 _EMPTY_ANCHORS = re.compile(r'<(span|a)\s+id="[^"<>]*"\s*>\s*</\1>')
 
 
+def _infobox_after_intro(html: str) -> str:
+    """MediaWiki puts the fact table before the first sentence; read it after the introduction."""
+    if "infobox" not in html:
+        return html
+    import lxml.html
+
+    try:
+        doc = lxml.html.fromstring(html)
+    except Exception:
+        return html
+    moved = False
+    for box in doc.xpath("//table[contains(concat(' ', normalize-space(@class), ' '), ' infobox ')]"
+                         "[not(ancestor::table)]"):
+        last = None  # end of the introduction: the last paragraph before the first heading
+        for el in box.itersiblings():
+            if el.tag in ("h2", "section") or (el.tag == "div" and "mw-heading" in (el.get("class") or "")):
+                break
+            if el.tag == "p" and el.text_content().strip():
+                last = el
+        if last is not None:
+            tail, box.tail = box.tail, None
+            prev, parent = box.getprevious(), box.getparent()
+            if tail and prev is not None:
+                prev.tail = (prev.tail or "") + tail
+            elif tail:
+                parent.text = (parent.text or "") + tail
+            last.addnext(box)
+            moved = True
+    return lxml.html.tostring(doc, encoding="unicode") if moved else html
+
+
 def extract_main(html: str, url: str | None = None) -> str:
     """The page's main content as Markdown, found by trafilatura.
 
@@ -563,7 +602,7 @@ def extract_main(html: str, url: str | None = None) -> str:
         return ""
     import trafilatura
 
-    html = _fix_code_lines(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))
+    html = _fix_code_lines(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html))))
     try:
         return trafilatura.extract(
             html, url=url, output_format="markdown", favor_precision=True,
@@ -639,6 +678,105 @@ def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
     if raw or len(fit_md) < 250:
         return raw_md
     return fit_md
+
+
+# The empty element a JavaScript app fills: <div id="root"></div>, <app-root></app-root>.
+_EMPTY_MOUNT = re.compile(
+    r"""<(?:(div|main|section)\b[^<>]*\bid\s*=\s*["']?(?:root|app|application|main|content|__next|__nuxt|"""
+    r"""___gatsby|react-root|svelte|q-app)["'\s>][^<>]*>?\s*</\1>|app-root\b[^<>]*>\s*</app-root>)""", re.I)
+_SCRIPT = re.compile(r"<script\b([^<>]*)>", re.I)
+_DATA_SCRIPT = re.compile(r"""type\s*=\s*["']?(application/(ld\+)?json|speculationrules)""", re.I)
+_PARAGRAPH = re.compile(r"<p\b[^<>]*>([^<]{80,})", re.I)
+
+
+def short_page_kind(html: str, text: str) -> str:
+    """What a page with little text is: "complete" (nothing suggests that more is coming),
+    "shell" (an app that draws its content with JavaScript) or "unsure"."""
+    if not any(not _DATA_SCRIPT.search(m.group(1)) for m in _SCRIPT.finditer(html)):
+        return "complete"
+    if _EMPTY_MOUNT.search(html) or JS_SHELL_HINTS.search(html) or JS_SHELL_HINTS.search(text):
+        return "shell"
+    return "complete" if _PARAGRAPH.search(html) else "unsure"
+
+
+def drop_link_targets(md: str) -> str:
+    """Markdown with links reduced to their text ("[a](https://x)" -> "a") and images to
+    their alt text. Code, escaped brackets and other uses of brackets stay as they are."""
+    out: list[str] = []
+    fence = ""
+    for line in md.split("\n"):
+        mark = re.match(r"\s*(`{3,}|~{3,})", line)
+        if fence:
+            if mark and mark.group(1).startswith(fence) and not line.strip().strip(fence[0]):
+                fence = ""
+            out.append(line)
+        elif mark and not (mark.group(1)[0] == "`" and "`" in line[mark.end():]):
+            fence = mark.group(1)
+            out.append(line)
+        else:
+            out.append(_drop_targets_in_line(line) if "](" in line else line)
+    return "\n".join(out)
+
+
+def _target_end(line: str, i: int) -> int:
+    """Index just after the ")" closing the "(" at i, or -1. Link targets are short."""
+    depth = 0
+    for j in range(i, min(len(line), i + 4000)):
+        c = line[j]
+        if c == "(":
+            depth += 1
+            if depth > 32:
+                return -1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return -1
+
+
+def _drop_targets_in_line(line: str) -> str:
+    out: list[str] = []
+    opened: list[int] = []  # positions in out of "[" and "![" not closed yet
+    last_tick: dict[int, int] = {}  # run length -> where the last such run of backticks starts
+    for m in re.finditer(r"`+", line):
+        last_tick[len(m.group())] = m.start()
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if c == "\\" and i + 1 < n:
+            out.append(line[i:i + 2])
+            i += 2
+        elif c == "`":
+            j = i
+            while j < n and line[j] == "`":
+                j += 1
+            end = j
+            if last_tick.get(j - i, -1) >= j:  # a code span: copy it whole
+                for m in re.compile(r"`+").finditer(line, j):
+                    if len(m.group()) == j - i:
+                        end = m.end()
+                        break
+            out.append(line[i:end])
+            i = end
+        elif c == "[" or (c == "!" and line[i + 1:i + 2] == "["):
+            opened.append(len(out))
+            out.append("[" if c == "[" else "![")
+            i += len(out[-1])
+        elif c == "]" and opened:
+            start = opened.pop()
+            end = _target_end(line, i + 1) if line[i + 1:i + 2] == "(" else -1
+            if end > 0:
+                out[start] = ""
+                i = end
+                if line[i:i + 1] == "[":
+                    out.append(" ")  # two links side by side
+            else:
+                out.append(c)
+                i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def _cut_point(text: str, max_chars: int) -> int:
@@ -960,6 +1098,10 @@ class Reader:
         page.status = r.status_code
         if not page.ok and page.status == 200 and "minimal_text" not in (page.error or ""):
             page.ok, page.error = bool(page.markdown), page.error if not page.markdown else None
+        if page.status == 200 and len(page.markdown) < 3000 and not keep_all:
+            page.short_kind = short_page_kind(html, page.markdown)
+            if page.short_kind == "complete" and page.markdown:
+                page.ok, page.error = True, None  # Crawl4AI calls any tiny page "blocked"
         return page
 
     async def _fetch_browser(self, url: str, want: Want, timeout: int) -> Page:
@@ -980,7 +1122,7 @@ class Reader:
                                                want.selector)
             except Exception as e:
                 if "Executable doesn't exist" in str(e) or "playwright install" in str(e):
-                    msg = "this page needs the headless browser; run `pagelamp setup` once"
+                    msg = NO_BROWSER
                 else:
                     msg = _short_error(e)
                 return Page(url=url, ok=False, mode="browser", error=msg)
@@ -991,13 +1133,14 @@ class Reader:
     async def read(self, url: str, mode: str = "auto", raw: bool = False,
                    max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
                    selector: str | None = None, wait_for: str | None = None,
-                   fresh: bool = False) -> Page:
+                   fresh: bool = False, links: bool = True) -> Page:
         """Read one page. fresh=True skips the cache (the result still refreshes it).
 
         start and max_chars cut the Markdown: read a long page in pieces by passing
         page.next_start as start. Pieces come from a short-lived cache, so the page
         is fetched once. selector keeps only the part of the page matching a CSS
         selector; wait_for makes the browser wait for a CSS selector first.
+        links=False keeps the text of links and leaves out their addresses.
         """
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
@@ -1021,6 +1164,10 @@ class Reader:
                 page = await self._read(url, mode, want, timeout)
             if page.ok:
                 self._cache_put(key, page)
+        if not links and page.ok:
+            from dataclasses import replace
+            text = await asyncio.to_thread(drop_link_targets, page.markdown)
+            page = replace(page, markdown=text, chars=len(text), total_chars=len(text))
         return _cut(page, start, max_chars)
 
     def _cache_get(self, key) -> Page | None:
@@ -1082,11 +1229,16 @@ class Reader:
                            and ("minimal_text" in (page.error or "")
                                 or page.error == "the page has no readable text"))
             thin = empty_shell or (page.ok and (
-                page.chars < MIN_CHARS
+                (page.chars < MIN_CHARS and page.short_kind != "complete")
                 or (page.chars < 3000 and JS_SHELL_HINTS.search(page.markdown))))
             if mode == "auto" and thin and page.mode == "http" \
                     and not looks_like_challenge(page.markdown, page.status):
-                page = await self._fetch_browser(url, want, timeout)
+                plain, page = page, await self._fetch_browser(url, want, timeout)
+                if page.error == NO_BROWSER and plain.ok and plain.short_kind == "unsure":
+                    # Better a short text with a note than nothing at all.
+                    page = plain
+                    page.note = ("this short page was read without the headless browser; if something "
+                                 "is missing, run `pagelamp setup` once and read it again")
         else:
             page = await self._fetch_browser(url, want, timeout)
 

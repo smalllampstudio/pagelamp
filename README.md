@@ -32,7 +32,7 @@ uv tool install pagelamp      # or: pipx install pagelamp
 pagelamp setup                # downloads headless Chromium once (about 100 MB)
 ```
 
-Without `pagelamp setup`, plain pages still work. Pages that need JavaScript will fail with a note telling you to run it.
+Without `pagelamp setup`, plain pages still work. Pages that need JavaScript will say so, with a note telling you to run it.
 
 Add it to Claude Code as an MCP server:
 
@@ -66,7 +66,7 @@ Prices and limits checked 2026-12-20 on each service's pricing page. Firecrawl r
 |---|---|
 | Articles, blogs, news | The article only, without menus or sidebars (F1 0.955 on the Zyte benchmark, see below) |
 | Docs sites | The site's own Markdown when it offers it; code blocks keep their line breaks |
-| Pages built with JavaScript | Headless Chromium, only when the plain request comes back empty or under 400 characters |
+| Pages built with JavaScript | Headless Chromium, only when the plain request comes back nearly empty and the page looks like it needs JavaScript |
 | PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, slide notes |
 | JSON, CSV/TSV, RSS/Atom feeds, XML, Markdown, plain text | Pretty JSON, Markdown tables, a list of feed items |
 | GitHub file links | The raw file instead of the GitHub page around it |
@@ -347,8 +347,8 @@ It adds three tools:
 
 | Tool | What it does |
 |---|---|
-| `read_page(url, mode, full_page, max_chars, start_index, selector, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. The next piece comes from memory, so the page is fetched once. |
-| `read_pages(urls, mode, max_chars_each)` | Up to 10 pages in one call, 15,000 characters each by default. |
+| `read_page(url, mode, full_page, max_chars, start_index, selector, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. The next piece comes from memory, so the page is fetched once. Links are plain text unless `include_links` is true. |
+| `read_pages(urls, mode, max_chars_each, include_links)` | Up to 10 pages in one call, 15,000 characters each by default. |
 | `list_site_pages(url, max_pages)` | The pages of a docs site or section, with titles, so the assistant can pick one to read. |
 
 When a page is refused (robots.txt, a private address, a CAPTCHA, 401, 403 or 429), the tool says so in plain words, so the assistant moves on to another source instead of retrying.
