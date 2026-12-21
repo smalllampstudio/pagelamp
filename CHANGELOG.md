@@ -2,8 +2,10 @@
 
 ## 0.1.4 (not released yet)
 
-- PageLamp filters hidden sentences that match English instruction patterns. It keeps surrounding text, including the visible question above a folded answer. It also omits text below 2px, with exceptions for accessibility and expandable controls.
-- Plain reads use simple CSS and markup. Chromium supplies computed styles for browser reads. Python applies the same rules to both and removes selected invisible characters.
+- PageLamp omits a whole hidden passage if it addresses an AI assistant or matches an instruction pattern. It checks page descriptions too. It keeps visible text, including content readers can open in tabs and FAQs.
+- Both modes use the same size, position and contrast checks. Plain reads warn about linked stylesheets and keep child text when its inherited size is uncertain. Browser reads remove common newsletter overlays.
+- Soft hyphens no longer add to the invisible character count. If the parser hits its nesting limit, PageLamp skips the hidden text check and reports the gap.
+- Known limits include text on background images, complex CSS and custom controls. Simple patterns can miss unusual wording or omit a quoted example inside a hidden passage.
 - CLI and MCP report pattern matches and omission counts. Use `--show-hidden` to inspect samples or `--keep-hidden` to disable filtering. MCP and HTTP accept `keep_hidden`.
 
 ## 0.1.3

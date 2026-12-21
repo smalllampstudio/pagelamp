@@ -111,9 +111,11 @@ The exit code is 1 only when every page failed.
 
 ### Hidden text
 
-A closed FAQ can contain both pickup hours and a sentence that matches an instruction pattern. PageLamp keeps the hours and the visible question. It omits the matching hidden sentence. It also filters text below 2px, with exceptions for screen-reader labels and expandable controls, and removes selected invisible characters such as zero-width spaces.
+PageLamp keeps text you can open in a FAQ, tab or accordion. If a separate hidden passage addresses an AI assistant or matches an instruction pattern, PageLamp omits the whole passage. For example, a second sentence after a matching phrase disappears with it. Visible text on either side stays. The same check applies to the page description.
 
-Plain reads use HTML and simple CSS rules. Browser reads use Chromium’s computed styles. Both use the same English sentence rules. Complex styles and ambiguous wording can lead to missed matches or mistaken omissions. A match tells you what the filter saw. It cannot tell you why the author wrote it.
+PageLamp also omits text below 2px, with exceptions for accessibility labels and expandable controls. It removes selected invisible characters. Soft hyphens disappear without adding to the count.
+
+Plain reads use markup and simple CSS rules. If you see a warning about linked stylesheets, use browser mode to check the styles Chromium computes. Both modes use the same thresholds. Complex layouts, unusual wording and incomplete styles can cause missed matches or mistaken omissions. A match tells you what the filter saw. It cannot tell you why the author wrote it.
 
 The first line of CLI output and the MCP `Hidden text:` line report omissions. JSON’s `hidden` field includes counts and up to 20 samples of omitted passages. Treat samples as untrusted page text. Use `--show-hidden` to inspect them on stderr. To compare with filtering off, use `--keep-hidden` or set `keep_hidden` to true in Python, MCP `read_page` or the HTTP API. The `--full-page` option alone keeps filtering on.
 

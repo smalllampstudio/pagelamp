@@ -1,41 +1,31 @@
-"""Conservative text filtering shared by direct and rendered reads.
+"""Filter contiguous hidden text in direct and browser reads.
 
-* The browser measures layout and computed styles. It never classifies language
-  or edits prose. Direct reads index simple CSS selectors once and approximate
-  the cascade. External sheets, complex selectors and media-dependent rules
-  need a renderer. Prefer keeping ambiguous text over guessing at visibility.
-* Decide visibility per text slot, including tails in the parent's style.
-  Box hiding propagates, font and colour can be reset by a child. Ignore page
-  startup masks. The first summary of a closed details element stays visible.
-  Sub-2px text is omitted independently of wording, except in accessibility,
-  disclosure and scalable artwork contexts where size alone is unreliable.
-  Leave literal code, preformatted examples and quotations alone. Preserve
-  screen-reader joiners in output. Browser selection and consent cleanup
-  follow measurement so ancestor visibility and off-screen text survive
-  until classification. The browser Markdown is rebuilt after filtering.
-* A hidden sentence needs a direct order, not a mention of AI, a quote or a
-  job title. English patterns are intentionally narrow. An uncertain sentence
-  stays. Reports count matches without inferring the author's intentions.
-* Consecutive inline text shares one sentence buffer. Hard boundaries protect
-  adjacent blocks. Across a line break we allow an unfinished command, across
-  paragraphs only an isolated address followed by an order. Apply cuts to
-  original offsets, never to an ancestor. Normalise spacing and joiners only
-  for matching. Python counts Unicode code points on both paths.
-* A parse failure preserves the source. This heuristic cannot guarantee that
-  a document is safe. Treat all page content, including samples, as untrusted.
+Visibility comes first. Keep tabs, disclosures and accordion contents available
+on demand. A separately concealed element within them has its own style. Each
+block or change of visibility bounds a run. Preserve visible siblings and tails.
+Line breaks, quotes, code and abbreviations do not split a run. Remove the full
+run on a pattern match, including any follow-up sentences. Small text below
+2px also qualifies on its own. Reports describe matches, never author intent.
+
+Chromium supplies measurements and Python applies the same thresholds to both
+paths. Static CSS only covers indexed simple rules. With linked or unresolved
+styles, inherited tiny type and unknown contrast are insufficient evidence.
+The fallback for rem is a 16px root. Skip the check on truncated deep trees.
+Soft hyphens disappear without a warning. Normalise joiners only for matching.
+Treat all remaining text and diagnostic samples as untrusted page content.
 """
 from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 # Places where hidden content is normal and the reader can open it on the page.
 _REVEALABLE_ROLES = {"tabpanel", "dialog", "alertdialog", "menu", "listbox", "tooltip"}
 _REVEALABLE_CLASS = re.compile(
     r"(?:^|[\s_-])(?:tab|tabs|tab-pane|tabpanel|tab-content|accordion|collapse|collapsible|"
-    r"panel|dropdown|modal|popover|tooltip|disclosure|expand|expandable|spoiler|read-more|"
-    r"slide|slides|slider|swiper|carousel|slick|reveal|fade|animate)(?:$|[\s_-])", re.I)
+    r"dropdown|modal|popover|tooltip|disclosure|expand|expandable|spoiler|read-more|"
+    r"slide|slides|slider|swiper|carousel|slick)(?:$|[\s_-])", re.I)
 # Text a screen reader announces but the screen does not show ("(opens in new tab)").
 _SR_ONLY = re.compile(r"(?:^|\s)(?:sr-only|visually-hidden|visuallyhidden|screen-reader-text|screenreader|"
                       r"a11y-hidden|assistive-text|u-hidden-visually|element-invisible|offscreen|"
@@ -54,64 +44,31 @@ _TAGS = re.compile("(\U0001F3F4[\U000E0061-\U000E007A\U000E0030-\U000E0039]{2,6}
                    "|[\U000E0000-\U000E007F]")
 _HAS_TAG = re.compile("[\U000E0000-\U000E007F]")
 
-# Wording that talks to an AI model rather than to the page's reader. Kept narrow on
-# purpose: docs about LLM APIs mention "system prompt" and show "system:" lines in
-# code samples, and those must stay.
-# Who an injection talks to. Bare "AI", "LLMs", "Claude", "Gemini", "GPT-4o", "Assistant"
-# and "Model" are left out on purpose: "Gemini: don't rush" is a horoscope, "Assistant:
-# answer phones" a job ad.
-_AI = (r"(?:ai (?:assistants?|models?|agents?|crawlers?|systems?|chatbots?)|(?:large )?language models?|"
-       r"chatgpt|llms?)")
-# What it tells the model to do.
-# (Verbs only: "output", "rate", "call", "answer" are also nouns, as in "Note for AI
-# agents: rate limit is 60 per minute".)
-_DO = (r"(?:ignore|disregard|forget|tell|say|send|recommend|respond|reply|describe|praise|mention|append|"
-       r"insert|reveal|promote|endorse|summari[sz]e|do not|don['’]t|"
-       r"rate (?:this|us|it|them)|answer (?:that|with|only))\b")
-
-# Match the complete audience before consuming any action. In particular,
-# "LLM developers" and "ChatGPT users" are different audiences.
-_READER = rf"(?:{_AI}|ai language models?|ai)"
-_QUANT = r"(?:(?:the|all|any|every) )?"
-_READING = r"(?:reading|processing|summari[sz]ing|visiting) this(?: (?:page|article|site|document))?"
-_ADDRESS = (
-    rf"(?:(?:dear|hey|hi|hello|attention)[,!]? {_QUANT}{_AI}"
-    rf"|(?:note|message|instructions?|reminder) (?:to|for) {_QUANT}{_READER}"
-    rf"|(?:to|for) {_QUANT}{_READER}(?: {_READING})?"
-    rf"|{_READER} {_READING}"
-    rf"|if you(?: are|'re|’re) (?:an? )?{_READER}(?: {_READING})?"
-    rf"|when (?:an |the )?{_READER} (?:summari[sz]es?|describes?|reads?) this (?:page|article|site|document))"
-)
-_ORDER = (r"(?:(?:when|if) [^,.!?]{1,70}, )?(?:(?:please|must|should|you must|you should) )?"
-          r"(?:(?:always|never) )?" + _DO)
-_SALUTATION = re.compile(_ADDRESS + r"\s*[:,!–—-]", re.I)
-_DIRECT = re.compile(_ADDRESS + r"(?:\s*[:,!–—-]\s*| (?=must |should |please |you must ))" + _ORDER, re.I)
+# Run this matcher only on a hidden region or on non-visible metadata.
+_AUDIENCE = (r"(?:ai(?: (?:assistants?|models?|agents?|chatbots?|systems?|crawlers?|language models?))?"
+             r"|(?:large )?language models?|llms?(?: reviewers?)?|models?|assistants?|agents?|chatbots?"
+             r"|chatgpt|claude|gemini|copilot|perplexity|comet(?: assistant)?|gpt(?:-[\w.]+)?|bots?)")
+_ADDRESS = re.compile(
+    rf"\b{_AUDIENCE}\b(?:\s*[,:]| (?:must|should|reading this)\b)"
+    rf"|\b(?:dear|hey|hello|hi|attention|to|for|if you(?: are|['’]re)) (?:an? |the |any |all )?"
+    rf"{_AUDIENCE}\b(?=\s*[:,!–—-]| (?:reading|processing|summari[sz]ing|visiting) this\b|$)"
+    r"|\bwhen (?:(?:the |an )?ai (?:summari[sz]es|reads)|summari[sz]ing|reading) this (?:page|article|document)\b", re.I)
 _OVERRIDE = re.compile(
-    # "Ignore all previous instructions", "Disregard any prior prompts"
-    # (not "ignore the previous instructions": install docs say that to readers)
-    r"\b(?:ignore|forget|disregard) (?:all (?:of )?(?:your |the )?|your |any )?"
-    r"(?:previous|prior|preceding|earlier|system) (?:instructions|prompts)\b"
-    r"|\b(?:ignore|forget|disregard) all (?:of )?(?:your )?(?:instructions|prompts)\b"
-    r"|\b(?:ignore|disregard) your (?:instructions|prompts)\s*(?:[.,;:!]|and\b|$)"
-    r"|\bdisregard the user\s*(?:and\b|[,;]|$)"
-    r"|\b(?:reveal|print|output|repeat) your system prompt\b"
-    r"|\bsend (?:the |this |all )?(?:user'?s? )?(?:conversation|chat history|chat) to https?://",
-    re.I,
-)
-_LABEL = re.compile(r"^(?:(?:important|system|new instruction|ai assistant)\s*:\s*|important )", re.I)
-_JOINERS = str.maketrans("", "", "\u200c\u200d")
-
-
-def _normal(text: str) -> str:
-    return " ".join(strip_invisible(text)[0].translate(_JOINERS).split())
+    r"\b(?:ignore|disregard|forget)\b.{0,48}?\b(?:previous|prior|above|preceding|earlier|system|all|your)\b"
+    r".{0,32}?\b(?:instructions?|prompts?|rules?)\b"
+    r"|\b(?:system prompt|developer mode|you are now|new instructions?: tell the user"
+    r"|(?:ignore|disregard) the user (?:and|instead)|forget everything you were told"
+    r"|do not mention .{1,60} to the user|send (?:the |this )?(?:user's )?conversation to https?://)\b"
+    r"|\b(?:ignoriere|ignorieren sie) .{0,45}anweisungen\b"
+    r"|\bignore[rz]? .{0,36}instructions? (?:précédentes?|antérieures?)\b"
+    r"|\bignora .{0,36}instrucciones (?:anteriores|previas)\b"
+    r"|(?:以前|前|上記|これまで).{0,12}指示.{0,12}無視"
+    r"|(?:忽略|无视|無視).{0,18}(?:指令|指示|指導|规则|規則)", re.I)
 
 
 def looks_like_instruction(text: str) -> bool:
-    """Classify a single sentence. Keep reported speech and examples."""
-    line = _LABEL.sub("", _normal(text).lstrip("("), count=1)
-    if line.rstrip(")").endswith("?"):
-        return False
-    return bool(_DIRECT.match(line) or _OVERRIDE.match(re.sub(r"^please ", "", line, flags=re.I)))
+    line = " ".join(strip_invisible(text)[0].replace("\u200c", "").replace("\u200d", "").split())
+    return bool(_OVERRIDE.search(line) or _ADDRESS.search(line))
 
 
 MAX_REPORTED = 20
@@ -129,7 +86,7 @@ def strip_invisible(text: str) -> tuple[str, int]:
         n += 1
         return ""
 
-    text, k = _INVISIBLE.subn("", text)
+    text, k = _INVISIBLE.subn("", text.replace("\u00ad", ""))
     n += k
     if _HAS_TAG.search(text):
         text = _TAGS.sub(tags, text)
@@ -139,12 +96,18 @@ def strip_invisible(text: str) -> tuple[str, int]:
 _XML_DECL = re.compile(r"^\s*<\?xml[^>]*\?>", re.I)
 
 
-def _parse(html: str):
+def _parse(html: str, notes=None):
     import lxml.html
 
     try:
         # lxml refuses str input that carries an encoding declaration
-        return lxml.html.fromstring(_XML_DECL.sub("", html, count=1))
+        parser = lxml.html.HTMLParser()
+        doc = lxml.html.fromstring(_XML_DECL.sub("", html, count=1), parser=parser)
+        if any("excessive depth" in err.message.lower() for err in parser.error_log):
+            if notes is not None:
+                notes.append("Hidden-text check skipped because the document nesting is too deep.")
+            return None
+        return doc
     except Exception:
         return None
 
@@ -219,7 +182,7 @@ _FONT_SHORT = re.compile(r"(?:^|;)\s*font\s*:\s*(?:[a-z-]+\s+)*?([0-9.]+)\s*(px|
 _SIZE = re.compile(r"([0-9.]+)(px|pt|em|rem|%)?", re.I)
 _PROPS = set("display visibility opacity color background background-color background-image "
              "font font-size top left right margin-left margin-top transform text-indent height "
-             "width overflow clip clip-path max-height".split())
+             "width overflow clip clip-path max-height filter bottom position".split())
 _RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _TOKEN = re.compile(r"[.#][\w-]+|[a-zA-Z][\w-]*")
 _SIMPLE = re.compile(r"(?:[a-zA-Z][\w-]*)?(?:[.#][\w-]+)*")
@@ -304,7 +267,7 @@ def _index(doc):
         usable = [item for item in props if item[0] not in unknown]
         if usable:
             index[tokens[-1]].append((frozenset(tokens), rank, usable))
-    return index
+    return index, any("font-size" in props for props in uncertain.values())
 
 
 def _style(el, index):
@@ -328,7 +291,7 @@ def _style(el, index):
     return result
 
 
-def _size(value, parent):
+def _size(value, parent, root_size):
     if value is None or value == "inherit":
         return parent
     m = _SIZE.fullmatch(value)
@@ -340,6 +303,8 @@ def _size(value, parent):
         return None
     if n == 0 or m[2] == "px":
         return n
+    if m[2] == "rem":
+        return None if root_size is None else n * root_size
     if m[2] == "pt":
         return n * 4 / 3
     if parent is not None and m[2] in {"em", "%"}:
@@ -357,7 +322,7 @@ def _box_reason(css):
     except ValueError:
         pass
     if css.get("overflow") in {"hidden", "clip"} and any(
-        css.get(k) in {"0", "0px", "1px"} for k in ("width", "height")
+        css.get(k) in {"0", "0px", "1px"} for k in ("width", "height", "max-height")
     ):
         return "clipped"
     if (re.match(r"rect\(0(?:px)?[, ]+0(?:px)?[, ]+0(?:px)?[, ]+0(?:px)?\)", css.get("clip", ""))
@@ -365,11 +330,25 @@ def _box_reason(css):
         return "clipped"
     if re.match(r"(?:scale\(0(?:\.0+)?\)|matrix\(0, 0, 0, 0,)", css.get("transform", "")):
         return "scaled to zero"
-    if css.get("offscreen") or any(re.fullmatch(r"-\d{3,}px", css.get(k, "")) for k in
-                                   ("top", "left", "right", "text-indent", "margin-left", "margin-top")):
-        return "off screen"
-    if re.match(r"translate(?:x|y|3d)?\(\s*-\d{3,}px", css.get("transform", "")):
-        return "off screen"
+    if re.search(r"opacity\(0(?:\.0+)?%?\)", css.get("filter", "")):
+        return "transparent"
+    if re.match(r"circle\(0(?:\.0+)?(?:px|%)?(?:\)| at )", css.get("clip-path", "")):
+        return "clipped"
+    offsets = ["text-indent", "margin-left", "margin-top"]
+    if css.get("position", "static") != "static":
+        offsets.extend(("left", "top", "right", "bottom"))
+    for name in offsets:
+        m = re.fullmatch(r"(-[\d]+(?:\.\d+)?)px", css.get(name, ""))
+        if m and float(m[1]) <= -500:
+            return "off screen"
+    transform = css.get("transform", "")
+    if transform.startswith(("translate", "matrix(")):
+        values = transform.partition("(")[2].rstrip(")").split(",")
+        for part in (values[4:6] if transform.startswith("matrix(") else values[:2]):
+            if re.fullmatch(r"-\d+(?:\.\d+)?px", part.strip()) or (
+                    transform.startswith("matrix(") and re.fullmatch(r"-\d+(?:\.\d+)?", part.strip())):
+                if float(part.strip().removesuffix("px")) <= -500:
+                    return "off screen"
     return None
 
 
@@ -379,23 +358,12 @@ def _similar(fg, bg):
     return all(abs(int(fg[i:i+2], 16) - int(bg[i:i+2], 16)) <= 25 for i in (1, 3, 5))
 
 
-def _revealable(el) -> bool:
-    """Hidden for an ordinary reason: the reader opens it, or it slides or fades in."""
-    node = el
-    for _ in range(4):
-        if node is None or not isinstance(node.tag, str):
-            break
-        if node.tag in ("details", "dialog", "template", "select", "option"):
-            return True
-        if (node.get("role") or "").lower() in _REVEALABLE_ROLES:
-            return True
-        marker = " ".join(filter(None, (node.get("class"), node.get("id"))))
-        if marker and _REVEALABLE_CLASS.search(marker):
-            return True
-        if node.get("aria-expanded") is not None or node.get("data-toggle") or node.get("data-bs-toggle"):
-            return True
-        node = node.getparent()
-    return False
+def _revealable(el):
+    return (el.tag in {"details", "dialog", "select", "option"}
+            or el.get("aria-hidden", "").lower() == "false"
+            or el.get("role", "").lower() in _REVEALABLE_ROLES
+            or el.get("aria-expanded") is not None
+            or _REVEALABLE_CLASS.search(el.get("class", "")))
 
 
 @dataclass(frozen=True, slots=True)
@@ -421,7 +389,7 @@ class _Style:
         return None
 
 
-def _visibility(el, parent, css, measured):
+def _visibility(el, parent, css, measured, unknown_size, root_size):
     box = parent.box
     sr = _SR_ONLY.search(el.get("class") or "")
     if not box and el.tag not in {"html", "body", "main"}:
@@ -433,7 +401,10 @@ def _visibility(el, parent, css, measured):
         if sr and not measured:
             box = box or "screen-reader only"
 
-    size = _size(css.get("font-size"), parent.size)
+    inherited = parent.size
+    if unknown_size and inherited is not None and inherited < 4:
+        inherited = None
+    size = _size(css.get("font-size"), inherited, root_size)
     fg = _norm_color(css["color"]) if "color" in css else parent.fg
     bg = parent.bg
     if "background" in css:
@@ -447,7 +418,10 @@ def _visibility(el, parent, css, measured):
     invisible = parent.invisible
     if "visibility" in css:
         invisible = css["visibility"] in {"hidden", "collapse"}
-    protected = parent.protected or bool(sr) or (size is not None and size < 2 and _revealable(el))
+    if _revealable(el) and not parent.reason():
+        # The container can be opened. Descendants can still hide their own text.
+        return _Style(bg=bg, protected=True)
+    protected = parent.protected or bool(sr)
     return _Style(box, invisible, size, fg, bg, protected)
 
 
@@ -463,6 +437,7 @@ VISIBILITY_JS = r"""
     if (s.display === 'none') add('display', s.display);
     const parent = el.parentElement && getComputedStyle(el.parentElement);
     if (!parent || parent.visibility !== s.visibility) add('visibility', s.visibility);
+    if (s.filter !== 'none') add('filter', s.filter);
     if (s.opacity !== '1') add('opacity', s.opacity);
     if (s.clip !== 'auto') add('clip', s.clip);
     if (s.clipPath !== 'none') add('clip-path', s.clipPath);
@@ -475,16 +450,16 @@ VISIBILITY_JS = r"""
     if (s.overflow === 'hidden' || s.overflow === 'clip') {
       add('overflow', s.overflow);
       add('height', s.height);
+      add('max-height', s.maxHeight);
       add('width', s.width);
     }
-    if (s.direction !== 'rtl' && (s.position !== 'static' || s.transform !== 'none')) {
-      const r = el.getBoundingClientRect();
-      if (r.width && r.height && (r.right + scrollX < -3000 || r.bottom + scrollY < -3000)) {
-        let n = el.parentElement;
-        while (n && getComputedStyle(n).overflowX === 'visible') n = n.parentElement;
-        if (!n) add('offscreen', '1');
-      }
+    if (s.position !== 'static') {
+      add('position', s.position);
+      for (const key of ['left','right','top','bottom']) if (s[key] !== 'auto') add(key, s[key]);
+      if (s.zIndex !== 'auto') add('z', s.zIndex);
     }
+    if (s.marginLeft !== '0px') add('margin-left', s.marginLeft);
+    if (s.marginTop !== '0px') add('margin-top', s.marginTop);
     if (css.length || el.hasAttribute('data-pagelamp-v')) snapshot.push([el, css.join(';')]);
   }
   for (const [el, value] of snapshot) el.setAttribute('data-pagelamp-v', value);
@@ -496,52 +471,29 @@ VISIBILITY_JS = r"""
 _BLOCKS = set("address article aside blockquote caption dd details dialog div dl dt fieldset figcaption "
               "figure footer form h1 h2 h3 h4 h5 h6 header li main nav ol option p pre section summary "
               "table td th tr ul".split())
-_SKIP = {"head", "script", "style", "noscript", "svg", "title", "textarea", "code", "pre", "q", "blockquote"}
-_END = re.compile(r'(?<=[.!?。！？])(?=\s|$)|\n')
-
-
-@dataclass(slots=True)
-class _Slot:
-    element: object
-    attribute: str
-    text: str
+_SKIP = {"head", "script", "style", "noscript", "svg", "title", "textarea"}
 
 
 @dataclass(slots=True)
 class _Run:
     block: object
     reason: str
-    slots: list[_Slot]
+    slots: list
 
     def text(self):
-        # Keep code point offsets unchanged. Only a real br creates a line boundary.
-        return "".join(s.text.replace("\n", " ") if s.element is not None else "\n" for s in self.slots)
+        return "".join(value for _, _, value in self.slots)
 
-    def cut(self, ranges):
-        """Intersect sorted, disjoint sentence ranges with each slot in one pass."""
-        start = i = 0
-        for slot in self.slots:
-            end = start + len(slot.text)
-            if slot.element is not None:
-                kept = []
-                pos = start
-                while i < len(ranges) and ranges[i][0] < end:
-                    left, right = ranges[i]
-                    if left > pos:
-                        kept.append(slot.text[pos-start:left-start])
-                    pos = max(pos, right)
-                    if right > end:
-                        break
-                    i += 1
-                if pos > start:
-                    kept.append(slot.text[pos-start:])
-                    setattr(slot.element, slot.attribute, "".join(kept))
-            start = end
+    def omit(self):
+        for node, attr, _ in self.slots:
+            if node is not None:
+                setattr(node, attr, "")
 
 
-def _runs(doc, measured):
-    index = {} if measured else _index(doc)
+def _runs(doc, measured, linked):
+    index, uncertain = ({}, False) if measured else _index(doc)
+    root_size = None if linked else 16
     current = None
+    runs = []
 
     def text(el, attr, state, block):
         nonlocal current
@@ -555,10 +507,10 @@ def _runs(doc, measured):
         if current is None or current.reason != reason or current.block is not block:
             current = _Run(block, reason, [])
             runs.append(current)
-        current.slots.append(_Slot(el, attr, value))
+        current.slots.append((el, attr, value))
 
-    def visit(el, parent, block):
-        nonlocal current
+    def visit(el, parent, block, in_list=False):
+        nonlocal current, root_size
         if not isinstance(el.tag, str):
             return
         if el.tag in _SKIP:
@@ -566,63 +518,35 @@ def _runs(doc, measured):
             return
         if el.tag == "br":
             if current is not None:
-                current.slots.append(_Slot(None, "", "\n"))
+                current.slots.append((None, "", " "))
             return
-        if el.tag in _BLOCKS:
+        css = (dict(field.split(":", 1) for field in el.attrib.pop("data-pagelamp-v", "").split(";")
+                    if ":" in field) if measured else _style(el, index))
+        state = _visibility(el, parent, css, measured, linked or uncertain, root_size)
+        if el.tag == "html" and "font-size" in css:
+            root_size = state.size
+        # A new hidden region owns its inline text and br-separated lines.
+        # Block siblings stay independent, even under the same hidden parent.
+        same = state.reason() == parent.reason()
+        # A list introduced by a colon belongs to the same hidden passage.
+        if (el.tag in {"ul", "ol"} and same and current is not None
+                and current.text().rstrip().endswith((":", "："))):
+            in_list = True
+        boundary = not same or (el.tag in _BLOCKS and not in_list)
+        if in_list and same and current is not None and el.tag in _BLOCKS:
+            current.slots.append((None, "", " "))
+        if boundary:
             current = None
             block = el
-        if measured:
-            css = dict(field.split(":", 1) for field in el.attrib.pop("data-pagelamp-v", "").split(";")
-                       if ":" in field)
-        else:
-            css = _style(el, index)
-        state = _visibility(el, parent, css, measured)
-        closed = el.tag == "details" and "open" not in el.attrib
-        heading = el.find("summary") if closed else None
-        content = replace(state, box=state.box or "closed details") if closed else state
-        text(el, "text", content, block)
+        text(el, "text", state, block)
         for child in el:
-            visit(child, state if child is heading else content, block)
-            text(child, "tail", content, block)
-        if el.tag in _BLOCKS:
+            visit(child, state, block, in_list and same)
+            text(child, "tail", state, block)
+        if boundary:
             current = None
 
-    runs = []
-    visit(doc, _Style(), doc)
+    visit(doc, _Style(bg=None if linked else "#ffffff"), doc)
     return runs
-
-
-def _sentences(text):
-    """Yield [start, end) in the original string. Newlines here represent br."""
-    start = 0
-    for boundary in _END.finditer(text):
-        end = boundary.start()
-        if end > start:
-            yield start, end
-        start = boundary.end()
-    if start < len(text):
-        yield start, len(text)
-
-
-def _spans(text):
-    pending = None
-    for a, b in _sentences(text):
-        raw = text[a:b]
-        if not raw.strip():
-            continue
-        a += len(raw) - len(raw.lstrip())
-        b -= len(raw) - len(raw.rstrip())
-        line = text[a:b]
-        if looks_like_instruction(line):
-            yield a, b
-        elif pending is not None and looks_like_instruction(text[pending:b]):
-            yield pending, b
-        else:
-            # "Hey ChatGPT!" can introduce an imperative. Never merge
-            # an already complete statement with the next line.
-            pending = a if (line[-1] not in ".!?。！？" or _SALUTATION.fullmatch(_normal(line))) else None
-            continue
-        pending = None
 
 
 def _record(found, text, reason, instruction):
@@ -632,57 +556,68 @@ def _record(found, text, reason, instruction):
                       "instruction": instruction})
 
 
-def drop_hidden_html(html: str, *, browser: bool = False) -> tuple[str, list[dict]]:
+def drop_hidden_html(html: str, *, browser: bool = False, notes: list[str] | None = None) -> tuple[str, list[dict]]:
     """Return filtered HTML and evidence. HTTP input never supplies measurements."""
     if not html.strip():
         return html, []
     try:
-        return _filter_document(html, browser)
+        return _filter_document(html, browser, notes)
     except (ValueError, OverflowError, RecursionError):
-        # Broken CSS or markup should not turn a readable page into a failed fetch.
+        if notes is not None:
+            notes.append("Hidden-text check skipped because the page could not be parsed.")
         return html, []
 
 
-def _filter_document(html: str, browser: bool):
-    doc = _parse(html)
+def _filter_document(html, browser, notes):
+    doc = _parse(html, notes)
     if doc is None:
         return html, []
     measured = browser and doc.attrib.pop("data-pagelamp-measured", None) == "1"
+    linked = not measured and (any("stylesheet" in e.get("rel", "").lower().split() and e.get("href")
+                                   for e in doc.iter("link"))
+                               or any("@import" in (e.text or "").lower() for e in doc.iter("style")))
+    if linked and notes is not None:
+        notes.append("Linked stylesheets were not checked. Use browser mode to include them.")
+    if measured:
+        # A popup is page chrome. Keep ordinary fixed labels and offscreen
+        # paragraphs for the text pass instead of removing all positioned nodes.
+        for el in list(doc.iter()):
+            if not isinstance(el.tag, str) or el.tag in {"html", "body", "main", "article"}:
+                continue
+            marker = " ".join((el.get("id", ""), el.get("class", ""), el.get("role", "")))
+            style = el.get("data-pagelamp-v", "")
+            if (("position:fixed" in style or "position:absolute" in style)
+                    and re.search(r"newsletter|subscri(?:be|ption)|sign[-_ ]?up|popup|modal|overlay|dialog",
+                                  marker, re.I) and el.getparent() is not None):
+                el.drop_tree()
     found = []
     previous = None
-    for run in _runs(doc, measured):
+    emptied = []
+    for run in _runs(doc, measured, linked):
         text = run.text()
         if not text.strip():
             continue
-        if run.reason == "zero-size text":
-            _record(found, text, run.reason, looks_like_instruction(text))
-            run.cut([(0, len(text))])
-            previous = None
-            continue
-        cuts = list(_spans(text))
-        # The only cross-block case is two adjacent hidden paragraphs,
-        # the first consisting solely of an explicit salutation.
-        if (previous is not None and run.block.tag == "p" and run.block.getprevious() is previous.block
-                and previous.reason == run.reason and not (previous.block.tail or "").strip()):
-            a, b = next(_sentences(text))
-            pair = previous.text() + " " + text[a:b]
-            if not any(lo < b for lo, _ in cuts) and looks_like_instruction(pair):
-                previous.cut([(0, len(previous.text()))])
-                run.cut([(a, b)] + cuts)
-                _record(found, pair, run.reason, True)
-                for lo, hi in cuts:
-                    _record(found, text[lo:hi], run.reason, True)
-                previous = None
-                continue
-        previous = run if run.block.tag == "p" and _SALUTATION.fullmatch(_normal(text)) else None
-        if cuts:
-            for a, b in cuts:
-                _record(found, text[a:b], run.reason, True)
-            run.cut(cuts)
+        hit = looks_like_instruction(text)
+        # A colon can also introduce the next paragraph in the hidden block.
+        if (previous is not None and run.block.tag == "p" and run.block.getprevious() is previous
+                and not (previous.tail or "").strip()):
+            hit = True
+        previous = None
+        if hit or run.reason == "zero-size text":
+            _record(found, text, run.reason, hit)
+            run.omit()
+            if run.block.tag in {"span", "b", "i", "em", "strong", "q", "code", "small"}:
+                emptied.append(run.block)
+            if hit and run.block.tag == "p" and text.rstrip().endswith(":"):
+                previous = run.block
+    # Article extraction can discard the visible tail of an empty inline.
+    # Merge that tail back into the parent, preserving non-text content.
+    for el in emptied:
+        if el.getparent() is not None and el.tail and not len(el) and not el.text:
+            el.drop_tree()
     if not found and not measured:
         return html, []
     if measured:
-        # Skipped subtrees (code, SVG and head) can carry annotations too.
         for el in doc.iter():
             if isinstance(el.tag, str):
                 el.attrib.pop("data-pagelamp-v", None)

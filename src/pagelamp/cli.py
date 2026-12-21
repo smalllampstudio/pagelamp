@@ -52,7 +52,7 @@ def _settings(args) -> Settings:
 
 def _hidden_note(p: Page) -> str:
     h = p.hidden or {}
-    if not h.get("passages") and not h.get("invisible_chars"):
+    if not h.get("passages") and not h.get("invisible_chars") and not h.get("notes"):
         return ""
     bits = []
     if h.get("passages"):
@@ -63,6 +63,7 @@ def _hidden_note(p: Page) -> str:
             bits.append(f"{k} matched instruction patterns")
     if h.get("invisible_chars"):
         bits.append(f"{h['invisible_chars']} invisible characters")
+    bits.extend(h.get("notes", []))
     return " · " + ", ".join(bits)
 
 
@@ -261,7 +262,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--selector", help="CSS selector: keep only this part of the page")
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
     r.add_argument("--keep-hidden", action="store_true",
-                   help="disable hidden sentence and invisible character filtering")
+                   help="disable hidden passage and invisible character filtering")
     r.add_argument("--show-hidden", action="store_true",
                    help="also print, to stderr, the hidden text that was left out")
     r.add_argument("--json", action="store_true", help="one JSON object per page")

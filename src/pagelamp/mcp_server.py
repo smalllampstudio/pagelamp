@@ -68,7 +68,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
-        keep_hidden: Annotated[bool, Field(description="Turn off filtering of hidden sentences, "
+        keep_hidden: Annotated[bool, Field(description="Turn off filtering of hidden passages, "
                                            "tiny text and invisible characters.")] = False,
     ) -> str:
         """Read one web page, PDF, Office file, EPUB or feed from a URL and return it as Markdown.
@@ -85,7 +85,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         (robots.txt, CAPTCHA, HTTP error, over 25 MB), the reply starts with "Could not read"
         and gives the reason; try another source rather than the same page again.
 
-        The reply reports omitted hidden sentences that match instruction patterns
+        The reply reports omitted hidden passages that match instruction patterns
         and text below 2px. Set keep_hidden to turn off the filter.
         """
         try:
@@ -178,7 +178,7 @@ def _format(page, include_links: bool = False) -> str:
     if page.note:
         head += f"Note: {page.note}\n"
     h = page.hidden or {}
-    if h.get("passages") or h.get("invisible_chars"):
+    if h.get("passages") or h.get("invisible_chars") or h.get("notes"):
         note = []
         if h.get("passages"):
             note.append(f"{h['passages']} passage(s) hidden from people on the page "
@@ -187,6 +187,7 @@ def _format(page, include_links: bool = False) -> str:
             note.append(f"{h['instructions']} matched instruction patterns")
         if h.get("invisible_chars"):
             note.append(f"{h['invisible_chars']} invisible characters were removed")
+        note.extend(h.get("notes", []))
         head += "Hidden text: " + "; ".join(note) + "\n"
     if page.start:
         head += f"Piece starting at character {page.start} of {page.total_chars}\n"
