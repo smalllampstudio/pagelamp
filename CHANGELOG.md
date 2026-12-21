@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- MCP: every tool parameter now has its own description, and the tools are marked as read-only for clients that show or use that.
+
 ## 0.1.2
 
 - Wikipedia and other MediaWiki pages keep their section headings.
