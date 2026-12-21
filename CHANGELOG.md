@@ -5,6 +5,7 @@
 - MCP: every tool parameter now has its own description, and the three reading modes are listed as choices.
 - MCP: each tool says when to use it, when to use one of the others, and what comes back when a page cannot be read.
 - MCP: the tools are marked as read-only for clients that show or use that.
+- Security: a crafted page with a run of comment markers could make PageLamp hang while it worked out the file type. Fixed; found by CodeQL.
 
 ## 0.1.2
 

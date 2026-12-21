@@ -252,3 +252,22 @@ def test_slide_bullets_do_not_skip_levels():
     deck.save(buf)
     md, _ = _pptx(buf.getvalue())
     assert "- the action plan\n  - prevention\n  - detection" in md
+
+
+def test_file_type_check_is_quick_on_hostile_comments():
+    """A crafted run of comment markers must not make the type check hang."""
+    import time
+
+    from pagelamp.formats import kind_of
+    body = b"<!--" + b"--><!--" * 280
+    start = time.perf_counter()
+    assert kind_of(body, "application/xml", "https://a.test/x") == "xml"
+    kind_of(body, "", "https://a.test/x")
+    assert time.perf_counter() - start < 1
+
+
+def test_comments_before_the_root_element_are_skipped():
+    from pagelamp.formats import kind_of
+    notes = b"<!-- one -->\n<!-- two\n - lines -->\n"
+    assert kind_of(b'<?xml version="1.0"?>' + notes + b"<rss></rss>", "text/xml", "https://a.test/x") == "feed"
+    assert kind_of(notes + b"<html></html>", "", "https://a.test/x") == "html"

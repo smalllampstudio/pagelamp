@@ -49,12 +49,12 @@ def kind_of(body: bytes, ctype: str, url: str) -> str:
     if ctype in ("text/html", "application/xhtml+xml"):
         return "html"
     if ctype in ("application/xml", "text/xml") or ext in (".xml", ".rss", ".atom"):
-        return "feed" if re.match(rb"(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)*<(rss|feed|rdf:RDF)\b", head, re.S) else "xml"
+        return "feed" if re.match(rb"(<\?xml[^>]*>\s*)?(<!--(?:(?!-->).)*-->\s*)*<(rss|feed|rdf:RDF)\b", head, re.S) else "xml"
     if ctype == "text/plain" or ctype.startswith("text/"):
         return _EXT.get(ext, "text") if ext in (".md", ".markdown", ".csv", ".tsv", ".json") else "text"
     if ext in _EXT:
         return _EXT[ext]
-    if re.match(rb"(<!--.*?-->\s*)*<(!doctype html|html|head|body)\b", head, re.I | re.S):
+    if re.match(rb"(<!--(?:(?!-->).)*-->\s*)*<(!doctype html|html|head|body)\b", head, re.I | re.S):
         return "html"
     if head[:1] in (b"{", b"["):
         return "json"
