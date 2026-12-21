@@ -421,6 +421,26 @@ Details and the script to reproduce it: [benchmarks/RESULTS.md](benchmarks/RESUL
 
 PageLamp is built on [trafilatura](https://github.com/adbar/trafilatura) (finding the article) and [Crawl4AI](https://github.com/unclecode/crawl4ai) (browser and HTML-to-Markdown). If you need large crawls, structured extraction or LLM-based filtering, use Crawl4AI directly.
 
+## Questions
+
+**Is there a free alternative to Firecrawl or Jina Reader?**
+PageLamp is one. It turns a URL into Markdown on your own machine, with no account, no API key and no monthly page count. It does not search the web or run a model, and it is not built for crawling millions of pages.
+
+**How do I let Claude Code, Cursor or Codex read web pages without an API key?**
+Add PageLamp as an MCP server: `claude mcp add pagelamp -- uvx pagelamp mcp`. Other clients are [above](#use-it-from-your-ai-assistant).
+
+**Can it convert a PDF, Word, PowerPoint or Excel file to Markdown?**
+Yes, from a link or from your disk: `pagelamp report.pdf slides.pptx`. EPUB, CSV, JSON and RSS feeds work the same way.
+
+**How do I make llms.txt for a documentation site?**
+`pagelamp site https://docs.example.com/` writes `llms.txt` and `llms-full.txt`.
+
+**Does it get past Cloudflare checks or CAPTCHAs?**
+No. It stops and tells you. See [What it will not do](#what-it-will-not-do).
+
+**Does it work on Windows?**
+It is tested on macOS and Linux. Windows is not tested yet; reports are welcome.
+
 ## Development
 
 ```bash
@@ -438,7 +458,7 @@ The tests serve their own pages from localhost; the only outside lookup is DNS f
 
 ## About
 
-PageLamp is made by **[Small Lamp Studio](https://github.com/smalllampstudio)**. It is free and will stay free. Bug reports and pull requests are welcome.
+PageLamp is made by **[Small Lamp Studio](https://smalllampstudio.com/)** ([GitHub](https://github.com/smalllampstudio)). It is free and will stay free. Bug reports and pull requests are welcome.
 
 ## License
 

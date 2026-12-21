@@ -4,15 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PageLamp: web pages, PDFs and Office files as Markdown, on your machine</title>
+<meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="description" content="Free, open-source command line tool and MCP server that reads web pages, PDFs and Office files as clean Markdown on your own machine. Respects robots.txt.">
 <link rel="canonical" href="https://smalllampstudio.github.io/pagelamp/">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
-<meta property="og:title" content="PageLamp">
-<meta property="og:description" content="Web pages, PDFs and Office files as clean Markdown, on your own machine.">
-<meta property="og:image" content="https://smalllampstudio.github.io/pagelamp/img/page.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PageLamp">
+<meta property="og:url" content="https://smalllampstudio.github.io/pagelamp/">
+<meta property="og:title" content="PageLamp: web pages, PDFs and Office files as Markdown">
+<meta property="og:description" content="Free, open-source CLI and MCP server. Reads pages on your own machine. No account, no API key, no page limit.">
+<meta property="og:image" content="https://smalllampstudio.github.io/pagelamp/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PageLamp turning a web page into Markdown in a terminal">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="text/plain" href="llms.txt" title="llms.txt">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"PageLamp","applicationCategory":"DeveloperApplication","operatingSystem":"macOS, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://www.apache.org/licenses/LICENSE-2.0","url":"https://smalllampstudio.github.io/pagelamp/","codeRepository":"https://github.com/smalllampstudio/pagelamp"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://smalllampstudio.com/#org","name":"Small Lamp Studio","url":"https://smalllampstudio.com/","sameAs":["https://github.com/smalllampstudio"]},{"@type":"WebSite","@id":"https://smalllampstudio.github.io/pagelamp/#site","url":"https://smalllampstudio.github.io/pagelamp/","name":"PageLamp","publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"SoftwareApplication","@id":"https://smalllampstudio.github.io/pagelamp/#app","name":"PageLamp","description":"Free, open-source command line tool and MCP server that reads web pages, PDFs and Office files as clean Markdown on your own machine.","url":"https://smalllampstudio.github.io/pagelamp/","applicationCategory":"DeveloperApplication","applicationSubCategory":"Web to Markdown converter","operatingSystem":"macOS, Linux","softwareVersion":"0.1.2","softwareRequirements":"Python 3.11 or later","downloadUrl":"https://pypi.org/project/pagelamp/","installUrl":"https://pypi.org/project/pagelamp/","codeRepository":"https://github.com/smalllampstudio/pagelamp","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://smalllampstudio.github.io/pagelamp/img/og.png","featureList":["Web pages to Markdown","PDF, Word, PowerPoint, Excel and EPUB to Markdown","MCP server for Claude, Cursor, Codex and other MCP clients","llms.txt and llms-full.txt for docs sites","Change tracking with diff","Local HTTP API","Follows robots.txt"],"author":{"@id":"https://smalllampstudio.com/#org"},"publisher":{"@id":"https://smalllampstudio.com/#org"},"sameAs":["https://github.com/smalllampstudio/pagelamp","https://pypi.org/project/pagelamp/","https://apify.com/smalllampstudio/pagelamp"]},{"@type":"FAQPage","@id":"https://smalllampstudio.github.io/pagelamp/#faq","mainEntity":[{"@type":"Question","name":"Is there a free alternative to Firecrawl or Jina Reader?","acceptedAnswer":{"@type":"Answer","text":"PageLamp is one. It turns a URL into Markdown on your own machine, with no account, no API key and no monthly page count. It does not search the web or run a model, and it is not built for crawling millions of pages. For reading the pages your assistant or script needs, it does the same job for free."}},{"@type":"Question","name":"How do I let Claude Code, Cursor or Codex read web pages without an API key?","acceptedAnswer":{"@type":"Answer","text":"Add PageLamp as an MCP server. In Claude Code run claude mcp add pagelamp -- uvx pagelamp mcp. Cursor, Gemini CLI and most other clients take {\"command\": \"uvx\", \"args\": [\"pagelamp\", \"mcp\"]}. The assistant then gets read_page, read_pages and list_site_pages, and the pages are fetched on your machine."}},{"@type":"Question","name":"Can it convert a PDF, Word, PowerPoint or Excel file to Markdown?","acceptedAnswer":{"@type":"Answer","text":"Yes, from a link or from your disk: pagelamp report.pdf slides.pptx. Headings, tables and slide notes are kept. EPUB, CSV, JSON and RSS feeds work the same way. Local files can be up to 25 MB."}},{"@type":"Question","name":"How do I make llms.txt for a documentation site?","acceptedAnswer":{"@type":"Answer","text":"Run pagelamp site https://docs.example.com/. It reads the pages of that docs section and writes llms.txt with a link list and llms-full.txt with the full text."}},{"@type":"Question","name":"Does it get past Cloudflare checks or CAPTCHAs?","acceptedAnswer":{"@type":"Answer","text":"No. When a site shows a CAPTCHA or a browser check, or answers 401, 403 or 429, PageLamp stops and says so. It has no CAPTCHA solving, fingerprint spoofing or proxy rotation, and they will not be added."}},{"@type":"Question","name":"Does it work on Windows?","acceptedAnswer":{"@type":"Answer","text":"PageLamp is tested on macOS and Linux with Python 3.11 or later. Windows is not tested yet. Reports from Windows users are welcome on GitHub."}},{"@type":"Question","name":"How is it different from Crawl4AI or trafilatura?","acceptedAnswer":{"@type":"Answer","text":"PageLamp is built on both. trafilatura finds the article and Crawl4AI drives the browser. PageLamp adds plain HTTP before the browser, Office and PDF reading, an MCP server, robots.txt and rate limits on by default, and one command for all of it. For large crawls or LLM-based extraction, use Crawl4AI directly."}}]}]}</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -24,6 +33,7 @@
       <a href="#formats">Formats</a>
       <a href="#assistants">MCP</a>
       <a href="#benchmark">Benchmark</a>
+      <a href="#faq">FAQ</a>
       <a href="https://github.com/smalllampstudio/pagelamp#readme">Docs</a>
       <a class="gh" href="https://github.com/smalllampstudio/pagelamp" aria-label="PageLamp on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
     </nav>
@@ -530,10 +540,25 @@ details see <span class="l">[match Statements]</span><span class="c">(https://do
     <p><a class="arrowless" href="https://apify.com/smalllampstudio/pagelamp">PageLamp on Apify</a></p>
   </div>
 </section>
+
+<section class="sect wrap" id="faq">
+  <div class="head">
+    <h2>Questions</h2>
+  </div>
+  <div class="faq">
+    <details><summary><h3>Is there a free alternative to Firecrawl or Jina Reader?</h3></summary><p>PageLamp is one. It turns a URL into Markdown on your own machine, with no account, no API key and no monthly page count. It does not search the web or run a model, and it is not built for crawling millions of pages. For reading the pages your assistant or script needs, it does the same job for free.</p></details>
+    <details><summary><h3>How do I let Claude Code, Cursor or Codex read web pages without an API key?</h3></summary><p>Add PageLamp as an MCP server. In Claude Code run <code>claude mcp add pagelamp -- uvx pagelamp mcp</code>. Cursor, Gemini CLI and most other clients take <code>{"command": "uvx", "args": ["pagelamp", "mcp"]}</code>. The assistant then gets <code>read_page</code>, <code>read_pages</code> and <code>list_site_pages</code>, and the pages are fetched on your machine.</p></details>
+    <details><summary><h3>Can it convert a PDF, Word, PowerPoint or Excel file to Markdown?</h3></summary><p>Yes, from a link or from your disk: <code>pagelamp report.pdf slides.pptx</code>. Headings, tables and slide notes are kept. EPUB, CSV, JSON and RSS feeds work the same way. Local files can be up to 25&nbsp;MB.</p></details>
+    <details><summary><h3>How do I make llms.txt for a documentation site?</h3></summary><p>Run <code>pagelamp site https://docs.example.com/</code>. It reads the pages of that docs section and writes <code>llms.txt</code> with a link list and <code>llms-full.txt</code> with the full text.</p></details>
+    <details><summary><h3>Does it get past Cloudflare checks or CAPTCHAs?</h3></summary><p>No. When a site shows a CAPTCHA or a browser check, or answers 401, 403 or 429, PageLamp stops and says so. It has no CAPTCHA solving, fingerprint spoofing or proxy rotation, and they will not be added.</p></details>
+    <details><summary><h3>Does it work on Windows?</h3></summary><p>PageLamp is tested on macOS and Linux with Python 3.11 or later. Windows is not tested yet. Reports from Windows users are welcome on GitHub.</p></details>
+    <details><summary><h3>How is it different from Crawl4AI or trafilatura?</h3></summary><p>PageLamp is built on both. trafilatura finds the article and Crawl4AI drives the browser. PageLamp adds plain HTTP before the browser, Office and PDF reading, an MCP server, robots.txt and rate limits on by default, and one command for all of it. For large crawls or LLM-based extraction, use Crawl4AI directly.</p></details>
+  </div>
+</section>
 </main>
 
 <footer class="foot wrap">
-  <span>© 2026 Small Lamp Studio</span>
+  <span>© 2026 <a href="https://smalllampstudio.com/">Small Lamp Studio</a></span>
   <nav aria-label="Elsewhere"><a href="https://github.com/smalllampstudio/pagelamp">GitHub</a><a href="https://pypi.org/project/pagelamp/">PyPI</a><a href="https://apify.com/smalllampstudio/pagelamp">Apify</a><a href="https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md">Changelog</a></nav>
 </footer>
 <script src="app.js" defer></script>

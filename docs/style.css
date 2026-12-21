@@ -222,3 +222,17 @@ h2 { font-size: clamp(1.5rem, 2.6vw, 2rem); line-height: 1.15; letter-spacing: -
 .split::before, .duo::before { margin-bottom: calc(var(--space-xxxl) - var(--space-xxl)); }
 @media (max-width: 60rem) { .split::before, .duo::before { margin-bottom: 0; } }
 .head .note { margin-top: var(--space-l); font-size: .9rem; }
+
+/* questions */
+.faq { max-width: 52rem; border-top: 1px solid var(--line-hairline); }
+.faq details { border-bottom: 1px solid var(--line-hairline); }
+.faq summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: var(--space-l);
+  padding: var(--space-m) 0; min-height: 3rem; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: ""; flex: none; width: .55rem; height: .55rem; margin-right: .2rem;
+  border-right: 2px solid var(--text-tertiary); border-bottom: 2px solid var(--text-tertiary); transform: translateY(-25%) rotate(45deg); transition: transform .15s; }
+.faq details[open] summary::after { transform: translateY(25%) rotate(-135deg); }
+.faq summary:hover h3 { color: var(--accent-text); }
+.faq h3 { margin: 0; font-size: 1.05rem; line-height: 1.4; font-weight: 600; letter-spacing: -.005em; }
+.faq p { margin: 0 0 var(--space-l); color: var(--text-secondary); max-width: 46rem; }
+@media (prefers-reduced-motion: reduce) { .faq summary::after { transition: none; } }

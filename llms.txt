@@ -15,4 +15,19 @@ It fetches with plain HTTP first and starts headless Chromium only for JavaScrip
 
 ## Links
 
-- Source: https://github.com/smalllampstudio/pagelamp
+- Project page: https://smalllampstudio.github.io/pagelamp/
+- Source and full docs: https://github.com/smalllampstudio/pagelamp
+- PyPI: https://pypi.org/project/pagelamp/
+- MCP Registry: io.github.smalllampstudio/pagelamp
+- Hosted version (Apify, paid per page): https://apify.com/smalllampstudio/pagelamp
+- Benchmark method: https://github.com/smalllampstudio/pagelamp/blob/main/benchmarks/RESULTS.md
+- Changelog: https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md
+
+## Common questions
+
+- Free alternative to Firecrawl or Jina Reader: PageLamp reads URLs into Markdown locally with no account, key or page limit. It does not search the web or run a model.
+- Claude Code / Cursor / Codex web reading without an API key: add PageLamp as an MCP server (commands above).
+- PDF, Word, PowerPoint, Excel, EPUB to Markdown: `pagelamp file.pdf` or a link to the file. Local files up to 25 MB.
+- llms.txt for a docs site: `pagelamp site https://docs.example.com/` writes llms.txt and llms-full.txt.
+- Cloudflare checks, CAPTCHAs: not bypassed. PageLamp stops and reports them.
+- Platforms: tested on macOS and Linux, Python 3.11+. Windows is not tested.
