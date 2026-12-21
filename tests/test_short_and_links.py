@@ -167,3 +167,14 @@ def test_what_counts_as_an_app_shell():
         assert short_page_kind(mount + js, "Loading") == "shell", mount
     assert short_page_kind("<div class=ad></div><p>Short.</p>" + js, "Short.") == "unsure"
     assert short_page_kind('<p>Hi</p><script type="application/ld+json">{}</script>', "Hi") == "complete"
+
+
+def test_short_page_check_is_quick_on_hostile_html():
+    import time
+
+    from pagelamp.core import short_page_kind
+    start = time.perf_counter()
+    for s in ("<div id=root>" + " " * 200_000, "<div id=root" * 30_000, ("<div id=root>" + " " * 300) * 600,
+              "<div " + "id=root " * 30_000, "<p>" * 80_000, "<script " * 60_000, "<div id" + " " * 200_000):
+        short_page_kind("<script src=a></script>" + s, "")
+    assert time.perf_counter() - start < 3

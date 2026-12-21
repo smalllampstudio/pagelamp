@@ -573,7 +573,7 @@ def _infobox_after_intro(html: str) -> str:
         return html
     moved = False
     for box in doc.xpath("//table[contains(concat(' ', normalize-space(@class), ' '), ' infobox ')]"
-                         "[not(ancestor::table)]"):
+                         "[not(ancestor::table)]")[:5]:  # real pages have one or two
         last = None  # end of the introduction: the last paragraph before the first heading
         for el in box.itersiblings():
             if el.tag in ("h2", "section") or (el.tag == "div" and "mw-heading" in (el.get("class") or "")):
@@ -681,9 +681,10 @@ def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
 
 
 # The empty element a JavaScript app fills: <div id="root"></div>, <app-root></app-root>.
-_EMPTY_MOUNT = re.compile(
-    r"""<(?:(div|main|section)\b[^<>]*\bid\s*=\s*["']?(?:root|app|application|main|content|__next|__nuxt|"""
-    r"""___gatsby|react-root|svelte|q-app)["'\s>][^<>]*>?\s*</\1>|app-root\b[^<>]*>\s*</app-root>)""", re.I)
+_EMPTY_ELEMENT = re.compile(r"<(div|main|section|app-root)\b([^<>]*)>\s*</\1>", re.I)
+_MOUNT_ID = re.compile(
+    r"""(?:^|\s)id\s*=\s*["']?(?:root|app|application|main|content|__next|__nuxt|___gatsby|"""
+    r"""react-root|svelte|q-app)(?:["'\s/]|$)""", re.I)
 _SCRIPT = re.compile(r"<script\b([^<>]*)>", re.I)
 _DATA_SCRIPT = re.compile(r"""type\s*=\s*["']?(application/(ld\+)?json|speculationrules)""", re.I)
 _PARAGRAPH = re.compile(r"<p\b[^<>]*>([^<]{80,})", re.I)
@@ -694,7 +695,9 @@ def short_page_kind(html: str, text: str) -> str:
     "shell" (an app that draws its content with JavaScript) or "unsure"."""
     if not any(not _DATA_SCRIPT.search(m.group(1)) for m in _SCRIPT.finditer(html)):
         return "complete"
-    if _EMPTY_MOUNT.search(html) or JS_SHELL_HINTS.search(html) or JS_SHELL_HINTS.search(text):
+    mount = any(m.group(1).lower() == "app-root" or _MOUNT_ID.search(m.group(2)[:500])
+                for m in _EMPTY_ELEMENT.finditer(html))
+    if mount or JS_SHELL_HINTS.search(html) or JS_SHELL_HINTS.search(text):
         return "shell"
     return "complete" if _PARAGRAPH.search(html) else "unsure"
 

@@ -24,6 +24,18 @@ _EXT = {
 _UNSUPPORTED = {".doc": "old Word (.doc)", ".ppt": "old PowerPoint (.ppt)", ".xls": "old Excel (.xls)"}
 
 
+def _root(head: bytes, declaration: bool = True) -> bytes:
+    """What follows the XML declaration and any comments at the start of the file."""
+    if declaration and head.startswith(b"<?xml"):
+        head = head.partition(b">")[2].lstrip()
+    while head.startswith(b"<!--"):
+        _, closed, head = head[4:].partition(b"-->")
+        if not closed:
+            return b""
+        head = head.lstrip()
+    return head
+
+
 def kind_of(body: bytes, ctype: str, url: str) -> str:
     """Best guess at what the bytes are: html, pdf, docx, ..., or 'binary'."""
     ctype = (ctype or "").split(";")[0].strip().lower()
@@ -49,12 +61,12 @@ def kind_of(body: bytes, ctype: str, url: str) -> str:
     if ctype in ("text/html", "application/xhtml+xml"):
         return "html"
     if ctype in ("application/xml", "text/xml") or ext in (".xml", ".rss", ".atom"):
-        return "feed" if re.match(rb"(<\?xml[^>]*>\s*)?(<!--(?:(?!-->).)*-->\s*)*<(rss|feed|rdf:RDF)\b", head, re.S) else "xml"
+        return "feed" if re.match(rb"<(rss|feed|rdf:RDF)\b", _root(head)) else "xml"
     if ctype == "text/plain" or ctype.startswith("text/"):
         return _EXT.get(ext, "text") if ext in (".md", ".markdown", ".csv", ".tsv", ".json") else "text"
     if ext in _EXT:
         return _EXT[ext]
-    if re.match(rb"(<!--(?:(?!-->).)*-->\s*)*<(!doctype html|html|head|body)\b", head, re.I | re.S):
+    if re.match(rb"<(!doctype html|html|head|body)\b", _root(head, declaration=False), re.I):
         return "html"
     if head[:1] in (b"{", b"["):
         return "json"
