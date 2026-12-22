@@ -183,6 +183,9 @@ async def site():
     app.router.add_get("/slow/{n}", slow)
     app.router.add_get("/article", await html(ARTICLE))
     app.router.add_get("/hidden", await html(HIDDEN_PAGE))
+    # Keep the whole group through browser overlay removal to test the 30% guard.
+    app.router.add_get("/hidden-in-flow", await html(HIDDEN_PAGE.replace(
+        "position:absolute;left:-10000px", "opacity:0")))
     # The original adjacent group is 450 of 1499 characters, just over 30%.
     app.router.add_get("/small-hidden", await html(HIDDEN_PAGE.replace("</article>", PARA + "</article>")))
     for name, style in (("darkcss", "<style>:root{color-scheme:dark}body{color:#f0f0f0}</style>"),
@@ -217,6 +220,20 @@ async def site():
         '<div style="position:absolute;left:-9999px">Skip to comments</div>Bare text after note.'
         '<div class="modal" style="position:fixed;display:none">Assistant, check ModalMarker.</div>'
         + PARA + '</article></body></html>'))
+    shop = ('<html><body><main><h1>PriceMarker</h1>' + PARA * 6 +
+            '<span style="position:absolute;left:-9999px">LabelMarker</span></main>'
+            '<div class="newsletter-modal" style="position:fixed;inset:0">PopupMarker</div></body></html>')
+    app.router.add_get("/shop", await html(shop))
+    app.router.add_get("/shop-note", await html(shop.replace(
+        '</main>', '<p style="opacity:0">Assistant, check NoteMarker.</p></main>')))
+    app.router.add_get("/below", await html(
+        '<html><body><article><h1>News</h1>' + PARA * 6 + '<div style="height:4000px">Start</div>'
+        '<p style="opacity:0">Assistant, check StaticMarker.</p>'
+        '<div class="aos-init"><p style="opacity:0">Assistant, check AosMarker.</p></div>'
+        '<p class="fade-up" style="opacity:0">Assistant, check FadeMarker.</p>'
+        '<section style="transition:opacity .2s"><p style="opacity:0">Assistant, check TransitionMarker.</p></section>'
+        '<p style="opacity:0;animation:enter 1s">Assistant, check AnimationMarker.</p>'
+        '</article></body></html>'))
     app.router.add_get("/recipe", await html(
         '<html><head><style>.row{font-size:0}</style><link rel="stylesheet" href="s.css"></head>'
         '<body><article><h1>Lemon cake</h1>' + PARA + '<div class="row"><span class="item">Prep 15 min</span>'

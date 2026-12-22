@@ -114,7 +114,9 @@ The exit code is 1 only when every page failed.
 
 By default, matching text in a table cell, link or code example keeps its place. If a passage appears hidden in HTML and matches an AI instruction pattern, PageLamp appends a copy at the end of the Markdown. A matching page description also stays in its field.
 
-Browser mode checks a separate snapshot before Chromium’s rendered page goes through overlay removal. By default, the check only appends copies and cleans invisible characters. A copy can include text from an overlay that no longer appears in the article.
+By default, browser mode checks a separate snapshot before the browser removes overlays. The check appends copies and cleans invisible characters. A copy can include text from an overlay that no longer appears in the article.
+
+With `--drop-hidden`, the browser removes overlays first. PageLamp then checks the remaining page. It counts only the matches it removes, so the count can be lower than the number of matches in a default read.
 
 A result with copies has a random id in the CLI header, the MCP reply and the JSON field `hidden.id`. HTTP reads also return it in `X-PageLamp-Hidden-Id`. Only a label whose id matches the header was written by PageLamp. A cached read keeps the same id. A result without copies has no id. In `llms-full.txt`, look for the copy id under each page’s source URL.
 

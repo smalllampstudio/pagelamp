@@ -21,6 +21,7 @@ import ssl
 import time
 import urllib.robotparser
 from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlsplit
 
@@ -181,6 +182,20 @@ class Want:
             raise ValueError("keep_hidden and drop_hidden cannot both be true")
 
 
+# Crawl4AI shares its hooks between concurrent reads. Only explicit removal
+# needs a measurement after the browser has removed overlays.
+_drop_snapshot: ContextVar[list[str] | None] = ContextVar("drop_snapshot", default=None)
+
+
+async def _capture_clean_page(page, **kwargs):
+    target = _drop_snapshot.get()
+    if target is not None:
+        try:
+            target.append(await page.evaluate("() => {" + VISIBILITY_JS + "}"))
+        except Exception:
+            pass  # The reader reports a skipped check and uses the original result.
+
+
 def _run_config(timeout: int, browser: bool, raw: bool = False,
                 base_url: str | None = None, want: Want | None = None) -> CrawlerRunConfig:
     want = want or Want(raw=raw)
@@ -190,7 +205,7 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
         extra["wait_for"] = "css:" + want.wait_for
     if want.selector:
         extra["css_selector"] = want.selector
-    if browser and not want.keep_hidden:
+    if browser and not want.keep_hidden and not want.drop_hidden:
         extra["js_code"] = VISIBILITY_JS
     return CrawlerRunConfig(
         cache_mode=CacheMode.BYPASS,
@@ -937,6 +952,7 @@ class Reader:
                         return await _guard_context(page, context, fake_ip_ok=fake_ok, **kw)
 
                     self._browser.crawler_strategy.set_hook("on_page_context_created", guard)
+                self._browser.crawler_strategy.set_hook("before_return_html", _capture_clean_page)
                 await self._browser.start()
                 if self._reaper is None or self._reaper.done():
                     self._reaper = asyncio.create_task(self._close_when_idle())
@@ -1180,21 +1196,29 @@ class Reader:
             self._busy += 1
             try:
                 crawler = await self._get_browser()
-                res = await crawler.arun(url, config=_run_config(timeout, browser=True, want=want))
+                cleaned = []
+                token = _drop_snapshot.set(cleaned if want.drop_hidden else None)
+                try:
+                    res = await crawler.arun(url, config=_run_config(timeout, browser=True, want=want))
+                finally:
+                    _drop_snapshot.reset(token)
                 html, found, notes = res.html or "", [], []
                 fixed = None
                 if res.success and html and not want.keep_hidden:
                     # Measurements are separate from the HTML Crawl4AI used for
                     # the article, selector, Markdown and links.
                     js = getattr(res, "js_execution_result", None) or {}
-                    results = js.get("results") or []
+                    results = cleaned if want.drop_hidden else js.get("results") or []
                     snapshot = results[0] if results else None
                     if not isinstance(snapshot, str):
                         notes.append(SKIPPED)
                     elif want.drop_hidden:
-                        html, fixed, found, notes = await asyncio.to_thread(
-                            _prepare_html, snapshot, raw or bool(want.selector),
-                            browser=True, selector=want.selector, drop_hidden=True)
+                        filtered, found = await asyncio.to_thread(
+                            drop_hidden_html, snapshot, browser=True, selector=want.selector,
+                            notes=notes, remove=True, protect_content=True)
+                        if found:
+                            html = filtered
+                            fixed = await asyncio.to_thread(_fix_code_lines, html)
                     else:
                         _, found = await asyncio.to_thread(
                             drop_hidden_html, snapshot, browser=True, selector=want.selector,

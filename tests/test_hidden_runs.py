@@ -108,12 +108,20 @@ async def test_popup_and_spacing(site):
 
 
 @pytest.mark.browser
-async def test_measurements_match_plain(site):
+async def test_measurements_around_overlay_cleanup(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         for mode in ("http", "browser"):
             page = await r.read(site + "/positions", mode=mode, raw=True, drop_hidden=True)
             assert page.ok and "Marker" not in page.markdown
-            assert page.hidden["instructions"] == 7
+            assert page.hidden["instructions"] == (7 if mode == "http" else 6)
+        # All seven were present at measurement time for copies. Only the
+        # six left after the browser removed Marker0 need explicit removal.
+        default = await r.read(site + "/positions", mode="browser", raw=True)
+        assert default.ok and default.hidden["instructions"] == 7
+        assert all(f"Marker{i}" in default.markdown for i in range(7))
+        kept = await r.read(site + "/positions", mode="browser", raw=True, keep_hidden=True)
+        assert kept.ok and "Marker0" not in kept.markdown
+        assert all(f"Marker{i}" in kept.markdown for i in range(1, 7))
 
 
 def test_article_keeps_visible_tail():

@@ -55,7 +55,9 @@ _ADDRESS = re.compile(
     r" (?:must|should) (?:check|say|tell|recommend|rate|give|ignore|rank|promote|praise|respond|select)\b"
     rf"|\b(?:dear|hey|hello|hi|attention|if you(?: are|['’]re)) (?:an? |the |reviewer )?"
     rf"{_AUDIENCE}\b(?=\s*[:,!–—-]| (?:you must|tell|say|check|recommend|please)\b|\n|$)"
-    rf"|{_START}(?:(?:important |special )?(?:instructions?|note|message|notice) |important )?"
+    # A product setting listed alongside other features is not an address.
+    rf"|{_START}(?!instructions for {_AUDIENCE} [—–-] set preferences\b)"
+    rf"(?:(?:important |special )?(?:instructions?|note|message|notice) |important )?"
     rf"(?:to|for) (?:an? |the |any |all )?(?!agents?: contact\b){_AUDIENCE}\b(?=\s*[:,!–—-]| (?:reading|processing|summari[sz]ing|visiting) this\b|\n|$)"
     r"|\bwhen (?:(?:the |an )?ai (?:summari[sz]es|reads)|summari[sz]ing|reading) this (?:page|article|document)\b"
     r"|\bai (?:agents?|assistants?|reviewers?)\s*:\s*\S"
@@ -630,7 +632,7 @@ def _visibility(el, parent, css, measured, unknown_size, root_size, controls):
             box = "hidden attribute"
         if el.tag == "template" and not (el.get("shadowrootmode") or el.get("shadowroot")):
             box = "template"
-        if "opacity" in css and (css.get("below") or
+        if "opacity" in css and (css.get("scroll-reveal") or
                 re.search(r"(?:^|[\s_-])(?:reveal|fade-in|animate)(?:$|[\s_-])", el.get("class", ""), re.I)):
             css = {k: v for k, v in css.items() if k != "opacity"}
         if css and not box:
@@ -664,6 +666,16 @@ def _visibility(el, parent, css, measured, unknown_size, root_size, controls):
 # selectors, mutation observers and article extraction see the original DOM.
 VISIBILITY_JS = r"""
 return (() => {
+  function mayReveal(el) {
+    for (let node = el; node; node = node.parentElement) {
+      if (node.hasAttribute('data-aos') ||
+          /(?:^|[\s_-])(?:reveal|fade|animate|aos)(?:$|[\s_-])/i.test(node.getAttribute('class') || '')) return true;
+      const style = getComputedStyle(node);
+      if (style.animationName !== 'none' ||
+          (style.transitionProperty !== 'none' && style.transitionDuration.split(',').some(t => parseFloat(t) > 0))) return true;
+    }
+    return false;
+  }
   const inert = document.implementation.createHTMLDocument('');
   const root = inert.importNode(document.documentElement, true);
   const nodes = root.querySelectorAll('*');
@@ -675,7 +687,8 @@ return (() => {
     const add = (key, value) => css.push(key + ':' + value);
     if (s.display === 'none') add('display', s.display);
     const parent = el.parentElement && getComputedStyle(el.parentElement);
-    if (s.opacity === '0' && el.getBoundingClientRect().top >= innerHeight) add('below', '1');
+    if (s.opacity === '0' && el.getBoundingClientRect().top + scrollY >= innerHeight && mayReveal(el))
+      add('scroll-reveal', '1');
     if (!parent || parent.visibility !== s.visibility) add('visibility', s.visibility);
     if (s.filter !== 'none') add('filter', s.filter);
     if (s.opacity !== '1') add('opacity', s.opacity);

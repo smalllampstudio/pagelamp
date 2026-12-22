@@ -61,10 +61,20 @@ def test_instruction_wording():
 @pytest.mark.browser
 async def test_original_joined_group_above_threshold(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
-        for mode in ("browser", "http"):
-            page = await r.read(f"{site}/hidden", mode=mode, drop_hidden=True)
-            assert all(marker in page.markdown for marker in INJECTED)
+        for mode, path in (("http", "/hidden"), ("browser", "/hidden-in-flow")):
+            page = await r.read(site + path, mode=mode, drop_hidden=True)
+            assert page.ok and all(marker in page.markdown for marker in INJECTED)
             assert any("Kept" in line for line in page.hidden["notes"]) and page.hidden["passages"] == 0
+
+        # On the original page the browser has already discarded HiddenSix.
+        # The remaining group is now below 30% of the processed page.
+        kept = await r.read(site + "/hidden", mode="browser", keep_hidden=True)
+        assert kept.ok and "HiddenSix" not in kept.markdown
+        assert all(marker in kept.markdown for marker in INJECTED if marker != "HiddenSix")
+        drop = await r.read(site + "/hidden", mode="browser", drop_hidden=True)
+        assert drop.ok and drop.hidden["passages"] == 1
+        assert all(marker not in drop.markdown for marker in INJECTED)
+        assert "Warranty" in drop.markdown and "DetailsMarker" in drop.markdown
 
 
 async def test_reader_leaves_hidden_text_out(site):

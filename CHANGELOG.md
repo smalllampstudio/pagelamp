@@ -11,6 +11,8 @@
 - A higher layer can still conceal text from view. Article extraction can miss a trailing block after a hidden passage.
 - PageLamp keeps matching page descriptions and appends quoted copies of matches. A responsive class that may reveal a section makes its display uncertain in a plain read.
 - The browser checks hidden text on a separate snapshot. The default read keeps the browser’s usual article and Markdown selection. Explicit browser mode opens Markdown links in Chromium.
+- In browser mode, `--drop-hidden` no longer brings back pop-ups or off-screen labels. The browser now flags matching transparent text below the first screen unless the page shows signs of a scroll animation.
+- A feature list describing how to set assistant preferences no longer triggers an instruction warning.
 - PageLamp closes unfinished code fences before file quotes. MCP keeps the hidden-text details when a requested piece starts past the end.
 - `--drop-hidden` counts page text in one pass on pages with many sibling elements.
 - Each copy quotes up to 300 characters. The section fits within 4,000 characters and reports omitted text and matches. MCP counts the characters quoted. Each page with copies in `llms-full.txt` includes its copy id.
