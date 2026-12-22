@@ -29,16 +29,17 @@ def test_cli_report_prints_the_address_without_reading_or_opening():
                           "--no-read", "--no-open"], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip().startswith(ISSUES)
-    assert "nothing is sent until you press Submit" in out.stderr
+    assert "Nothing is sent until you press Submit" in out.stderr
 
 
-async def test_failed_read_points_to_report(site):
+async def test_failed_read_of_a_local_page_does_not_suggest_a_public_report(site):
     import asyncio
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "pagelamp", "read", "--allow-private", f"{site}/forbidden",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     _, err = await asyncio.wait_for(proc.communicate(), 60)
-    assert "could not read" in err.decode() and "pagelamp report" in err.decode()
+    # A local test server stands in for a site; local addresses never get the public-issue hint.
+    assert "could not read" in err.decode() and "pagelamp report" not in err.decode()
 
 
 def test_tokens_in_the_address_stay_out_of_the_issue():
@@ -67,3 +68,30 @@ def test_cli_report_refuses_a_file_path():
     out = subprocess.run([sys.executable, "-m", "pagelamp", "report", "file:///tmp/x.html", "--no-open"],
                          capture_output=True, text=True, timeout=60)
     assert out.returncode == 2 and "only http" in out.stderr and "Traceback" not in out.stderr
+
+
+def test_local_addresses_are_refused():
+    from pagelamp.report import is_local_address, hint
+    for u in ("http://127.0.0.1:8765/a", "http://localhost/x", "http://192.168.1.4/", "http://[::1]/",
+              "http://printer.local/", "http://10.0.0.2/p"):
+        assert is_local_address(u), u
+        assert hint(u, "timed out") == ""
+    for u in ("https://example.com/", "https://8.8.8.8/"):
+        assert not is_local_address(u), u
+
+
+def test_report_on_local_address_exits_2():
+    out = subprocess.run([sys.executable, "-m", "pagelamp", "report", "http://127.0.0.1:9/x",
+                          "--no-read", "--no-open"], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 2
+    assert "local or private address" in out.stderr
+    assert out.stdout == ""
+
+
+def test_report_shows_body_and_no_open_wording():
+    out = subprocess.run([sys.executable, "-m", "pagelamp", "report", "https://example.com/a?token=1",
+                          "--no-read", "--no-open"], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0
+    assert "**Page:** https://example.com/a (query left out)" in out.stderr
+    assert "opened" not in out.stderr and "open this link" in out.stderr
+    assert "token" not in out.stderr

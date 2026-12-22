@@ -33,9 +33,22 @@ def public_url(url: str) -> str:
         return url.split("?", 1)[0].split("#", 1)[0]
 
 
+def is_local_address(url: str) -> bool:
+    """True for localhost and private or loopback IP literals (no DNS lookup)."""
+    import ipaddress
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal", ".lan")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified
+
+
 def hint(url: str, error: str) -> str:
     """What to say after a failed read, or "" when a report would not help."""
-    if not url.lower().startswith(("http://", "https://")) or any(c in (error or "") for c in _LOCAL_CAUSES):
+    if not url.lower().startswith(("http://", "https://")) or is_local_address(url) or any(c in (error or "") for c in _LOCAL_CAUSES):
         return ""
     return f"if this page should be readable, tell us: pagelamp report {shlex.quote(url)}"
 

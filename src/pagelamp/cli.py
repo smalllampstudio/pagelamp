@@ -129,6 +129,14 @@ async def _read(args) -> int:
                 print(f"pagelamp: {p.url}: {p.note}", file=sys.stderr)
             if args.show_hidden:
                 _print_hidden(p)
+            elif (p.hidden or {}).get("id") and (p.hidden or {}).get("action") != "removed":
+                n = p.hidden.get("passages", 0)
+                what = ("line(s) in this file match" if "lines" in p.hidden
+                        else "hidden passage(s) on this page match")
+                print(f"pagelamp: {p.url}: {n} {what} AI-instruction wording; copies are at the end"
+                      " under the PageLamp label. --show-hidden lists them"
+                      + ("" if "lines" in p.hidden else ", --drop-hidden leaves them out") + ".",
+                      file=sys.stderr)
             head = f"<!-- {p.url} · {p.mode} · {p.total_chars or p.chars} chars{_hidden_note(p)} -->\n"
             first = p.markdown.lstrip().split("\n", 1)[0]
             show_title = p.title and not first.startswith("# ")
@@ -159,6 +167,12 @@ async def _report(args) -> int:
     except ValueError as e:
         print(f"pagelamp: {args.url}: {e}", file=sys.stderr)
         return 2
+    from .report import is_local_address
+    if is_local_address(url):
+        print(f"pagelamp: {url} is a local or private address, so we could not open it to check. "
+              "Please describe the problem at https://github.com/smalllampstudio/pagelamp/issues/new "
+              "without the address.", file=sys.stderr)
+        return 2
     info = {}
     if not args.no_read:
         print(f"pagelamp: reading {url} once to see what happens ...", file=sys.stderr)
@@ -170,10 +184,16 @@ async def _report(args) -> int:
               + (f" ({page.mode}, {info['chars']} characters)" if page.ok else f": {page.error}"),
               file=sys.stderr)
     address = issue_url(url, mode=args.mode, **info)
-    print("pagelamp: this opens a new GitHub issue with the page address (without its ?query or "
-          "#part), the mode, the error and your PageLamp, Python and system versions, never the "
-          "page's text. Check it there: nothing is sent until you press Submit.", file=sys.stderr)
-    if args.no_open or not open_in_browser(address):
+    from urllib.parse import parse_qs, urlsplit
+    body = parse_qs(urlsplit(address).query).get("body", [""])[0]
+    print("pagelamp: the issue will hold only this (never the page's text):\n"
+          + "\n".join("  " + line for line in body.splitlines()), file=sys.stderr)
+    if not args.no_open and open_in_browser(address):
+        print("pagelamp: opened a new GitHub issue in your browser. Nothing is sent until you "
+              "press Submit there.", file=sys.stderr)
+    else:
+        print("pagelamp: open this link to file it. Nothing is sent until you press Submit:",
+              file=sys.stderr)
         print(address)
     return 0
 
