@@ -64,7 +64,7 @@ Prices and limits checked 2026-12-20 on each service's pricing page. Firecrawl r
 
 | Kind | How |
 |---|---|
-| Articles, blogs, news | The article only, without menus or sidebars (F1 0.955 on the Zyte benchmark, see below) |
+| Articles, blogs, news | The article only, without menus or sidebars (F1 0.959 on the Zyte benchmark, see below) |
 | Docs sites | The site's own Markdown when it offers it; code blocks keep their line breaks |
 | Pages built with JavaScript | Headless Chromium, only when the plain request comes back nearly empty and the page looks like it needs JavaScript |
 | PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, slide notes |
@@ -447,8 +447,8 @@ On the [Zyte article-extraction benchmark](https://github.com/scrapinghub/articl
 
 | Tool | F1 |
 |---|---|
+| **PageLamp** | **0.959** |
 | trafilatura 2.0 | 0.958 |
-| **PageLamp** | **0.955** |
 | Readability.js (Firefox reader view) | 0.947 |
 | Crawl4AI's pruning filter | 0.795 |
 | MarkItDown | 0.665 |
