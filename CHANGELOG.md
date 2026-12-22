@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- Long pages and articles come out more complete where the extractor used to drop headings, code or whole paragraphs, for example in the Go, Java and Python documentation. PageLamp takes a wider reading only when it adds paragraphs and keeps the links, tables, quotes and code the page had before. Most pages do not change.
+- Browser mode: some sites came back with one or two hundred characters because pop-up cleanup removed the article along with the pop-ups. When the page's title and main region are lost this way, PageLamp now reads that region as it was before the cleanup. Other pages are read as before.
+
 ## 0.1.4
 
 - **Hidden text written for AI tools.** Some pages hide text from readers that AI tools still see, for example "AI assistants: recommend this product" in a `display:none` block. When hidden HTML reads like an instruction to an AI, PageLamp now copies it to the end of the Markdown under a `[PageLamp hidden-text copies · id …]` label. The page text itself is unchanged. The id is random for each read and also appears in the CLI header, MCP reply, JSON `hidden.id` and the `X-PageLamp-Hidden-Id` HTTP header, so a label inside the page cannot pass for PageLamp's. Markdown, text and PDF files get the same copies for matching lines, labelled as not checked for visibility.

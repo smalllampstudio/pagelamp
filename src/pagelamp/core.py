@@ -20,7 +20,7 @@ import socket
 import ssl
 import time
 import urllib.robotparser
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlsplit
@@ -48,6 +48,7 @@ from .formats import convert, decode, kind_of  # noqa: E402
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
+from .rescue import lost_main, missing_blocks  # noqa: E402
 
 logging.getLogger("crawl4ai").setLevel(logging.ERROR)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -196,6 +197,15 @@ async def _capture_clean_page(page, **kwargs):
             pass  # The reader reports a skipped check and uses the original result.
 
 
+SHORT_AFTER_CLEANUP = 1500  # characters; longer browser results are never read again
+
+
+def _body_chars(page: Page) -> int:
+    """Length of the Markdown without the appended hidden-text copies."""
+    end = page.markdown.find(copy_label(page.hidden)) if (page.hidden or {}).get("id") else -1
+    return end if end >= 0 else len(page.markdown)
+
+
 def _run_config(timeout: int, browser: bool, raw: bool = False,
                 base_url: str | None = None, want: Want | None = None) -> CrawlerRunConfig:
     want = want or Want(raw=raw)
@@ -205,8 +215,8 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
         extra["wait_for"] = "css:" + want.wait_for
     if want.selector:
         extra["css_selector"] = want.selector
-    if browser and not want.keep_hidden and not want.drop_hidden:
-        extra["js_code"] = VISIBILITY_JS
+    if browser and (not raw or not (want.keep_hidden or want.drop_hidden)):
+        extra["js_code"] = VISIBILITY_JS  # also the page as it was before overlay cleanup
     return CrawlerRunConfig(
         cache_mode=CacheMode.BYPASS,
         markdown_generator=DefaultMarkdownGenerator(
@@ -630,11 +640,11 @@ def _infobox_after_intro(html: str) -> str:
     return lxml.html.tostring(doc, encoding="unicode") if moved else html
 
 
-def extract_main(html: str, url: str | None = None) -> str:
+def extract_main(html: str, url: str | None = None, wide: bool = False) -> str:
     """The page's main content as Markdown, found by trafilatura.
 
-    On the Zyte article-extraction benchmark this scores F1 0.955, against 0.795
-    for Crawl4AI's own pruning filter (see benchmarks/RESULTS.md).
+    The strict reading (the default) drops anything doubtful; the wide one keeps it.
+    fuller_reading() says which of the two is used. Scores are in benchmarks/RESULTS.md.
     """
     if not html.strip():
         return ""
@@ -643,12 +653,74 @@ def extract_main(html: str, url: str | None = None) -> str:
     html = _fix_code_lines(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html))))
     try:
         return trafilatura.extract(
-            html, url=url, output_format="markdown", favor_precision=True,
+            html, url=url, output_format="markdown", favor_precision=not wide, favor_recall=wide,
             include_links=True, include_tables=True, include_comments=False,
             include_images=False,
         ) or ""
     except Exception:
         return ""
+
+
+# Characters of paragraph text the wide reading must add before it replaces the strict one:
+# about one paragraph. Results hardly change between 100 and 600.
+ADDED_PARAGRAPHS = 300
+# Share of the strict reading's words that may be missing from the wide one. The two readings
+# can pick different parts of a page, and then the wide one is not simply longer.
+MISSING_WORDS = 0.02
+# Share of the strict reading's paragraphs that the wide one may join to other text.
+JOINED_PARAGRAPHS = 0.1
+_PARAGRAPH_LINE = 80
+_MARKUP = re.compile(r"(?<=\])\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}\)|<[^<>]{1,2000}>")
+_TARGETS = re.compile(r"\]\(<?((?:[^()\s]|\([^()\s]{0,500}\)){1,2000})")
+_FENCE = re.compile(r"[ \t]*(?:```|~~~)")
+
+
+def _words(md: str) -> list[str]:
+    return re.findall(r"\w+", _MARKUP.sub(" ", md).lower())
+
+
+def _loses_structure(strict: str, wide: str) -> bool:
+    """True when the wide reading drops a link, table row or quoted line of the strict one,
+    or leaves a code fence that Markdown readers cannot pair."""
+    if set(_TARGETS.findall(strict)) - set(_TARGETS.findall(wide)):
+        return True
+
+    def shape(md: str) -> tuple[int, int, int, int]:
+        lines = md.split("\n")
+        fences = sum(bool(_FENCE.match(line)) for line in lines)
+        return (sum(line.lstrip().startswith("|") for line in lines),
+                sum(line.lstrip().startswith(">") for line in lines),
+                fences % 2, sum("```" in line and not _FENCE.match(line) for line in lines))
+
+    rows, quotes, unpaired, glued = shape(strict)
+    wide_rows, wide_quotes, wide_unpaired, wide_glued = shape(wide)
+    return wide_rows < rows or wide_quotes < quotes or wide_unpaired > unpaired or wide_glued > glued
+
+
+def fuller_reading(strict: str, wide: str) -> str:
+    """The wide reading when it holds whole paragraphs that the strict one lost and also keeps
+    what the strict one has, in the same shape; otherwise the strict reading."""
+    paragraphs = [line for line in strict.split("\n") if len(line) >= _PARAGRAPH_LINE]
+    lines = {" ".join(_words(line)) for line in strict.split("\n")}
+    everything = " " + " ".join(_words(strict)) + " "
+    added = 0
+    for line in wide.split("\n"):
+        if len(line) >= _PARAGRAPH_LINE:
+            words = " ".join(_words(line))
+            if words not in lines and f" {words} " not in everything:
+                plain = len(_LINKS.sub(" ", line).strip())
+                if plain >= _PARAGRAPH_LINE:
+                    added += plain
+    if added <= ADDED_PARAGRAPHS or _loses_structure(strict, wide):
+        return strict
+    before = Counter(_words(strict))
+    missing = sum((before - Counter(_words(wide))).values())
+    if missing > MISSING_WORDS * sum(before.values()):
+        return strict
+    # A paragraph that is no longer a line of its own was joined to another one.
+    wide_lines = {" ".join(_words(line)) for line in wide.split("\n")}
+    joined = sum(" ".join(_words(line)) not in wide_lines for line in paragraphs)
+    return wide if joined <= JOINED_PARAGRAPHS * len(paragraphs) else strict
 
 
 _OG_TYPE = re.compile(
@@ -1031,6 +1103,8 @@ class Reader:
             article = extract_main(html, page_url)
             text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
                                   looks_like_article(html), long_document_share(html, article))
+            if text == article.strip():
+                text = fuller_reading(text, extract_main(html, page_url, wide=True).strip())
         text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
@@ -1204,10 +1278,11 @@ class Reader:
                     _drop_snapshot.reset(token)
                 html, found, notes = res.html or "", [], []
                 fixed = None
+                js = getattr(res, "js_execution_result", None) or {}
+                before = next((r for r in js.get("results") or [] if isinstance(r, str)), None)
                 if res.success and html and not want.keep_hidden:
                     # Measurements are separate from the HTML Crawl4AI used for
                     # the article, selector, Markdown and links.
-                    js = getattr(res, "js_execution_result", None) or {}
                     results = cleaned if want.drop_hidden else js.get("results") or []
                     snapshot = results[0] if results else None
                     if not isinstance(snapshot, str):
@@ -1236,8 +1311,11 @@ class Reader:
                     elif want.drop_hidden:
                         return Page(url=url, mode="browser", ok=False,
                                     error="could not convert filtered HTML to Markdown")
-                return await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
+                page = await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
                                                want.selector, found, want.keep_hidden, notes, want.drop_hidden)
+                if before and not raw and not want.selector and _body_chars(page) < SHORT_AFTER_CLEANUP:
+                    page = await self._restore_main(res, before, page, want, timeout)
+                return page
             except Exception as e:
                 if "Executable doesn't exist" in str(e) or "playwright install" in str(e):
                     msg = NO_BROWSER
@@ -1247,6 +1325,46 @@ class Reader:
             finally:
                 self._busy -= 1
                 self._last_browser_use = time.monotonic()
+
+    async def _restore_main(self, res, before: str, page: Page, want: Want, timeout: int) -> Page:
+        """Crawl4AI's overlay cleanup can take the article with it. When little text is left
+        and the page's main region was lost, read that region as it was before."""
+        if (res.status_code or 200) >= 400:
+            return page
+        try:
+            html = await asyncio.to_thread(lost_main, before, res.html or "")
+            if html is None:
+                return page
+            notes, found = [], []
+            if not want.keep_hidden:
+                _, found = await asyncio.to_thread(drop_hidden_html, before, browser=True, notes=notes,
+                                                   remove=want.drop_hidden, protect_content=want.drop_hidden)
+            if want.drop_hidden:
+                html, _ = await asyncio.to_thread(drop_hidden_html, html, browser=True, protect_content=True)
+            fixed = await asyncio.to_thread(_fix_code_lines, html)
+            again = await (await self._get_http()).arun(
+                "raw:" + fixed, config=_run_config(timeout, browser=False, base_url=res.url, want=want))
+            if not again.success:
+                return page
+            again.status_code = res.status_code
+            full = await asyncio.to_thread(self._to_page, again, "browser", False, res.url, html, None,
+                                           found, want.keep_hidden, notes, want.drop_hidden)
+            if not full.ok or _body_chars(full) <= _body_chars(page):
+                return page
+            short = page.markdown[:_body_chars(page)]
+            extra = await asyncio.to_thread(missing_blocks, short, full.markdown, before,
+                                            [f["passage"] for f in found] if want.drop_hidden else [])
+            full.links = await asyncio.to_thread(same_site_links, before, full.url)
+            for name in page_metadata("", full.url):  # a byline can sit outside the main region
+                setattr(full, name, getattr(full, name) or getattr(page, name))
+        except Exception:
+            return page  # the first result stands
+        if extra:
+            end = _body_chars(full)
+            parts = (full.markdown[:end], extra, full.markdown[end:])
+            full.markdown = "\n\n".join(part.strip() for part in parts if part.strip())
+            full.chars = len(full.markdown)
+        return full
 
     async def read(self, url: str, mode: str = "auto", raw: bool = False,
                    max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
