@@ -43,8 +43,8 @@ from crawl4ai import (  # noqa: E402
 from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
 
 from . import __version__  # noqa: E402
-from .formats import convert, decode, kind_of  # noqa: E402
-from .hidden import (VISIBILITY_JS, count_invisible, drop_hidden_html,  # noqa: E402
+from .formats import convert, decode, document_url, kind_of  # noqa: E402
+from .hidden import (MARKER, SKIPPED, VISIBILITY_JS, count_invisible, document_passages, drop_hidden_html,  # noqa: E402
                      strip_invisible, summary, looks_like_instruction, neutralize, render_passages)
 
 logging.getLogger("crawl4ai").setLevel(logging.ERROR)
@@ -498,7 +498,10 @@ def _prepare_html(html: str, keep_all: bool,
     found = None
     notes = []
     if not keep_hidden:
-        html, found = drop_hidden_html(html, browser=browser, notes=notes, selector=selector)
+        try:
+            html, found = drop_hidden_html(html, browser=browser, notes=notes, selector=selector)
+        except Exception:
+            found, notes = [], [SKIPPED]
     if not keep_all:
         html = drop_consent_banners(html)
     return html, _fix_code_lines(html), found, notes
@@ -846,7 +849,13 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
         nxt = start + end
         text = piece[:end].rstrip() + (f"\n\n[... cut at {max_chars} characters; {total - nxt} more. "
                                        f"Continue with start={nxt}, or --start {nxt} on the command line]")
-    return replace(page, markdown=text, chars=len(text), start=start, total_chars=total,
+    hidden = page.hidden
+    if hidden and hidden.get("action") == "marked" and hidden.get("passages"):
+        # Link removal can change the offset. Derive it from this view, not the cache.
+        offset = full.find(MARKER)
+        if offset >= 0:
+            hidden = dict(hidden, marked_start=offset)
+    return replace(page, hidden=hidden, markdown=text, chars=len(text), start=start, total_chars=total,
                    truncated=cut, next_start=nxt)
 
 
@@ -1013,24 +1022,36 @@ class Reader:
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
         hidden = None
-        if not keep_hidden:
-            description = meta.get("description", "")
-            if description and looks_like_instruction(description):
-                found = [*(found or []), {"how": "meta description", "text": description[:200],
-                                          "chars": len(description), "instruction": True,
-                                          "passage": description}]
-                meta["description"] = ""
-            else:
-                meta["description"] = neutralize(strip_invisible(description or "")[0])
-            text, left = strip_invisible(text)
-            text = render_passages(text, found, drop_hidden)
-            title, title_count = strip_invisible(title)
-            title = neutralize(title)
-            quoted_count = sum(strip_invisible(f["passage"])[1] for f in found or [])
-            hidden = summary(found or [], max(left + title_count, count_invisible(html)) + quoted_count)
-            hidden["action"] = "removed" if drop_hidden else "marked"
-            if notes:
-                hidden["notes"] = notes
+        if notes and SKIPPED in notes:
+            hidden = {"notes": notes}
+        elif not keep_hidden:
+            original = text, title, meta, found
+            try:
+                meta = meta.copy()
+                description = meta.get("description", "")
+                if description and looks_like_instruction(description):
+                    found = [*(found or []), {"how": "meta description", "text": description[:200],
+                                              "chars": len(description), "instruction": True,
+                                              "passage": description}]
+                    meta["description"] = ""
+                text, left = strip_invisible(text)
+                text = render_passages(text, found, drop_hidden)
+                title, title_count = strip_invisible(title)
+                title = neutralize(title)
+                for key, value in meta.items():
+                    if isinstance(value, str):
+                        meta[key] = neutralize(strip_invisible(value)[0])
+                quoted_count = sum(strip_invisible(f["passage"])[1] for f in found or [])
+                hidden = summary(found or [], max(left + title_count, count_invisible(html)) + quoted_count)
+                hidden["action"] = "removed" if drop_hidden else "marked"
+                if notes:
+                    hidden["notes"] = notes
+            except Exception:
+                text, title, meta, found = original
+                # DOM extraction already separated these passages. Restore them
+                # as plain text if rendering or reporting failed.
+                text = "\n\n".join([text, *(item["passage"] for item in found or [])]).strip()
+                hidden = {"notes": [SKIPPED]}
         links = same_site_links(html, page_url)
         return Page(
             links=links, **meta, hidden=hidden,
@@ -1275,12 +1296,15 @@ class Reader:
             page = await self._fetch_http(raw_url, want, timeout)
             if page.ok:
                 page.url = url
-                page.chars = page.total_chars = len(page.markdown)
+                await asyncio.to_thread(self._clean_document, page, want.keep_hidden, want.drop_hidden)
                 return page
-        if mode in ("auto", "http"):
+        if mode in ("auto", "http") or document_url(url):
             page = await self._fetch_http(url, want, timeout)
             if page.status is None:
                 page.status = error_status(page.error)
+            if mode == "browser" and page.mode == "http" and page.status == 200:
+                # A URL ending in a file extension can still serve an HTML page.
+                page = await self._fetch_browser(url, want, timeout)
             # Only a page that loaded but came back nearly empty (a JavaScript app)
             # is worth a browser. Errors, refusals and rate limits are not.
             # Crawl4AI labels a near-empty page "blocked (minimal_text)"; with a 200
@@ -1317,21 +1341,33 @@ class Reader:
                               "PageLamp does not get around these")
         if not page.ok and page.status in (401, 403):
             page.error = f"the site refused the request (HTTP {page.status})"
-        self._clean_document(page, want.keep_hidden)
+        await asyncio.to_thread(self._clean_document, page, want.keep_hidden, want.drop_hidden)
         return page
 
     @staticmethod
-    def _clean_document(page: Page, keep_hidden: bool) -> None:
+    def _clean_document(page: Page, keep_hidden: bool, drop_hidden: bool = False) -> None:
         """Apply the same final text pass to local and fetched documents."""
         if page.ok and page.hidden is None and not keep_hidden:
-            page.markdown, n = strip_invisible(page.markdown)
-            page.title, title_count = strip_invisible(page.title or "")
-            page.title = neutralize(page.title)
-            page.markdown = neutralize(page.markdown)
-            if n or title_count:
-                page.hidden = summary([], n + title_count)
-                if not page.markdown.strip():
+            try:
+                text, n = strip_invisible(page.markdown)
+                title, title_count = strip_invisible(page.title or "")
+                matching_title = title if title and looks_like_instruction(title) else ""
+                text, found = document_passages(text, matching_title)
+                if matching_title:
+                    title = ""
+                text = render_passages(text, found, drop_hidden)
+                title = neutralize(title)
+                if found or n or title_count:
+                    report = summary(found, n + title_count)
+                    if found:
+                        report["action"] = "removed" if drop_hidden else "marked"
+                        report["notes"] = ["visibility not checked for PDFs and plain files"]
+                    page.hidden = report
+                page.markdown, page.title = text, title
+                if not text.strip():
                     page.ok, page.error = False, "the document has no readable text"
+            except Exception:
+                page.hidden = {"notes": [SKIPPED]}
         page.chars = page.total_chars = len(page.markdown)
 
     async def screenshot(self, url: str, timeout: int = 30) -> tuple[bytes | None, str | None]:
@@ -1407,7 +1443,7 @@ class Reader:
             page.error = None if page.ok else "the file has no readable text"
         else:
             page = await asyncio.to_thread(file_page, label, data, kind)
-        self._clean_document(page, keep_hidden)
+        await asyncio.to_thread(self._clean_document, page, keep_hidden, drop_hidden)
         return _cut(page, start, max_chars)
 
     async def read_many(self, urls: list[str], **kw) -> list[Page]:  # noqa: D102

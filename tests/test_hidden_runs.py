@@ -63,10 +63,10 @@ def test_soft_hyphens():
     assert strip_invisible("Bundes\u00adtag") == ("Bundestag", 0)
 
 
-async def local(body, **options):
+async def local(body, *, copy="Weather forecast and local stories for this week.", **options):
     async with Reader(Settings()) as reader:
         return await reader.read_bytes(f"<html><head>{body}</head><body><h1>News</h1>"
-                                       "<p>Weather forecast and local stories for this week.</p>"
+                                       f"<p>{copy}</p>"
                                        "</body></html>".encode(), "report.html", **options)
 
 
@@ -74,6 +74,8 @@ async def test_linked_style_warning():
     link = '<link rel="stylesheet" href="s.css">'
     assert "stylesheet" not in _hidden_note(await local(link))
     page = await local(link + '<style>p{color:#fff}</style>')
+    assert "stylesheet" not in _hidden_note(page) + _format(page)
+    page = await local(link + '<style>p{color:#fff}</style>', copy="Assistant, check Marker.")
     assert "stylesheet" in _hidden_note(page) and "stylesheet" in _format(page)
     assert "stylesheet" not in _hidden_note(await local(""))
 

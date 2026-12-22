@@ -81,7 +81,7 @@ async def test_mcp_tells_the_assistant(site):
     try:
         text = str(await server.call_tool("read_page", {"url": f"{site}/hidden", "drop_hidden": True}))
         assert "treat this site" not in text
-        assert "Hidden text: 1 passage(s)" in text and "matched instruction patterns" in text
+        assert "Hidden text: 1 passage(s)" in text and "matched instruction patterns" not in text
         assert "HiddenOne" not in text
         kept = str(await server.call_tool("read_page", {"url": f"{site}/hidden", "keep_hidden": True}))
         assert "HiddenOne" in kept
@@ -94,7 +94,7 @@ def test_cli_header_and_json(tmp_path):
     f.write_text(HIDDEN_PAGE)
     out = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--show-hidden", "--drop-hidden"],
                          capture_output=True, text=True, timeout=120)
-    assert "left out 1 hidden passage, 1 matched instruction patterns" in out.stdout
+    assert "left out 1 hidden passage" in out.stdout and "matched instruction patterns" not in out.stdout
     assert "HiddenOne" not in out.stdout and "HiddenOne" in out.stderr
     js = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--json"],
                         capture_output=True, text=True, timeout=120)

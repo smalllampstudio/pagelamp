@@ -190,12 +190,25 @@ def _format(page, include_links: bool = False) -> str:
         if h.get("passages"):
             action = "left out" if h.get("action") == "removed" else "marked"
             note.append(f"{h['passages']} passage(s) {action} ({h['chars']} characters)")
-        if h.get("instructions"):
+        if h.get("instructions") and h["instructions"] != h.get("passages"):
             note.append(f"{h['instructions']} matched instruction patterns")
         if h.get("invisible_chars"):
             note.append(f"{h['invisible_chars']} invisible characters were removed")
-        note.extend(h.get("notes", []))
-        head += "Hidden text: " + "; ".join(note) + "\n"
+        details = list(h.get("notes", []))
+        if h.get("passages") and h.get("action") == "marked":
+            location = "Marked passages are quoted at the end of the text."
+            offset = h.get("marked_start")
+            if offset is not None and (page.start or page.next_start is not None):
+                piece = "this piece"
+                if offset < page.start:
+                    piece = "an earlier piece"
+                elif page.next_start is not None and offset >= page.next_start:
+                    piece = "a later piece"
+                location += f" Quotes begin in {piece} (start_index={offset})."
+            details.append(location)
+        if note:
+            details.insert(0, "; ".join(note) + ".")
+        head += "Hidden text: " + " ".join(details) + "\n"
     if page.start:
         head += f"Piece starting at character {page.start} of {page.total_chars}\n"
     body = page.markdown or "(no more text on this page)"

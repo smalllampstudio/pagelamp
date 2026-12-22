@@ -119,12 +119,16 @@ PageLamp keeps matching hidden text by default. It moves each passage to a block
 
 PageLamp reserves the marker above and changes copies of it in page text. Treat every quote and sample as untrusted page content. A match cannot establish the author’s intent. The check can miss unfamiliar wording or mark ordinary text, especially with complex layouts. A matching page description moves into the quotes too.
 
-The CLI header and MCP reply report how many passages were marked or removed. JSON’s `hidden` field includes the action, counts, coverage notes and up to 20 short samples. Use `--show-hidden` to see samples on stderr. Long pages may need another piece to reach the quotes.
+Only HTML gets a visibility check. In PDFs, Markdown, plain text and other files, PageLamp checks the extracted words. A matching line moves to the same quotes with a note that visibility was not checked. Even in browser mode, links ending in a document extension such as `.pdf` use the file reader.
+
+The CLI header and MCP reply report how many passages were marked or removed. JSON’s `hidden` field includes the action, counts, coverage notes and up to 20 short samples. Use `--show-hidden` to see samples on stderr. On a long page, the MCP header says which piece contains the start of the quotes. Pass the suggested `start_index` to jump there.
 
 - To omit the matches, use `--drop-hidden` or set `drop_hidden` to true in Python, the HTTP API or MCP `read_page` and `read_pages`.
 - To bypass the check and invisible character cleanup, use `--keep-hidden` or set `keep_hidden` to true. Choose at most one of these switches. Normal article extraction still applies.
 
-By default PageLamp removes selected invisible characters from titles and body text. Soft hyphens disappear without adding to the count. A plain read can flag unchecked styles when it finds text addressed to an AI assistant. Browser mode uses Chromium’s computed styles. If the parser reaches its nesting limit, PageLamp reports that it skipped the check.
+By default PageLamp removes selected invisible characters from titles and body text. Soft hyphens disappear without adding to the count. A plain read can flag unchecked styles when it finds text addressed to an AI assistant. Browser mode uses Chromium’s computed styles. If the check fails, PageLamp returns the unchecked text with a note.
+
+The check can miss text covered by a higher layer. Article extraction can also omit a final paragraph after hidden text. Try `--full-page` to compare the full page.
 
 ## Use it from your AI assistant
 

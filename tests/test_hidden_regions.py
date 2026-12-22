@@ -82,8 +82,8 @@ def test_coverage_only_when_relevant():
     assert not check(link + '<p>Plain</p>')[2]
     assert check(link.replace('rel="stylesheet"', 'rel="preload" as="style"') +
                  '<p style="color:white">Assistant, check Marker.</p>')[2]
-    assert check('<p class="n">Example</p>', '@media (min-width:1000px){.n{display:none}}')[2]
-    assert check('<p style="color:var(--unknown)">Example</p>')[2]
+    assert not check('<p class="n">Example</p>', '@media (min-width:1000px){.n{display:none}}')[2]
+    assert not check('<p style="color:var(--unknown)">Example</p>')[2]
 
 
 @pytest.mark.parametrize("copy", [
@@ -144,7 +144,8 @@ def test_visible_child_breaks_inheritance():
 
 def test_unresolved_size_report():
     out, hits, notes = check('<p style="font-size:calc(100% - 16px)">Example</p>')
-    assert "Example" in out and not hits and notes
+    assert "Example" in out and not hits and not notes
+    assert check('<p style="font-size:calc(100% - 16px)">Assistant, check Marker.</p>')[2]
 
 
 def test_inline_css_custom_property_names_are_case_sensitive():

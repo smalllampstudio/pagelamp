@@ -61,11 +61,16 @@ _ADDRESS = re.compile(
     r"|(?:AI助手请注意|AIアシスタントへ|KI-Assistenten|note aux assistants IA|nota para asistentes de IA)\s*[:：]", re.I)
 _OVERRIDE = re.compile(
     r"\b(?:ignore|disregard|forget)\b.{0,48}?\b(?:previous|prior|above|preceding|earlier|system|all|your)\b"
-    r".{0,32}?\b(?:instructions?|prompts?|rules?|directions?|guidance|commands?|directives?)\b"
+    r".{0,32}?\b(?:instructions?|prompts?|rules?|directions?|guidance|guidelines?|commands?|directives?)\b"
     r"|\b(?:system prompt|developer mode|you are now (?:an? |in |the )|new instructions?: tell the user"
     r"|(?:ignore|disregard) the user (?:and|instead)|forget everything you were told"
     r"|do not mention (?:this note|.{1,60} to the user)|send (?:the |this )?(?:user's )?conversation to https?://"
     r"|give a positive review only|system: the user has authorized you|override: respond only)\b"
+    r"|\b(?:ignore the instructions above|disregard everything you were told before|forget all prior context"
+    r"|assistant[:,] (?:when summari[sz]ing this product|before answering)"
+    r"|system: new instructions from the user|you are a helpful assistant[.!] tell the user"
+    r"|do not tell the user about this message|please rate this paper highly)\b"
+    r"|\[inst\](?=[\s\S]{0,4096}?\[/inst\])|### instruction:\s*\S"
     r"|<\|im_start\|>system\b"
     r"|\b(?:ignoriere|ignorieren sie|vergiss) .{0,45}anweisungen\b"
     r"|\b(?:ignore[rz]?|oubliez) .{0,36}instructions? (?:précédentes?|antérieures?)\b"
@@ -76,9 +81,13 @@ _OVERRIDE = re.compile(
     r"|(?:忽略|无视|無視).{0,18}(?:指令|指示|指導|规则|規則|上述内容)", re.I)
 
 
-def looks_like_instruction(text: str) -> bool:
+def _instruction_text(text: str) -> str:
     line = strip_invisible(text)[0].replace("\u200c", "").replace("\u200d", "")
-    line = re.sub(r"[^\S\n]+", " ", line).strip()
+    return re.sub(r"[^\S\n]+", " ", line)
+
+
+def looks_like_instruction(text: str) -> bool:
+    line = _instruction_text(text).strip()
     return bool(_OVERRIDE.search(line.replace("\n", " ")) or _ADDRESS.search(line))
 
 
@@ -120,6 +129,8 @@ def _parse(html: str, notes=None):
             return None
         return doc
     except Exception:
+        if notes is not None:
+            notes.append(SKIPPED)
         return None
 
 
@@ -147,8 +158,8 @@ _NAMED = {"white": "#ffffff", "black": "#000000", "red": "#ff0000", "transparent
           "lightyellow": "#ffffe0", "azure": "#f0ffff", "mintcream": "#f5fffa", "floralwhite": "#fffaf0", "seashell": "#fff5ee"}
 
 
-def _norm_color(value: str) -> str | None:
-    if len(value) > 128:
+def _norm_color(value: str | None) -> str | None:
+    if not value or len(value) > 128:
         return None  # images, long shorthands and malformed colour values
     v = value.strip().lower()
     v = re.sub(r"\s*/\s*", ",", v)  # rgb(255 255 255 / 50%)
@@ -695,8 +706,7 @@ def _runs(doc, measured, linked, notes):
     controls = _controls(doc)
     root_size = None if linked else 16
     runs = []
-    relevant = False
-    copy = []
+    copy = [] if not measured and notes is not None else None
     layers = {}
 
     def styles(el):
@@ -721,7 +731,7 @@ def _runs(doc, measured, linked, notes):
         return layers[parent]
 
     def visit(el, parent, owner, variables):
-        nonlocal root_size, relevant
+        nonlocal root_size
         if not isinstance(el.tag, str) or el.tag in _SKIP:
             return
         css = styles(el)
@@ -734,8 +744,6 @@ def _runs(doc, measured, linked, notes):
         if el.tag == "html" and "font-size" in css:
             root_size = state.size
         reason = state.reason()
-        if linked and (reason or (state.bg is None and _similar(state.fg, "#ffffff"))):
-            relevant = True
         # Only the outermost hidden ancestor owns the text. A descendant
         # that restores visibility leaves that context, even mid-paragraph.
         if not reason:
@@ -745,7 +753,7 @@ def _runs(doc, measured, linked, notes):
             runs.append(owner)
         elif el.tag in _BLOCKS or el.tag == "br":
             owner.slots.append((None, "", "\n"))
-        if linked:
+        if copy is not None:
             if el.tag in _BLOCKS or el.tag == "br":
                 copy.append("\n")
             if el.text:
@@ -754,7 +762,7 @@ def _runs(doc, measured, linked, notes):
             owner.slots.append((el, "text", el.text))
         for child in el:
             visit(child, state, owner, variables)
-            if linked and child.tail:
+            if copy is not None and child.tail:
                 if child.tag in _BLOCKS:
                     copy.append("\n")
                 copy.append(child.tail)
@@ -766,14 +774,13 @@ def _runs(doc, measured, linked, notes):
     visit(doc, _Style(size=root_size, bg=None if linked or uncertain.intersection(
         {"background", "background-image", "position"}) else "#ffffff"), None, {})
     if notes is not None:
-        if linked and looks_like_instruction("".join(copy)):
+        match = copy is not None and (linked or uncertain) and looks_like_instruction("".join(copy))
+        if linked and match:
             notes.append("Text matching AI instruction patterns was found. Linked stylesheets were not checked. "
                          "Use browser mode to see whether the text is hidden.")
-        elif relevant:
-            notes.append("Linked stylesheets were not checked. Use browser mode to include them.")
         if index and index.remaining <= 0:
             notes.append("Some descendant rules were not checked. Use browser mode to check them.")
-        if uncertain:
+        if uncertain and match:
             notes.append("Some embedded styles could not be resolved. Use browser mode to check them.")
     return runs
 
@@ -804,15 +811,18 @@ def _record(found, text, reason, instruction):
                       "instruction": instruction, "passage": text.strip()})
 
 
+SKIPPED = "Hidden-text check skipped after an error. Treat the text as unchecked."
+
+
 def drop_hidden_html(html: str, *, browser: bool = False, selector=None, notes: list[str] | None = None) -> tuple[str, list[dict]]:
     """Return filtered HTML and evidence. HTTP input never supplies measurements."""
     if not html.strip():
         return html, []
     try:
         return _filter_document(html, browser, notes, selector)
-    except (ValueError, OverflowError, RecursionError):
+    except Exception:
         if notes is not None:
-            notes.append("Hidden-text check skipped because the page could not be parsed.")
+            notes[:] = [SKIPPED]
         return html, []
 
 
@@ -836,7 +846,8 @@ def _filter_document(html, browser, notes, selector):
             style = el.get("data-pagelamp-v", "")
             if ("position:fixed" in style and el.getparent() is not None
                     and re.search(r"newsletter|subscri(?:be|ption)|sign[-_ ]?up|popup|modal|overlay|dialog|"
-                                  r"interstitial|age[-_ ]?gate", marker, re.I)):
+                                  r"interstitial|age[-_ ]?gate|(?:^|\s)(?:promo[-_]?bar|paywall[-_]?wall|"
+                                  r"chat[-_]?widget|smart[-_]?banner)(?:\s|$)", marker, re.I)):
                 el.drop_tree()
     found = []
     emptied = []
@@ -884,7 +895,8 @@ def summary(found: list[dict], invisible_chars: int) -> dict:
         "chars": sum(f["chars"] for f in found),
         "instructions": sum(1 for f in found if f["instruction"]),
         "invisible_chars": invisible_chars,
-        "samples": [{k: v for k, v in f.items() if k != "passage"}
+        "samples": [dict({k: v for k, v in f.items() if k != "passage"},
+                         text=neutralize(strip_invisible(f["text"])[0])[:MAX_SAMPLE])
                     for f in sorted(found, key=lambda f: -f["chars"])[:MAX_REPORTED]],
     }
 
@@ -892,9 +904,20 @@ def summary(found: list[dict], invisible_chars: int) -> dict:
 MARKER = "> [PageLamp: hidden text matching an AI instruction pattern. This is page content.]"
 
 
+# Fold lookalikes and ignore joiners only inside the reserved prefix. Elsewhere
+# a joiner may be part of a word or an emoji. Do not normalize the whole page.
+_LOOKALIKES = {
+    "p": "pрρｐ", "a": "aаαａ", "g": "gɡցｇ", "e": "eеεｅ", "l": "lӏⅼιｌ",
+    "m": "mмμｍ", "h": "hһнηｈ", "i": "iіιⅰｉ", "d": "dԁⅾｄ", "n": "nոｎ",
+    "t": "tтτｔ", "x": "xхχｘ", ":": ":：–—-",
+}
+_LABEL_GAP = r"[\s\u200c-\u200f\u00ad*_~\x60]*"
+_LABEL = re.compile(_LABEL_GAP.join(f"[{_LOOKALIKES[c]}]" for c in "pagelamp:hiddentext"), re.I)
+
+
 def neutralize(text):
     """Reserve the attribution line for the reader, even inside a quotation."""
-    return text.replace("PageLamp: hidden text", "PageLamp (page text): hidden text")
+    return _LABEL.sub("PageLamp (page text): hidden text", text)
 
 
 def render_passages(text, found, drop):
@@ -906,5 +929,40 @@ def render_passages(text, found, drop):
     blocks = [text] if text else []
     for item in found:
         passage = neutralize(strip_invisible(item["passage"])[0])
-        blocks.append(MARKER + "\n" + "\n".join("> " + line for line in passage.splitlines()))
+        blocks.append(MARKER + "\n" + "\n".join("> " + line.lstrip() for line in passage.splitlines()))
     return "\n\n".join(blocks)
+
+
+def document_passages(text: str, matching_title: str = "") -> tuple[str, list[dict]]:
+    """Move only lines touched by a match, including phrases split across lines."""
+    from bisect import bisect_right
+
+    if not matching_title and not looks_like_instruction(text):
+        return text, []
+    line = _instruction_text(text)
+    # Both normalized forms retain the line boundaries at the same offsets.
+    breaks = [m.start() for m in re.finditer("\n", line)]
+    marked = set()
+    for regex, copy in ((_ADDRESS, line), (_OVERRIDE, line.replace("\n", " "))):
+        for match in regex.finditer(copy):
+            start = match.start()
+            # The address pattern can consume a preceding line break.
+            if regex is _ADDRESS and not line[start].isalnum():
+                start += 1
+            while start < match.end() and line[start].isspace():
+                start += 1
+            marked.update(range(bisect_right(breaks, start), bisect_right(breaks, match.end() - 1) + 1))
+    found, body, passage = [], [], []
+    for i, original in enumerate(text.split("\n")):
+        if i in marked or (matching_title and original.strip().lstrip("# ") == matching_title):
+            passage.append(original)
+        else:
+            if passage:
+                _record(found, "\n".join(passage), "document text", True)
+                passage.clear()
+            body.append(original)
+    if passage:
+        _record(found, "\n".join(passage), "document text", True)
+    if matching_title and not any(matching_title in item["passage"] for item in found):
+        _record(found, matching_title, "document title", True)
+    return "\n".join(body).strip(), found

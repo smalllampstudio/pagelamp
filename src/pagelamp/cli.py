@@ -59,13 +59,16 @@ def _hidden_note(p: Page) -> str:
         n = h["passages"]
         verb = "left out" if h.get("action") == "removed" else "marked"
         bits.append(f"{verb} {n} hidden passage{'s' if n != 1 else ''}")
-        if h.get("instructions"):
+        if h.get("instructions") and h["instructions"] != n:
             k = h["instructions"]
             bits.append(f"{k} matched instruction patterns")
     if h.get("invisible_chars"):
         bits.append(f"{h['invisible_chars']} invisible characters")
-    bits.extend(h.get("notes", []))
-    return " · " + ", ".join(bits)
+    report = ", ".join(bits)
+    notes = " ".join(h.get("notes", []))
+    if report and notes:
+        report += ". "
+    return " · " + report + notes
 
 
 def _print_hidden(p: Page) -> None:
