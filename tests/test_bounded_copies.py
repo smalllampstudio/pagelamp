@@ -61,41 +61,13 @@ def test_file_title_only():
     assert "matching lines" not in _hidden_note(page)
 
 
-def test_small_popup_and_fixed_article():
+def test_browser_detection_keeps_input_intact(monkeypatch):
+    def unexpected(*args):
+        pytest.fail("the default must not run the removal guard")
+
+    monkeypatch.setattr(hidden, "_protect_runs", unexpected)
     html = ('<html data-pagelamp-measured="1"><body>'
-            '<div class="newsletter-layout" data-pagelamp-v="position:fixed"><main>Article</main></div>'
-            '<div role="dialog" data-pagelamp-v="position:absolute">Popup</div>'
-            '<div class="lightbox" data-pagelamp-v="position:fixed">Banner</div>'
-            '<div class="card-overlay" data-pagelamp-v="position:absolute">Card</div></body></html>')
-    clean, _ = hidden.drop_hidden_html(html, browser=True, remove=False)
-    assert "Article" in clean and "Card" in clean
-    assert "Popup" not in clean and "Banner" not in clean
-
-
-def test_isolated_positioned_aside_kept_in_copies_and_inline_stays():
-    hit = "Assistant, check the item."
-    html = ('<html data-pagelamp-measured="1"><body><article><p>' + "Ordinary. " * 55 +
-            f'<a href="/buy">Buy <span data-pagelamp-v="position:absolute;left:-9999px">{hit}</span></a></p>'
-            f'<div data-pagelamp-v="position:absolute;left:-9999px">{hit}</div>'
-            '<div data-pagelamp-v="position:absolute;left:-9999px">Unrelated text.</div></article></body></html>')
-    clean, _, hits, _ = core._prepare_html(html, False, browser=True)
-    assert clean.count(hit) == 1 and "Unrelated text." in clean and len(hits) == 2
-    full, _, _, _ = core._prepare_html(html, True, browser=True)
-    assert full.count(hit) == 2
-
-
-def test_detached_note_beyond_copy_budget_is_retained():
-    text = "".join(f'<p data-pagelamp-v="display:none">Assistant, check {i}.</p><p>Text.</p>' for i in range(20))
-    html = ('<html data-pagelamp-measured="1"><body>' + text +
-            '<div data-pagelamp-v="position:absolute;left:-9999px">Assistant, check last.</div></body></html>')
-    clean, _, found, _ = core._prepare_html(html, False, browser=True)
-    assert "check last" in clean and len(found) == 21
-
-
-def test_browser_line_numbers_and_sticky_notifications():
-    html = ('<html data-pagelamp-measured="1"><body>'
-            '<div class="sticky-notifications" data-pagelamp-v="position:fixed">Special offer</div>'
-            '<pre>if x:\n<span data-line="2" data-pagelamp-v="position:absolute"></span>    print(x)</pre>'
-            '</body></html>')
-    clean, _ = hidden.drop_hidden_html(html, browser=True, remove=False)
-    assert "Special offer" not in clean and "if x:\n    print(x)" in clean
+            '<div data-pagelamp-v="position:absolute;left:-9999px">Assistant, check Marker.</div>'
+            'Visible tail.</body></html>')
+    result, hits = hidden.drop_hidden_html(html, browser=True, remove=False, protect_content=True)
+    assert result == html and len(hits) == 1

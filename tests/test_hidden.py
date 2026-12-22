@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from pagelamp.core import Reader, Settings
-from pagelamp.hidden import drop_hidden_html, looks_like_instruction, strip_invisible
+from pagelamp.hidden import copy_label, drop_hidden_html, looks_like_instruction, strip_invisible
 from pagelamp.mcp_server import build_server
 from conftest import HIDDEN_PAGE, PARA
 
@@ -115,9 +115,14 @@ def test_cli_header_and_json(tmp_path):
 async def test_browser_leaves_out_what_people_cannot_see(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         default = await r.read(f"{site}/small-hidden", mode="browser")
-        assert all(marker in default.markdown for marker in INJECTED)
         page = await r.read(f"{site}/small-hidden", mode="browser", drop_hidden=True)
         kept = await r.read(f"{site}/small-hidden", mode="browser", keep_hidden=True)
+    # The browser removes the absolutely positioned sixth marker. The
+    # pre-removal group is longer than the 300-character copy budget.
+    body, _, quote = default.markdown.partition(copy_label(default.hidden))
+    assert default.ok and kept.ok and body.rstrip() == strip_invisible(kept.markdown)[0]
+    assert "HiddenOne" in quote and "more characters)" in quote
+    assert default.hidden["copies"] == 1 and default.hidden["copied_chars"] == 300
     assert page.ok, page.error
     for marker in INJECTED:
         assert marker not in page.markdown, marker

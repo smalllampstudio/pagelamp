@@ -43,7 +43,7 @@ from crawl4ai import (  # noqa: E402
 from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
 
 from . import __version__  # noqa: E402
-from .formats import convert, decode, document_url, kind_of  # noqa: E402
+from .formats import convert, decode, kind_of  # noqa: E402
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
@@ -188,8 +188,7 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
     extra = {"wait_until": "load", "delay_before_return_html": 2.0} if browser else {}
     if browser and want.wait_for:
         extra["wait_for"] = "css:" + want.wait_for
-    # Let Python see ancestor styles. Select only when converting the filtered HTML.
-    if want.selector and (not browser or want.keep_hidden):
+    if want.selector:
         extra["css_selector"] = want.selector
     if browser and not want.keep_hidden:
         extra["js_code"] = VISIBILITY_JS
@@ -202,9 +201,7 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
         # --full-page keeps menus, footers and sidebars
         excluded_tags=(["script", "style", "noscript"] if raw else
                        ["nav", "footer", "aside", "form", "script", "style", "noscript"]),
-        # Crawl4AI's overlay remover also discards positioned paragraphs
-        # before capture. Use our consent-banner pass after measurement.
-        remove_overlay_elements=not browser or want.keep_hidden,
+        remove_overlay_elements=True,
         page_timeout=timeout * 1000,
         base_url=base_url,  # links in HTML we fetched ourselves resolve against the page URL
         verbose=False,
@@ -500,7 +497,7 @@ def _prepare_html(html: str, keep_all: bool, keep_hidden: bool = False, *, brows
     if not keep_hidden:
         try:
             html, found = drop_hidden_html(html, browser=browser, notes=notes, selector=selector,
-                                           remove=drop_hidden, protect_content=True, article=browser and not keep_all)
+                                           remove=drop_hidden, protect_content=True)
         except Exception:
             found, notes = [], [SKIPPED]
     if not keep_all:
@@ -1020,8 +1017,6 @@ class Reader:
                                   looks_like_article(html), long_document_share(html, article))
         text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
-        if mode == "browser" and selector:
-            title = ""
         meta = page_metadata(html, page_url)
         hidden = None
         if notes and SKIPPED in notes:
@@ -1186,19 +1181,35 @@ class Reader:
             try:
                 crawler = await self._get_browser()
                 res = await crawler.arun(url, config=_run_config(timeout, browser=True, want=want))
-                html, found, notes = res.html or "", None, []
-                if res.success and html and (not want.keep_hidden or "<pre" in html):
-                    # Both Markdown and article extraction must see the same filtered
-                    # document. Reusing stale Markdown would restore omitted text.
-                    html, fixed, found, notes = await asyncio.to_thread(
-                        _prepare_html, html, raw or bool(want.selector) or want.keep_hidden,
-                        want.keep_hidden, browser=True, selector=want.selector, drop_hidden=want.drop_hidden)
+                html, found, notes = res.html or "", [], []
+                fixed = None
+                if res.success and html and not want.keep_hidden:
+                    # Measurements are separate from the HTML Crawl4AI used for
+                    # the article, selector, Markdown and links.
+                    js = getattr(res, "js_execution_result", None) or {}
+                    results = js.get("results") or []
+                    snapshot = results[0] if results else None
+                    if not isinstance(snapshot, str):
+                        notes.append(SKIPPED)
+                    elif want.drop_hidden:
+                        html, fixed, found, notes = await asyncio.to_thread(
+                            _prepare_html, snapshot, raw or bool(want.selector),
+                            browser=True, selector=want.selector, drop_hidden=True)
+                    else:
+                        _, found = await asyncio.to_thread(
+                            drop_hidden_html, snapshot, browser=True, selector=want.selector,
+                            notes=notes, remove=False)
+                if res.success and html and (fixed is not None or "<pre" in html):
+                    # As for an unchecked read, only code lines need a second
+                    # conversion unless removal explicitly changed the input.
+                    if fixed is None:
+                        fixed = await asyncio.to_thread(_fix_code_lines, html)
                     again = await (await self._get_http()).arun(
                         "raw:" + fixed,
                         config=_run_config(timeout, browser=False, base_url=res.url, want=want))
                     if again.success:
                         res.markdown = again.markdown
-                    elif not want.keep_hidden:
+                    elif want.drop_hidden:
                         return Page(url=url, mode="browser", ok=False,
                                     error="could not convert filtered HTML to Markdown")
                 return await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
@@ -1305,13 +1316,10 @@ class Reader:
                 page.url = url
                 await asyncio.to_thread(self._clean_document, page, want.keep_hidden, want.drop_hidden)
                 return page
-        if mode in ("auto", "http") or document_url(url):
+        if mode in ("auto", "http"):
             page = await self._fetch_http(url, want, timeout)
             if page.status is None:
                 page.status = error_status(page.error)
-            if mode == "browser" and page.mode == "http" and page.status == 200:
-                # A URL ending in a file extension can still serve an HTML page.
-                page = await self._fetch_browser(url, want, timeout)
             # Only a page that loaded but came back nearly empty (a JavaScript app)
             # is worth a browser. Errors, refusals and rate limits are not.
             # Crawl4AI labels a near-empty page "blocked (minimal_text)"; with a 200

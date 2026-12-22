@@ -36,13 +36,6 @@ def _root(head: bytes, declaration: bool = True) -> bytes:
     return head
 
 
-def document_url(url: str) -> bool:
-    """Use file converters for known document suffixes, even in browser mode."""
-    path = urlsplit(url).path.lower()
-    kind = _EXT.get(path[path.rfind("."):])
-    return bool(kind and kind != "html")
-
-
 def kind_of(body: bytes, ctype: str, url: str) -> str:
     """Best guess at what the bytes are: html, pdf, docx, ..., or 'binary'."""
     ctype = (ctype or "").split(";")[0].strip().lower()

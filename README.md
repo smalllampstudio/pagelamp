@@ -114,7 +114,7 @@ The exit code is 1 only when every page failed.
 
 By default, matching text in a table cell, link or code example keeps its place. If a passage appears hidden in HTML and matches an AI instruction pattern, PageLamp appends a copy at the end of the Markdown. A matching page description also stays in its field.
 
-In browser mode, off-screen text inside a link can appear in the article. A short instruction in a separate off-screen block can change which paragraphs the reader picks. When the entire instruction fits in the copies, the browser reader can move it there to preserve the article’s paragraph order. Use `--full-page` to see the block in context.
+Browser mode checks a separate snapshot before Chromium’s rendered page goes through overlay removal. By default, the check only appends copies and cleans invisible characters. A copy can include text from an overlay that no longer appears in the article.
 
 A result with copies has a random id in the CLI header, the MCP reply and the JSON field `hidden.id`. HTTP reads also return it in `X-PageLamp-Hidden-Id`. Only a label whose id matches the header was written by PageLamp. A cached read keeps the same id. A result without copies has no id. In `llms-full.txt`, look for the copy id under each page’s source URL.
 
@@ -122,11 +122,11 @@ For example, a page with id `3f9a1c2e824ab751` uses this label.
 
 > [PageLamp hidden-text copies · id 3f9a1c2e824ab751]
 
-Only HTML gets a visibility check. In PDFs, Markdown and other files, matching lines stay in place. PageLamp copies them under a separate label such as the one below. This applies to sites that return Markdown, too. Links ending in a document extension such as `.pdf` use the file reader even in browser mode.
+Only HTML gets a visibility check. In PDFs, Markdown and other files, matching lines stay in place. PageLamp copies them under a separate label such as the one below. This applies to sites that return Markdown, too. Use `auto` or `http` for document links. Explicit `browser` mode opens the URL in Chromium, including `.md` links. Chromium may download a PDF instead of displaying it.
 
 > [PageLamp file copies · id 614a2eba9d67a301]
 
-PageLamp quotes up to 20 matches. Each excerpt includes up to 300 characters of source text. A longer match ends with a count such as “(450 more characters)”. The whole section fits within 4,000 characters, including labels and Markdown escapes. A final line such as “and 5 more” counts matches left out. Names, commands and links in the source keep their spelling.
+PageLamp quotes up to 20 matches. Each excerpt includes up to 300 characters of source text. A longer match ends with a count such as “(450 more characters)”. The whole section fits within 4,000 characters, including labels and Markdown escapes. For files that end inside a fenced code block, PageLamp closes the block before the copies. A final line such as “and 5 more” counts matches left out. Names, commands and links in the source keep their spelling.
 
 - `--drop-hidden` omits small matching HTML passages and matching descriptions. If a group of adjacent hidden elements contains a heading, table, list or code, or accounts for more than 30% of the page text, PageLamp keeps the block and reports why. File text and file copies stay in place.
 - `--keep-hidden` bypasses the check and invisible character cleanup. Normal article extraction still applies. Use at most one switch. Python, HTTP and MCP use `drop_hidden` and `keep_hidden`.

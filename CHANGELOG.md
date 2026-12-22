@@ -3,14 +3,16 @@
 ## 0.1.4 (not released yet)
 
 - Fixed a browser read failure on pages with an empty background color. A failed check now leaves the text available with a note.
-- Browser reads remove fixed promo bars, chat widgets and app banners while keeping ordinary cards and prices. Style warnings now require a match in text that appears hidden.
+- Style warnings now require a match in text that appears hidden.
 - Markdown, PDF and other file reads keep matching lines in place and append copies under a separate file label. The CLI and MCP count matching lines and report that visibility was not checked.
 - Each result with copies has a random id in its header and copy labels. PageLamp leaves names in the original text alone. The result shows up to 20 copies and counts every match.
 - The removal check considers adjacent hidden elements together. Removing a hidden table row no longer leaves an empty row in the Markdown.
 - MCP gives the starting character for quotes on long pages. Copies escape Markdown structure and file copies preserve indentation.
 - A higher layer can still conceal text from view. Article extraction can miss a trailing block after a hidden passage.
 - PageLamp keeps matching page descriptions and appends quoted copies of matches. A responsive class that may reveal a section makes its display uncertain in a plain read.
-- Browser reads keep off-screen text inside links that earlier versions could omit. A short, separate off-screen instruction can appear only in the copies to preserve article formatting and paragraph order. Browser table selections omit the page title.
+- The browser checks hidden text on a separate snapshot. The default read keeps the browser’s usual article and Markdown selection. Explicit browser mode opens Markdown links in Chromium.
+- PageLamp closes unfinished code fences before file quotes. MCP keeps the hidden-text details when a requested piece starts past the end.
+- `--drop-hidden` counts page text in one pass on pages with many sibling elements.
 - Each copy quotes up to 300 characters. The section fits within 4,000 characters and reports omitted text and matches. MCP counts the characters quoted. Each page with copies in `llms-full.txt` includes its copy id.
 - Invisible characters in discarded navigation and footers no longer inflate the count. File titles and matching lines have separate counts.
 - File titles stay in the result. A keyword scan speeds up long ASCII files with few potential matches.

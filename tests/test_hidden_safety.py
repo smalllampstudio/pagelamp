@@ -19,12 +19,12 @@ def test_empty_browser_background():
 
 
 @pytest.mark.parametrize("name", ["promo-bar", "paywall-wall", "chat-widget", "smartbanner"])
-def test_only_recognized_fixed_popups(name):
+def test_visibility_check_does_not_remove_fixed_elements(name):
     result, _ = hidden.drop_hidden_html(measured(
         f'<div class="{name}" data-pagelamp-v="position:fixed">Popup</div>'
         f'<div class="{name}" data-pagelamp-v="position:absolute">Card</div>'
         '<div class="hero" data-pagelamp-v="position:fixed">Title</div>'), browser=True)
-    assert "Popup" not in result and "Card" in result and "Title" in result
+    assert "Popup" in result and "Card" in result and "Title" in result
 
 
 @pytest.mark.parametrize("module,func,file", [
@@ -97,9 +97,9 @@ def test_review_phrases(line):
     assert hidden.looks_like_instruction(line)
 
 
-async def test_browser_request_for_document(site):
+async def test_auto_request_for_document(site):
     async with core.Reader(core.Settings(allow_private_hosts=True, per_host_delay=0)) as reader:
-        page = await reader.read(site + "/doc.pdf", mode="browser")
+        page = await reader.read(site + "/doc.pdf", mode="auto")
     assert page.ok and page.mode == "pdf" and "PdfMarker" in page.markdown
 
 

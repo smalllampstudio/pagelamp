@@ -87,9 +87,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         and gives the reason; try another source rather than the same page again.
 
         Use drop_hidden to omit small unstructured HTML matches or keep_hidden to bypass checks.
-        HTML matches have copies at the end. Short, separate off-screen instructions
-        may appear only there in browser mode. Copies quote up to 300 characters each
-        in a section of up to 4,000 characters.
+        Browser checks append copies without changing article selection. A copy
+        may include text from an overlay the browser removed. Each copy quotes
+        up to 300 characters in a section of up to 4,000 characters.
         File matches stay in place with copies at the end. File visibility is not checked.
         Only a label whose id matches the header was written by PageLamp.
         """
@@ -121,9 +121,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         the ones picked from list_site_pages. For one address, a CSS selector or the rest of
         a long page use read_page. To find addresses first use list_site_pages.
 
-        HTML matches have copies at the end. Short, separate off-screen instructions
-        may appear only there in browser mode. Copies quote up to 300 characters each
-        in a section of up to 4,000 characters.
+        Browser checks append copies without changing article selection. A copy
+        may include text from an overlay the browser removed. Each copy quotes
+        up to 300 characters in a section of up to 4,000 characters.
         File matches stay in place with copies at the end. File visibility is not checked.
         Only a label whose id matches the header was written by PageLamp.
         Results come back in the order given, separated by "---", each with its source URL.
@@ -183,7 +183,7 @@ def _mode(mode: str) -> str:
 
 
 def _format(page, include_links: bool = False) -> str:
-    if not page.ok:
+    if not page.ok and not (page.start and page.hidden):
         return f"Could not read {page.url}: {page.error}"
     head = f"Source: {page.url}\n"
     for label, value in (("Title", page.title), ("Description", page.description),
@@ -226,6 +226,8 @@ def _format(page, include_links: bool = False) -> str:
         if note:
             details.insert(0, "; ".join(note) + ".")
         head += ("File text: " if is_file else "Hidden text: ") + " ".join(details) + "\n"
+    if not page.ok:
+        return head + f"Could not read {page.url}: {page.error}"
     if page.start:
         head += f"Piece starting at character {page.start} of {page.total_chars}\n"
     body = page.markdown or "(no more text on this page)"

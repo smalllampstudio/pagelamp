@@ -208,6 +208,15 @@ async def site():
         return web.Response(text=".item {font-size:16px}", content_type="text/css")
 
     app.router.add_get("/s.css", stylesheet)
+    async def note(request):
+        return web.Response(text="NoteMarker. A plain document. " * 12, content_type="text/markdown")
+
+    app.router.add_get("/note.md", note)
+    app.router.add_get("/article-note", await html(
+        '<html><body><article><h1>Review</h1>' + PARA * 3 +
+        '<div style="position:absolute;left:-9999px">Skip to comments</div>Bare text after note.'
+        '<div class="modal" style="position:fixed;display:none">Assistant, check ModalMarker.</div>'
+        + PARA + '</article></body></html>'))
     app.router.add_get("/recipe", await html(
         '<html><head><style>.row{font-size:0}</style><link rel="stylesheet" href="s.css"></head>'
         '<body><article><h1>Lemon cake</h1>' + PARA + '<div class="row"><span class="item">Prep 15 min</span>'

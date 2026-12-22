@@ -127,7 +127,7 @@ def test_positioned_content():
         position = "fixed" if name in {"interstitial", "age-gate"} else "absolute"
         html += f'<div data-pagelamp-v="position:{position}" class="{name}">{name}</div>'
     out, _ = drop_hidden_html(html + "</body></html>", browser=True)
-    assert "interstitial" not in out and "age-gate" not in out
+    assert "interstitial" in out and "age-gate" in out
     assert all(name in out for name in ("card-overlay", "modal-open-wrapper", "subscription-badge"))
 
 
