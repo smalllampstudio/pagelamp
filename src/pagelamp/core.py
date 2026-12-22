@@ -48,6 +48,7 @@ from .formats import convert, decode, kind_of  # noqa: E402
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
+from .rescue import lost_main, missing_blocks  # noqa: E402
 
 logging.getLogger("crawl4ai").setLevel(logging.ERROR)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -196,6 +197,15 @@ async def _capture_clean_page(page, **kwargs):
             pass  # The reader reports a skipped check and uses the original result.
 
 
+SHORT_AFTER_CLEANUP = 1500  # characters; longer browser results are never read again
+
+
+def _body_chars(page: Page) -> int:
+    """Length of the Markdown without the appended hidden-text copies."""
+    end = page.markdown.find(copy_label(page.hidden)) if (page.hidden or {}).get("id") else -1
+    return end if end >= 0 else len(page.markdown)
+
+
 def _run_config(timeout: int, browser: bool, raw: bool = False,
                 base_url: str | None = None, want: Want | None = None) -> CrawlerRunConfig:
     want = want or Want(raw=raw)
@@ -205,8 +215,8 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
         extra["wait_for"] = "css:" + want.wait_for
     if want.selector:
         extra["css_selector"] = want.selector
-    if browser and not want.keep_hidden and not want.drop_hidden:
-        extra["js_code"] = VISIBILITY_JS
+    if browser and (not raw or not (want.keep_hidden or want.drop_hidden)):
+        extra["js_code"] = VISIBILITY_JS  # also the page as it was before overlay cleanup
     return CrawlerRunConfig(
         cache_mode=CacheMode.BYPASS,
         markdown_generator=DefaultMarkdownGenerator(
@@ -1237,10 +1247,11 @@ class Reader:
                     _drop_snapshot.reset(token)
                 html, found, notes = res.html or "", [], []
                 fixed = None
+                js = getattr(res, "js_execution_result", None) or {}
+                before = next((r for r in js.get("results") or [] if isinstance(r, str)), None)
                 if res.success and html and not want.keep_hidden:
                     # Measurements are separate from the HTML Crawl4AI used for
                     # the article, selector, Markdown and links.
-                    js = getattr(res, "js_execution_result", None) or {}
                     results = cleaned if want.drop_hidden else js.get("results") or []
                     snapshot = results[0] if results else None
                     if not isinstance(snapshot, str):
@@ -1269,8 +1280,11 @@ class Reader:
                     elif want.drop_hidden:
                         return Page(url=url, mode="browser", ok=False,
                                     error="could not convert filtered HTML to Markdown")
-                return await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
+                page = await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
                                                want.selector, found, want.keep_hidden, notes, want.drop_hidden)
+                if before and not raw and not want.selector and _body_chars(page) < SHORT_AFTER_CLEANUP:
+                    page = await self._restore_main(res, before, page, want, timeout)
+                return page
             except Exception as e:
                 if "Executable doesn't exist" in str(e) or "playwright install" in str(e):
                     msg = NO_BROWSER
@@ -1280,6 +1294,46 @@ class Reader:
             finally:
                 self._busy -= 1
                 self._last_browser_use = time.monotonic()
+
+    async def _restore_main(self, res, before: str, page: Page, want: Want, timeout: int) -> Page:
+        """Crawl4AI's overlay cleanup can take the article with it. When little text is left
+        and the page's main region was lost, read that region as it was before."""
+        if (res.status_code or 200) >= 400:
+            return page
+        try:
+            html = await asyncio.to_thread(lost_main, before, res.html or "")
+            if html is None:
+                return page
+            notes, found = [], []
+            if not want.keep_hidden:
+                _, found = await asyncio.to_thread(drop_hidden_html, before, browser=True, notes=notes,
+                                                   remove=want.drop_hidden, protect_content=want.drop_hidden)
+            if want.drop_hidden:
+                html, _ = await asyncio.to_thread(drop_hidden_html, html, browser=True, protect_content=True)
+            fixed = await asyncio.to_thread(_fix_code_lines, html)
+            again = await (await self._get_http()).arun(
+                "raw:" + fixed, config=_run_config(timeout, browser=False, base_url=res.url, want=want))
+            if not again.success:
+                return page
+            again.status_code = res.status_code
+            full = await asyncio.to_thread(self._to_page, again, "browser", False, res.url, html, None,
+                                           found, want.keep_hidden, notes, want.drop_hidden)
+            if not full.ok or _body_chars(full) <= _body_chars(page):
+                return page
+            short = page.markdown[:_body_chars(page)]
+            extra = await asyncio.to_thread(missing_blocks, short, full.markdown, before,
+                                            [f["passage"] for f in found] if want.drop_hidden else [])
+            full.links = await asyncio.to_thread(same_site_links, before, full.url)
+            for name in page_metadata("", full.url):  # a byline can sit outside the main region
+                setattr(full, name, getattr(full, name) or getattr(page, name))
+        except Exception:
+            return page  # the first result stands
+        if extra:
+            end = _body_chars(full)
+            parts = (full.markdown[:end], extra, full.markdown[end:])
+            full.markdown = "\n\n".join(part.strip() for part in parts if part.strip())
+            full.chars = len(full.markdown)
+        return full
 
     async def read(self, url: str, mode: str = "auto", raw: bool = False,
                    max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
