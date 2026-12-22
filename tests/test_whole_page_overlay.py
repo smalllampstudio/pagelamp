@@ -27,12 +27,16 @@ PLAIN = ('<html><head><title>Short</title></head><body>'
 
 @pytest.fixture
 async def pages():
+    def page(body, status=200):
+        async def handler(_request):
+            return web.Response(text=body, status=status, content_type="text/html")
+        return handler
+
     app = web.Application()
-    for path, body in (("/app", APP), ("/short", PLAIN), ("/price", PRICE), ("/gone", APP)):
-        async def handler(request, body=body):
-            return web.Response(text=body, content_type="text/html",
-                                status=404 if request.path == "/gone" else 200)
-        app.router.add_get(path, handler)
+    app.router.add_get("/app", page(APP))
+    app.router.add_get("/short", page(PLAIN))
+    app.router.add_get("/price", page(PRICE))
+    app.router.add_get("/gone", page(APP, status=404))
     server = TestServer(app)
     await server.start_server()
     yield str(server.make_url("")).rstrip("/")
