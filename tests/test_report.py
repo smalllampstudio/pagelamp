@@ -73,7 +73,8 @@ def test_cli_report_refuses_a_file_path():
 def test_local_addresses_are_refused():
     from pagelamp.report import is_local_address, hint
     for u in ("http://127.0.0.1:8765/a", "http://localhost/x", "http://192.168.1.4/", "http://[::1]/",
-              "http://printer.local/", "http://10.0.0.2/p"):
+              "http://printer.local/", "http://10.0.0.2/p", "http://intranet/x", "http://nas.home.arpa/",
+              "http://100.100.1.2/"):
         assert is_local_address(u), u
         assert hint(u, "timed out") == ""
     for u in ("https://example.com/", "https://8.8.8.8/"):

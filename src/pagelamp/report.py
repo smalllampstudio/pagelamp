@@ -15,7 +15,7 @@ MAX_URL = 7000  # GitHub refuses much longer addresses
 
 
 # Failures on the user's side: a report would not help.
-_LOCAL_CAUSES = ("pagelamp setup", "private network", "could not find the host", "no such file",
+_LOCAL_CAUSES = ("pagelamp setup", "private network", "could not find the host", "could not find the site", "no such file",
                  "could not open the file")
 
 
@@ -37,13 +37,17 @@ def is_local_address(url: str) -> bool:
     """True for localhost and private or loopback IP literals (no DNS lookup)."""
     import ipaddress
     host = (urlsplit(url).hostname or "").lower().rstrip(".")
-    if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal", ".lan")):
+    if host in ("localhost",) or host.endswith((".localhost", ".local", ".internal", ".lan",
+                                                  ".home.arpa", ".home", ".corp")):
         return True
+    if host and "." not in host and ":" not in host and not host.isdigit():
+        return True  # a single-label intranet name
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified
+    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified
+            or ip in ipaddress.ip_network("100.64.0.0/10"))
 
 
 def hint(url: str, error: str) -> str:
