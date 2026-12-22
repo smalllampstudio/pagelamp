@@ -8,7 +8,7 @@ PageLamp again on 2026-12-22 with 0.1.5.
 | Tool | F1 | Precision | Recall | Notes |
 |---|---|---|---|---|
 | Zyte AutoExtract (paid API) | 0.970 | 0.984 | 0.956 | from the benchmark repo |
-| **PageLamp 0.1.5** | **0.959** | 0.943 | 0.975 | `benchmarks/run.py` (0.1.4: 0.955) |
+| **PageLamp 0.1.5** | **0.958** | 0.945 | 0.972 | `benchmarks/run.py` (0.1.4: 0.955) |
 | trafilatura 2.0 | 0.958 | 0.938 | 0.978 | from the benchmark repo |
 | Diffbot (paid API) | 0.951 | 0.958 | 0.944 | from the benchmark repo |
 | Readability.js (Firefox reader view) | 0.947 | 0.914 | 0.982 | from the benchmark repo |
@@ -34,7 +34,7 @@ F1 over words on saved pages with a human-made answer, 0.1.4 against 0.1.5:
 | [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) test pages, by Murrough Foley (CC BY 4.0) | 505 | 0.845 | 0.851 |
 
 0.1.5 changes few pages: 38 of the 805. The difference there is within chance (95% range -0.002 to
-0.004). It uses trafilatura's wider reading only when that adds whole paragraphs and keeps at least
-98% of the words of the strict one. WCXB by page type: `benchmarks/run_types.py`.
+0.004). It uses trafilatura's wider reading only when that adds whole paragraphs, keeps at least 98% of the
+words of the strict one, and keeps its links, table rows, quotes, paragraph breaks and code fences. WCXB by page type: `benchmarks/run_types.py`.
 A bolder set of rules scored higher on such sets, but on real pages it dropped links, prices
 and forum posts that 0.1.4 kept, so it was not used.

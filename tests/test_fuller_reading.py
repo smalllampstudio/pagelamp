@@ -49,3 +49,30 @@ async def test_reader_uses_the_wide_reading_only_where_the_extract_was_chosen(si
         assert "Reply from Fay." in page.markdown and calls == ["strict", "wide"]
         await r.read(f"{site}/article", mode="http", raw=True)
     assert calls == ["strict", "wide"]
+
+
+P = [f"Paragraph {i} tells how the lock keeper wrote down the height of the water on day {i} of the year." for i in range(9)]
+MORE = [f"Section {i} was dropped before: it explains which gates open first when boat {i} comes up the river." for i in range(6)]
+
+
+def test_wide_reading_is_used_when_the_shape_stays():
+    strict = "\n\n".join(P)
+    wide = "\n\n".join(P[:4] + MORE + P[4:])
+    assert fuller_reading(strict, wide) == wide
+
+
+def test_strict_reading_stays_when_the_wide_one_loses_structure():
+    more = "\n\n".join(MORE)
+    text = "\n\n".join(P)
+    # A link, a table row, a quote, or the start of a code block on a line of its own.
+    for strict, wide in ((f"{text}\n\n[gate](/a)", f"{text}\n\ngate"),
+                         (f"{text}\n\n| a | b |\n|---|---|\n| 1 | 2 |", f"{text}\n\na b 1 2"),
+                         (f"{text}\n\n> said Ada", f"{text}\n\nsaid Ada"),
+                         (f"{text}\n\n```\nopen()\n```", f"{text} ```\nopen()\n```")):
+        assert fuller_reading(strict, f"{wide}\n\n{more}") == strict
+
+
+def test_strict_reading_stays_when_paragraphs_run_together():
+    assert fuller_reading("\n\n".join(P), " ".join(P) + "\n\n" + "\n\n".join(MORE)) == "\n\n".join(P)
+    # One long line made of kept paragraphs adds nothing.
+    assert fuller_reading("\n\n".join(P), "\n\n".join(P) + "\n\n" + " ".join(P[:5])) == "\n\n".join(P)

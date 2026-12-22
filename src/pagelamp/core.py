@@ -667,29 +667,60 @@ ADDED_PARAGRAPHS = 300
 # Share of the strict reading's words that may be missing from the wide one. The two readings
 # can pick different parts of a page, and then the wide one is not simply longer.
 MISSING_WORDS = 0.02
+# Share of the strict reading's paragraphs that the wide one may join to other text.
+JOINED_PARAGRAPHS = 0.1
 _PARAGRAPH_LINE = 80
-_MARKUP = re.compile(r"(?<=\])\([^)\n]{0,2000}\)|<[^<>]{1,2000}>")
+_MARKUP = re.compile(r"(?<=\])\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}\)|<[^<>]{1,2000}>")
+_TARGETS = re.compile(r"\]\(<?((?:[^()\s]|\([^()\s]{0,500}\)){1,2000})")
+_FENCE = re.compile(r"[ \t]*(?:```|~~~)")
 
 
 def _words(md: str) -> list[str]:
     return re.findall(r"\w+", _MARKUP.sub(" ", md).lower())
 
 
+def _loses_structure(strict: str, wide: str) -> bool:
+    """True when the wide reading drops a link, table row or quoted line of the strict one,
+    or leaves a code fence that Markdown readers cannot pair."""
+    if set(_TARGETS.findall(strict)) - set(_TARGETS.findall(wide)):
+        return True
+
+    def shape(md: str) -> tuple[int, int, int, int]:
+        lines = md.split("\n")
+        fences = sum(bool(_FENCE.match(line)) for line in lines)
+        return (sum(line.lstrip().startswith("|") for line in lines),
+                sum(line.lstrip().startswith(">") for line in lines),
+                fences % 2, sum("```" in line and not _FENCE.match(line) for line in lines))
+
+    rows, quotes, unpaired, glued = shape(strict)
+    wide_rows, wide_quotes, wide_unpaired, wide_glued = shape(wide)
+    return wide_rows < rows or wide_quotes < quotes or wide_unpaired > unpaired or wide_glued > glued
+
+
 def fuller_reading(strict: str, wide: str) -> str:
     """The wide reading when it holds whole paragraphs that the strict one lost and also keeps
-    what the strict one has; otherwise the strict reading."""
-    have = {" ".join(_words(line)) for line in strict.split("\n")}
+    what the strict one has, in the same shape; otherwise the strict reading."""
+    paragraphs = [line for line in strict.split("\n") if len(line) >= _PARAGRAPH_LINE]
+    lines = {" ".join(_words(line)) for line in strict.split("\n")}
+    everything = " " + " ".join(_words(strict)) + " "
     added = 0
     for line in wide.split("\n"):
-        if len(line) >= _PARAGRAPH_LINE and " ".join(_words(line)) not in have:
-            plain = len(_LINKS.sub(" ", line).strip())
-            if plain >= _PARAGRAPH_LINE:
-                added += plain
-    if added <= ADDED_PARAGRAPHS:
+        if len(line) >= _PARAGRAPH_LINE:
+            words = " ".join(_words(line))
+            if words not in lines and f" {words} " not in everything:
+                plain = len(_LINKS.sub(" ", line).strip())
+                if plain >= _PARAGRAPH_LINE:
+                    added += plain
+    if added <= ADDED_PARAGRAPHS or _loses_structure(strict, wide):
         return strict
     before = Counter(_words(strict))
     missing = sum((before - Counter(_words(wide))).values())
-    return wide if missing <= MISSING_WORDS * sum(before.values()) else strict
+    if missing > MISSING_WORDS * sum(before.values()):
+        return strict
+    # A paragraph that is no longer a line of its own was joined to another one.
+    wide_lines = {" ".join(_words(line)) for line in wide.split("\n")}
+    joined = sum(" ".join(_words(line)) not in wide_lines for line in paragraphs)
+    return wide if joined <= JOINED_PARAGRAPHS * len(paragraphs) else strict
 
 
 _OG_TYPE = re.compile(
