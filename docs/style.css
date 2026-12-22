@@ -148,9 +148,9 @@ h2 { font-size: clamp(1.5rem, 2.6vw, 2rem); line-height: 1.15; letter-spacing: -
 .url { flex: 1; background: var(--bg-base); border-radius: var(--radius-small); padding: .15rem .6rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file { font-family: var(--mono); color: var(--text-primary); }
 .size { margin-left: auto; font-variant-numeric: tabular-nums; }
-.browser img { display: block; width: 100%; height: 34rem; object-fit: cover; object-position: top left; background: #fff; }
+.browser img { display: block; width: 100%; height: 34rem; object-fit: cover; object-position: top left; background: var(--bg-surface); color: var(--text-secondary); }
 .md pre { margin: 0; padding: var(--space-m) var(--space-l); height: 34rem; overflow: auto; font-size: .78rem; line-height: 1.6;
-  white-space: pre-wrap; word-break: break-word; background: var(--bg-base); }
+  white-space: pre-wrap; word-break: break-word; background: var(--bg-base); scrollbar-width: thin; scrollbar-color: var(--line-hairline) transparent; }
 .md .c { color: var(--text-tertiary); }
 .md .h { color: var(--text-primary); font-weight: 700; }
 .md .l { color: var(--accent-text); }
