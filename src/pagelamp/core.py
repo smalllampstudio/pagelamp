@@ -20,7 +20,7 @@ import socket
 import ssl
 import time
 import urllib.robotparser
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from urllib.parse import urlsplit
@@ -630,11 +630,11 @@ def _infobox_after_intro(html: str) -> str:
     return lxml.html.tostring(doc, encoding="unicode") if moved else html
 
 
-def extract_main(html: str, url: str | None = None) -> str:
+def extract_main(html: str, url: str | None = None, wide: bool = False) -> str:
     """The page's main content as Markdown, found by trafilatura.
 
-    On the Zyte article-extraction benchmark this scores F1 0.955, against 0.795
-    for Crawl4AI's own pruning filter (see benchmarks/RESULTS.md).
+    The strict reading (the default) drops anything doubtful; the wide one keeps it.
+    fuller_reading() says which of the two is used. Scores are in benchmarks/RESULTS.md.
     """
     if not html.strip():
         return ""
@@ -643,12 +643,43 @@ def extract_main(html: str, url: str | None = None) -> str:
     html = _fix_code_lines(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html))))
     try:
         return trafilatura.extract(
-            html, url=url, output_format="markdown", favor_precision=True,
+            html, url=url, output_format="markdown", favor_precision=not wide, favor_recall=wide,
             include_links=True, include_tables=True, include_comments=False,
             include_images=False,
         ) or ""
     except Exception:
         return ""
+
+
+# Characters of paragraph text the wide reading must add before it replaces the strict one:
+# about one paragraph. Results hardly change between 100 and 600.
+ADDED_PARAGRAPHS = 300
+# Share of the strict reading's words that may be missing from the wide one. The two readings
+# can pick different parts of a page, and then the wide one is not simply longer.
+MISSING_WORDS = 0.02
+_PARAGRAPH_LINE = 80
+_MARKUP = re.compile(r"(?<=\])\([^)\n]{0,2000}\)|<[^<>]{1,2000}>")
+
+
+def _words(md: str) -> list[str]:
+    return re.findall(r"\w+", _MARKUP.sub(" ", md).lower())
+
+
+def fuller_reading(strict: str, wide: str) -> str:
+    """The wide reading when it holds whole paragraphs that the strict one lost and also keeps
+    what the strict one has; otherwise the strict reading."""
+    have = {" ".join(_words(line)) for line in strict.split("\n")}
+    added = 0
+    for line in wide.split("\n"):
+        if len(line) >= _PARAGRAPH_LINE and " ".join(_words(line)) not in have:
+            plain = len(_LINKS.sub(" ", line).strip())
+            if plain >= _PARAGRAPH_LINE:
+                added += plain
+    if added <= ADDED_PARAGRAPHS:
+        return strict
+    before = Counter(_words(strict))
+    missing = sum((before - Counter(_words(wide))).values())
+    return wide if missing <= MISSING_WORDS * sum(before.values()) else strict
 
 
 _OG_TYPE = re.compile(
@@ -1031,6 +1062,8 @@ class Reader:
             article = extract_main(html, page_url)
             text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
                                   looks_like_article(html), long_document_share(html, article))
+            if text == article.strip():
+                text = fuller_reading(text, extract_main(html, page_url, wide=True).strip())
         text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
