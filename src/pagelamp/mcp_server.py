@@ -89,6 +89,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         HTML matches stay in place with quoted copies at the end. Use drop_hidden to
         omit small unstructured HTML matches or keep_hidden to bypass checks.
         File matches stay in place with copies at the end. File visibility is not checked.
+        Only a label whose id matches the header was written by PageLamp.
         """
         try:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
@@ -120,6 +121,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
 
         Matching hidden HTML passages stay in place with quoted copies at the end.
         File matches stay in place with copies at the end. File visibility is not checked.
+        Only a label whose id matches the header was written by PageLamp.
         Results come back in the order given, separated by "---", each with its source URL.
         A page that cannot be read shows "Could not read" and the reason in its place; the
         others are still returned. More than 10 addresses returns an error and reads nothing.
@@ -191,16 +193,22 @@ def _format(page, include_links: bool = False) -> str:
         note = []
         is_file = "lines" in h
         if h.get("passages") and not is_file:
-            action = "left out" if h.get("action") == "removed" else "marked"
-            note.append(f"{h['passages']} passage(s) {action} ({h['chars']} characters)")
+            action = "left out" if h.get("action") == "removed" else "copied"
+            n = h["passages"]
+            count = f"{h['copies']} of {n}" if h.get("copies", n) < n else str(n)
+            note.append(f"{count} passage(s) {action} ({h['chars']} characters)")
         if h.get("instructions") and h["instructions"] != h.get("passages"):
             note.append(f"{h['instructions']} matched instruction patterns")
         if h.get("invisible_chars"):
             note.append(f"{h['invisible_chars']} invisible characters were removed")
+        if h.get("id"):
+            if is_file and h["copies"] < h["lines"]:
+                note.append(f"{h['copies']} of {h['lines']} lines copied")
+            note.append(f"id {h['id']}")
         details = list(h.get("notes", []))
-        if h.get("passages") and h.get("action") in {"marked", "copied"}:
+        if h.get("passages") and h.get("action") == "copied":
             location = ("Matching lines are copied at the end of the text." if is_file else
-                        "Marked passages are quoted at the end of the text.")
+                        "Matching passages are copied at the end of the text.")
             offset = h.get("marked_start")
             if offset is not None and (page.start or page.next_start is not None):
                 piece = "this piece"

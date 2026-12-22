@@ -95,12 +95,14 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         status = _status_for(page)
+        cid = (page.hidden or {}).get("id")
+        headers = {"X-PageLamp-Hidden-Id": cid} if cid else {}
         if fmt in ("md", "markdown"):
             if not page.ok:
                 return web.Response(text=page.error or "could not read the page", status=status,
                                     content_type="text/plain")
-            return web.Response(text=page.markdown, status=status, content_type="text/markdown")
-        return web.json_response(page.to_dict(), status=status,
+            return web.Response(text=page.markdown, status=status, content_type="text/markdown", headers=headers)
+        return web.json_response(page.to_dict(), status=status, headers=headers,
                                  dumps=lambda o: json.dumps(o, ensure_ascii=False))
 
     async def health(_request):

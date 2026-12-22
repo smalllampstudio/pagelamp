@@ -5,11 +5,12 @@
 - Fixed a browser read failure on pages with an empty background color. A failed check now leaves the text available with a note.
 - Browser reads remove fixed promo bars, chat widgets and app banners while keeping ordinary cards and prices. Style warnings now require a match in text that appears hidden.
 - Markdown, PDF and other file reads keep matching lines in place and append copies under a separate file label. The CLI and MCP count matching lines and report that visibility was not checked.
-- PageLamp marks its name at the start of lines and bracketed labels, including links and common lookalikes. It preserves ideographic variants in names and counts invisible characters in page descriptions.
+- Each result with copies has a random id in its header and copy labels. PageLamp leaves names in the original text alone. The result shows up to 20 copies and counts every match.
+- The removal check considers adjacent hidden elements together. Removing a hidden table row no longer leaves an empty row in the Markdown.
 - MCP gives the starting character for quotes on long pages. Copies escape Markdown structure and file copies preserve indentation.
 - A higher layer can still conceal text from view. Article extraction can miss a trailing block after a hidden passage.
 - HTML matches and page descriptions stay in place by default. PageLamp appends quoted copies. A responsive class that may reveal a section makes its display uncertain in a plain read.
-- File titles stay in the result. A keyword scan speeds up long ASCII files with no potential matches.
+- File titles stay in the result. A keyword scan speeds up long ASCII files with few potential matches.
 - Use `--drop-hidden` to omit small HTML matches or `--keep-hidden` to bypass checks. Removal preserves blocks containing headings, tables, code or lists and sections over 30% of the page text. Python, HTTP and both MCP reading tools accept `drop_hidden` and `keep_hidden`. Use `--show-hidden` to inspect samples.
 - The check keeps ordinary product specifications and small icon labels. It cleans selected invisible characters in titles and body text. Soft hyphens no longer add to the count.
 - Plain reads reuse CSS matches across siblings.

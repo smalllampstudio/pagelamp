@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .core import Reader
+from .hidden import copy_label
 
 
 @dataclass
@@ -43,7 +44,12 @@ async def check(reader: Reader, urls: list[str], store: Path, *, context: int = 
         if not page.ok:
             results.append(Change(url, "failed", error=page.error))
             continue
-        new = _normal(page.markdown)
+        # Exclude the per-read id from comparison, preserving source labels.
+        text = page.markdown
+        if page.hidden and page.hidden.get("id"):
+            label = copy_label(page.hidden)
+            text = text.replace(label, label.replace(page.hidden["id"], "<id>"))
+        new = _normal(text)
         path = store / f"{_key(url)}.md"
         if not path.exists():
             status, diff = "new", ""

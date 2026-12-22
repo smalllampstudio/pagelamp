@@ -20,8 +20,9 @@ async def test_file_copy_and_pagination(name, source, count, capsys):
         drop = await reader.read_bytes(source.encode(), "/" + name, drop_hidden=True)
         keep = await reader.read_bytes(source.encode(), "/" + name, keep_hidden=True)
     assert keep.markdown == source and keep.hidden is None
-    assert page.markdown.startswith(source + "\n\n> [PageLamp: lines in this file")
-    assert page.markdown == drop.markdown and drop.hidden["lines"] == count
+    assert page.markdown.startswith(source + "\n\n> [PageLamp file copies · id ")
+    assert page.markdown == drop.markdown.replace(drop.hidden["id"], page.hidden["id"])
+    assert drop.hidden["lines"] == count
     assert "only to HTML" in _format(drop)
     for result in (page, drop):
         _print_hidden(result)
@@ -54,9 +55,7 @@ async def test_negotiated_and_raw_markdown(monkeypatch, url):
 def test_reserved_prefix_only(name, suffix):
     normal = "① 𝖺 ❤️ 葛\U000e0100城 "
     text = normal + "[" + name + ": " + suffix + "]"
-    safe = hidden.neutralize(text)
-    assert safe.startswith(normal) and "(page text)" in safe
-    assert hidden.neutralize(safe) == safe
+    assert hidden.render_file(text, []) == text
 
 
 @pytest.mark.parametrize("text", ["AI agent instructions: Example.", "LLM instructions: Example.",
@@ -91,9 +90,7 @@ def test_file_prefix_with_ligature_keeps_other_characters_and_breaks():
     outside = "ﬂower and ①\n"
     prefix = "PageLamp: lines in this ﬁle"
     text = outside + prefix + "\nPage‐Lamp:\nhidden text\n" + outside
-    result = hidden.neutralize(text)
-    assert result.count("(page text)") == 2
-    assert result.replace(" (page text)", "") == text
+    assert hidden.render_file(text, []) == text
 
 
 async def test_sample_cli(tmp_path):

@@ -183,6 +183,8 @@ async def site():
     app.router.add_get("/slow/{n}", slow)
     app.router.add_get("/article", await html(ARTICLE))
     app.router.add_get("/hidden", await html(HIDDEN_PAGE))
+    # The original adjacent group is 450 of 1499 characters, just over 30%.
+    app.router.add_get("/small-hidden", await html(HIDDEN_PAGE.replace("</article>", PARA + "</article>")))
     for name, style in (("darkcss", "<style>:root{color-scheme:dark}body{color:#f0f0f0}</style>"),
                         ("darkmeta", "")):
         app.router.add_get("/" + name, await html(

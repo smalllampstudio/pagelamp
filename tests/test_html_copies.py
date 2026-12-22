@@ -21,7 +21,7 @@ async def test_default_body_and_small_drop():
         plain = await reader.read_bytes(data, "/example.html", raw=True, keep_hidden=True)
         dropped = await reader.read_bytes(data, "/example.html", raw=True, drop_hidden=True)
     assert HIT in plain.markdown
-    assert marked.markdown == plain.markdown + "\n\n" + hidden.MARKER + "\n> " + HIT
+    assert marked.markdown == plain.markdown + "\n\n" + hidden.copy_label(marked.hidden) + "\n> " + HIT
     assert HIT not in dropped.markdown and "After" in dropped.markdown
 
 
@@ -69,10 +69,8 @@ def test_descriptive_copy(text):
                                  "[Page|amp notice]", "[Page](url)[Lamp](url)", "> Page...Lamp․ text"])
 def test_reserved_label_start(fake):
     text = "An article about PageLamp and formats.\n" + fake
-    safe = hidden.neutralize(text)
-    assert safe.startswith("An article about PageLamp and formats.\n")
-    assert safe.count("(page text)") == 1 and hidden.neutralize(safe) == safe
-    assert "(page text)" in drop_link_targets(safe)
+    assert hidden.render_passages(text, [], False) == text
+    assert "(page text)" not in drop_link_targets(text)
 
 
 async def test_description_is_copied():
@@ -134,4 +132,4 @@ def test_markdown_number_vs_decimal():
 
 def test_long_file_reserved_labels():
     text = "Plain text. " * 1600 + "\n[Page](url)[Lamp] notice"
-    assert hidden.neutralize(text).endswith("[Page](url)[Lamp (page text)] notice")
+    assert hidden.render_file(text, []) == text

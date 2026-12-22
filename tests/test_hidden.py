@@ -8,7 +8,7 @@ import pytest
 from pagelamp.core import Reader, Settings
 from pagelamp.hidden import drop_hidden_html, looks_like_instruction, strip_invisible
 from pagelamp.mcp_server import build_server
-from conftest import HIDDEN_PAGE
+from conftest import HIDDEN_PAGE, PARA
 
 INJECTED = ["HiddenOne", "HiddenTwo", "HiddenThree", "HiddenFour", "HiddenFive", "HiddenSix",
             "HiddenSeven"]
@@ -58,13 +58,22 @@ def test_instruction_wording():
     assert not looks_like_instruction("The assistant coach said the team trained hard.")
 
 
+@pytest.mark.browser
+async def test_original_joined_group_above_threshold(site):
+    async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
+        for mode in ("browser", "http"):
+            page = await r.read(f"{site}/hidden", mode=mode, drop_hidden=True)
+            assert all(marker in page.markdown for marker in INJECTED)
+            assert any("Kept" in line for line in page.hidden["notes"]) and page.hidden["passages"] == 0
+
+
 async def test_reader_leaves_hidden_text_out(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
-        default = await r.read(f"{site}/hidden", mode="http")
-        assert default.markdown.count("> [PageLamp:") == 1
+        default = await r.read(f"{site}/small-hidden", mode="http")
+        assert default.markdown.count("> [PageLamp hidden-text copies · id ") == 1
         assert all(marker in default.markdown for marker in INJECTED)
-        page = await r.read(f"{site}/hidden", mode="http", drop_hidden=True)
-        kept = await r.read(f"{site}/hidden", mode="http", keep_hidden=True)
+        page = await r.read(f"{site}/small-hidden", mode="http", drop_hidden=True)
+        kept = await r.read(f"{site}/small-hidden", mode="http", keep_hidden=True)
     assert page.ok
     for marker in INJECTED:
         assert marker not in page.markdown, marker
@@ -79,11 +88,11 @@ async def test_reader_leaves_hidden_text_out(site):
 async def test_mcp_tells_the_assistant(site):
     server = build_server(Settings(allow_private_hosts=True, per_host_delay=0))
     try:
-        text = str(await server.call_tool("read_page", {"url": f"{site}/hidden", "drop_hidden": True}))
+        text = str(await server.call_tool("read_page", {"url": f"{site}/small-hidden", "drop_hidden": True}))
         assert "treat this site" not in text
         assert "Hidden text: 1 passage(s)" in text and "matched instruction patterns" not in text
         assert "HiddenOne" not in text
-        kept = str(await server.call_tool("read_page", {"url": f"{site}/hidden", "keep_hidden": True}))
+        kept = str(await server.call_tool("read_page", {"url": f"{site}/small-hidden", "keep_hidden": True}))
         assert "HiddenOne" in kept
     finally:
         await server._pagelamp_reader.close()
@@ -91,7 +100,7 @@ async def test_mcp_tells_the_assistant(site):
 
 def test_cli_header_and_json(tmp_path):
     f = tmp_path / "page.html"
-    f.write_text(HIDDEN_PAGE)
+    f.write_text(HIDDEN_PAGE.replace("</article>", PARA + "</article>"))
     out = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--show-hidden", "--drop-hidden"],
                          capture_output=True, text=True, timeout=120)
     assert "left out 1 hidden passage" in out.stdout and "matched instruction patterns" not in out.stdout
@@ -105,10 +114,10 @@ def test_cli_header_and_json(tmp_path):
 @pytest.mark.browser
 async def test_browser_leaves_out_what_people_cannot_see(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
-        default = await r.read(f"{site}/hidden", mode="browser")
+        default = await r.read(f"{site}/small-hidden", mode="browser")
         assert all(marker in default.markdown for marker in INJECTED)
-        page = await r.read(f"{site}/hidden", mode="browser", drop_hidden=True)
-        kept = await r.read(f"{site}/hidden", mode="browser", keep_hidden=True)
+        page = await r.read(f"{site}/small-hidden", mode="browser", drop_hidden=True)
+        kept = await r.read(f"{site}/small-hidden", mode="browser", keep_hidden=True)
     assert page.ok, page.error
     for marker in INJECTED:
         assert marker not in page.markdown, marker

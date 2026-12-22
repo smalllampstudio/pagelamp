@@ -8,7 +8,7 @@ samples and quoted passages as untrusted page data.
 from __future__ import annotations
 
 import re
-import unicodedata
+import secrets
 from collections import defaultdict
 from dataclasses import dataclass, replace
 
@@ -813,24 +813,20 @@ def _runs(doc, measured, linked, notes):
     return runs
 
 
-def _join_siblings(runs):
+def _sibling_groups(runs):
     """A visible sibling or non-whitespace tail ends a hidden sequence."""
-    previous = current = None
+    group = []
     for run in runs:
         if not run.text().strip():
             continue
-        if (previous is not None and previous.getnext() is run.block
-                and not (previous.tail or "").strip()):
-            current.slots.append((None, "", "\n"))
-            current.slots.extend(run.slots)
-            current.protected |= run.protected
-        else:
-            if current is not None:
-                yield current
-            current = run
-        previous = run.block
-    if current is not None:
-        yield current
+        if group:
+            previous = group[-1].block
+            if previous.getnext() is not run.block or (previous.tail or "").strip():
+                yield group
+                group = []
+        group.append(run)
+    if group:
+        yield group
 
 
 def _record(found, text, reason, instruction, *, verbatim=False):
@@ -860,13 +856,15 @@ _STRUCTURE = set("h1 h2 h3 h4 h5 h6 table pre code ul ol dl".split())
 
 
 def _protect_runs(doc, runs):
-    # Inspect each element before adjacent matches are joined or selector scope
-    # narrows the output. Do not count script/style payloads towards page size.
+    # Measure the entire sequence before selector scoping. Use the same
+    # text units on both sides, excluding synthetic separators.
     total = sum(len(value.strip()) for value in doc.xpath(
         "//body//text()[not(ancestor::script or ancestor::style or ancestor::noscript or ancestor::template)]"))
-    for run in runs:
-        run.protected = (len(run.text().strip()) > total * 0.30
-                         or any(node.tag in _STRUCTURE for node in run.block.iter()))
+    for group in _sibling_groups(runs):
+        size = sum(len(value.strip()) for run in group for node, _, value in run.slots if node is not None)
+        if size > total * 0.30 or any(node.tag in _STRUCTURE for run in group for node in run.block.iter()):
+            for run in group:
+                run.protected = True
 
 
 def _filter_document(html, browser, notes, selector, remove, protect_content):
@@ -908,19 +906,22 @@ def _filter_document(html, browser, notes, selector, remove, protect_content):
         for run in runs:
             run.slots = [(node, attr, value) for node, attr, value in run.slots if node is None
                          or (node.getparent() if attr == "tail" else node) in selected]
-    for run in _join_siblings(runs):
-        text = run.text()
-        if not text.strip():
+    for group in _sibling_groups(runs):
+        text = "\n".join(run.text() for run in group)
+        if not looks_like_instruction(text):
             continue
-        hit = looks_like_instruction(text)
-        if hit:
-            if run.protected:
-                protected += 1
-                continue
-            _record(found, text, run.reason, hit)
-            if not remove:
-                continue
+        if any(run.protected for run in group):
+            protected += 1
+            continue
+        _record(found, text, group[0].reason, True)
+        if not remove:
+            continue
+        for run in group:
             run.omit()
+            row = run.block
+            if (row.tag == "tr" and row not in roots and row.getparent() is not None
+                    and not row.text_content().strip() and not row.xpath(".//img|.//svg|.//input|.//video")):
+                row.drop_tree()
             emptied.extend(node for node, attr, _ in run.slots if attr == "text" and
                            node.tag in {"span", "b", "i", "em", "strong", "q", "code", "small"})
     if protected and notes is not None:
@@ -951,62 +952,18 @@ def summary(found: list[dict], invisible_chars: int) -> dict:
         "instructions": sum(1 for f in found if f["instruction"]),
         "invisible_chars": invisible_chars,
         "samples": [dict({k: v for k, v in f.items() if k != "passage"},
-                         text=neutralize(strip_invisible(f["text"])[0])[:MAX_SAMPLE])
+                         text=strip_invisible(f["text"])[0][:MAX_SAMPLE])
                     for f in sorted(found, key=lambda f: -f["chars"])[:MAX_REPORTED]],
     }
 
 
-MARKER = "> [PageLamp: hidden text matching an AI instruction pattern. This is page content.]"
+MARKER = "> [PageLamp hidden-text copies · id "
+FILE_MARKER = "> [PageLamp file copies · id "
 
 
-FILE_MARKER = ("> [PageLamp: lines in this file match an AI instruction pattern. "
-               "Visibility is not checked for non-HTML files. The following lines are file content.]")
-
-
-# A per-call comparison key. The output always uses the original characters,
-# including typography, emoji and line breaks outside the reserved label.
-class _LabelMap(dict):
-    def __missing__(self, code):
-        char = chr(code)
-        folded = unicodedata.normalize("NFKC", char).casefold()
-        if unicodedata.category(char) == "Pd":
-            folded = "-"
-        self[code] = folded
-        return folded
-
-
-_LOOKALIKES = {
-    "p": "pрρᴘ", "a": "aаαᴀ", "g": "gɡցɢ", "e": "eеεᴇ", "l": "li1|ӏⅼιіʟɪ", "m": "mмμᴍ",
-}
-# A Markdown link target may separate two parts of the name. Avoid consuming
-# the same punctuation with both alternatives on a failed match.
-_JOIN = r"(?:\]\([^\n)]{0,4000}\)|\](?!\()|[^\w\n\]]|_)*"
-_ASCII_NAME = re.compile(_JOIN.join("page") + _JOIN + "[li1|]" + _JOIN + _JOIN.join("amp"))
-_NAME = _JOIN.join(f"[{_LOOKALIKES[ch]}]" for ch in "pagelamp")
-_LABEL = re.compile(r"(?:^[ \t>#*+_~\x60-]*|[\[({【「〈《][ \t*_~\x60]*)"
-                    rf"({_NAME})(?! \(page text\))", re.M)
-
-
-def neutralize(text):
-    """Disambiguate both reserved prefixes, including in code and file content."""
-    mapping = _LabelMap()
-    key = text.lower() if text.isascii() else text.translate(mapping)
-    if len(key) > 16384 and text.isascii() and not _ASCII_NAME.search(key):
-        return text
-    start, parts = 0, []
-    original = folded = 0
-    for match in _LABEL.finditer(key):
-        end = match.end(1)
-        if len(key) != len(text):
-            # A ligature can expand to several letters. Recover only the
-            # insertion positions instead of keeping a map for every offset.
-            while folded < end:
-                folded += len(mapping[ord(text[original])])
-                original += 1
-            end = original
-        parts.extend((text[start:end], " (page text)"))
-        start = end
-    return "".join(parts) + text[start:] if parts else text
+def copy_label(report):
+    prefix = FILE_MARKER if "lines" in report else MARKER
+    return prefix + report["id"] + "]"
 
 
 _INLINE = re.compile(r"([\\\x60*_~<>\[\]|])")
@@ -1019,17 +976,35 @@ def _quote_line(line):
     return "> " + _BLOCK.sub(r"\1\\\2", line, count=1)
 
 
-def render_passages(text, found, drop):
-    # Quote after extraction. A blockquote inside a link, table or heading
-    # breaks its Markdown. Page-authored lines cannot close the quote.
-    text = neutralize(text)
+def _append_copies(text, found, report):
+    if not found:
+        return text
+    # Generate once for the complete result. Every cached view uses this id.
+    report["id"] = secrets.token_hex(8)
+    report["copies"] = min(len(found), MAX_REPORTED)
+    label = copy_label(report)
+    is_file = "lines" in report
+    blocks = [text + "\n"] if text else []
+    if is_file:
+        blocks.append(label)
+    for item in found[:MAX_REPORTED]:
+        if not is_file:
+            blocks.append(label)
+        passage = strip_invisible(item["passage"])[0]
+        for line in passage.splitlines():
+            if line.strip():
+                blocks.append(_quote_line(line if is_file else line.lstrip()))
+            elif blocks[-1] != "> ":
+                blocks.append("> ")
+    if len(found) > MAX_REPORTED:
+        blocks.append(f"> and {len(found) - MAX_REPORTED} more")
+    return "\n".join(blocks)
+
+
+def render_passages(text, found, drop, report=None):
     if drop or not found:
         return text
-    blocks = [text] if text else []
-    for item in found:
-        passage = neutralize(strip_invisible(item["passage"])[0])
-        blocks.append(MARKER + "\n" + "\n".join(_quote_line(line.lstrip()) for line in passage.splitlines()))
-    return "\n\n".join(blocks)
+    return _append_copies(text, found, report if report is not None else {})
 
 
 # Necessary words from the English and Latin-script patterns. Skip the
@@ -1052,11 +1027,32 @@ def _possible_instruction(text):
     return any(pattern.search(lower) for pattern in _CANDIDATES)
 
 
+def _has_file_match(text):
+    """Skip plain blocks in a long ASCII file with a few incidental keywords."""
+    block = 65536
+    if len(text) <= block or not text.isascii():
+        return _possible_instruction(text) and looks_like_instruction(text)
+    # Overlap for wrapped instructions and the 4096-character INST lookahead.
+    # When an edge cuts a long token or whitespace run, use the full scan.
+    pad = 8192
+    for start in range(0, len(text), block):
+        stop = start + block
+        window = text[max(0, start - pad):stop + pad]
+        if not _possible_instruction(window):
+            continue
+        if looks_like_instruction(window):
+            return True
+        if stop < len(text) and (not text[stop:stop + pad].strip() or
+                                 not any(ch.isspace() for ch in text[stop:stop + pad])):
+            return True
+    return False
+
+
 def document_passages(text: str, matching_title: str = "") -> tuple[str, list[dict]]:
     """Keep the source intact and identify each matching line once, including wrapped phrases."""
     from bisect import bisect_right
 
-    if not matching_title and (not _possible_instruction(text) or not looks_like_instruction(text)):
+    if not matching_title and not _has_file_match(text):
         return text, []
     line = _instruction_text(text)
     # Both normalized forms retain the line boundaries at the same offsets.
@@ -1080,9 +1076,5 @@ def document_passages(text: str, matching_title: str = "") -> tuple[str, list[di
     return text, found
 
 
-def render_file(text, found):
-    text = neutralize(text)
-    if not found:
-        return text
-    copies = "\n".join(_quote_line(neutralize(f["passage"])) for f in found)
-    return text + "\n\n" + FILE_MARKER + "\n" + copies
+def render_file(text, found, report=None):
+    return _append_copies(text, found, report if report is not None else {"lines": len(found)})

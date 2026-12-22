@@ -44,8 +44,8 @@ from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E4
 
 from . import __version__  # noqa: E402
 from .formats import convert, decode, document_url, kind_of  # noqa: E402
-from .hidden import (FILE_MARKER, MARKER, SKIPPED, VISIBILITY_JS, count_invisible,  # noqa: E402
-                     document_passages, drop_hidden_html, looks_like_instruction, neutralize,
+from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, count_invisible,  # noqa: E402
+                     document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
 
 logging.getLogger("crawl4ai").setLevel(logging.ERROR)
@@ -743,8 +743,7 @@ def drop_link_targets(md: str) -> str:
             fence = mark.group(1)
             out.append(line)
         else:
-            # Flattening a link can join words into the reserved label.
-            out.append(neutralize(_drop_targets_in_line(line)) if "](" in line else line)
+            out.append(_drop_targets_in_line(line) if "](" in line else line)
     return "\n".join(out)
 
 
@@ -851,9 +850,9 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
         text = piece[:end].rstrip() + (f"\n\n[... cut at {max_chars} characters; {total - nxt} more. "
                                        f"Continue with start={nxt}, or --start {nxt} on the command line]")
     hidden = page.hidden
-    if hidden and hidden.get("action") in {"marked", "copied"} and hidden.get("passages"):
+    if hidden and hidden.get("id"):
         # Link removal can change the offset. Derive it from this view, not the cache.
-        offset = full.find(FILE_MARKER if hidden["action"] == "copied" else MARKER)
+        offset = full.find(copy_label(hidden))
         if offset >= 0:
             hidden = dict(hidden, marked_start=offset)
     return replace(page, hidden=hidden, markdown=text, chars=len(text), start=start, total_chars=total,
@@ -1037,16 +1036,15 @@ class Reader:
                     if drop_hidden:
                         meta["description"] = ""
                 text, left = strip_invisible(text)
-                text = render_passages(text, found, drop_hidden)
                 title, title_count = strip_invisible(title)
-                title = neutralize(title)
                 for key, value in meta.items():
                     if isinstance(value, str):
-                        meta[key] = neutralize(strip_invisible(value)[0])
+                        meta[key] = strip_invisible(value)[0]
                 quoted_count = sum(strip_invisible(f["passage"])[1] for f in found or []
                                    if drop_hidden and f["how"] != "meta description")
                 hidden = summary(found or [], max(left + title_count, count_invisible(html)) + quoted_count)
-                hidden["action"] = "removed" if drop_hidden else "marked"
+                hidden["action"] = "removed" if drop_hidden else "copied"
+                text = render_passages(text, found, drop_hidden, hidden)
                 if notes:
                     hidden["notes"] = notes
             except Exception:
@@ -1358,8 +1356,6 @@ class Reader:
                 title, title_count = strip_invisible(page.title or "")
                 matching_title = title if title and looks_like_instruction(title) else ""
                 text, found = document_passages(text, matching_title)
-                text = render_file(text, found)
-                title = neutralize(title)
                 if found or n or title_count or drop_hidden:
                     report = summary(found, n + title_count)
                     count = len(found)
@@ -1367,6 +1363,7 @@ class Reader:
                     notes = []
                     if count:
                         report["action"] = "copied"
+                        text = render_file(text, found, report)
                         subject = "1 line matches" if count == 1 else f"{count} lines match"
                         notes.append(f"{subject} instruction patterns (not checked for visibility).")
                     if drop_hidden:
