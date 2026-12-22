@@ -50,6 +50,43 @@ def _settings(args) -> Settings:
     return s
 
 
+def _hidden_note(p: Page) -> str:
+    h = p.hidden or {}
+    if not h.get("passages") and not h.get("invisible_chars") and not h.get("notes"):
+        return ""
+    bits = []
+    if h.get("passages") and "lines" not in h:
+        n = h["passages"]
+        verb = "left out" if h.get("action") == "removed" else "copied"
+        count = f"{h['copies']} of {n}" if h.get("copies", n) < n else str(n)
+        bits.append(f"{verb} {count} hidden passage{'s' if n != 1 else ''}")
+        if h.get("instructions") and h["instructions"] != n:
+            k = h["instructions"]
+            bits.append(f"{k} matched instruction patterns")
+    if h.get("id"):
+        if "lines" in h:
+            n = h["passages"]
+            count = f"{h['copies']} of {n}" if h["copies"] < n else str(n)
+            noun = "match" if n == 1 else "matches"
+            bits.append(f"copied {count} file {noun}")
+        bits.append(f"id {h['id']}")
+    if h.get("invisible_chars"):
+        bits.append(f"{h['invisible_chars']} invisible characters")
+    report = ", ".join(bits)
+    notes = " ".join(h.get("notes", []))
+    if report and notes:
+        report += ". "
+    return " · " + report + notes
+
+
+def _print_hidden(p: Page) -> None:
+    h = p.hidden or {}
+    for s in h.get("samples", []):
+        flag = " [matched instruction patterns]" if s.get("instruction") else ""
+        kind = "file match" if "lines" in h else "hidden"
+        print(f"pagelamp: {kind} ({s['how']}){flag}: {s['text']}", file=sys.stderr)
+
+
 async def _read(args) -> int:
     async with Reader(_settings(args)) as reader:
         files = {u for u in args.urls if _is_local_file(u)}
@@ -58,7 +95,8 @@ async def _read(args) -> int:
         fetched = await reader.read_many(web, mode=args.mode, raw=args.full_page,
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
-                                         wait_for=args.wait_for) if web else []
+                                         wait_for=args.wait_for,
+                                         keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
             try:
@@ -71,7 +109,7 @@ async def _read(args) -> int:
                 continue
             by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
                                                    raw=args.full_page, max_chars=args.max_chars,
-                                                   start=args.start)
+                                                   start=args.start, keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden)
         for path in missing:
             by_url[path] = Page(url=path, ok=False, mode="file", error="there is no such file")
         pages = [by_url[u] for u in args.urls]
@@ -81,12 +119,25 @@ async def _read(args) -> int:
         if not p.ok:
             failed += 1
             print(f"pagelamp: could not read {p.url}: {p.error}", file=sys.stderr)
+            from .report import hint
+            if hint(p.url, p.error or ""):
+                print(f"pagelamp: {hint(p.url, p.error or '')}", file=sys.stderr)
         if args.json:
             parts.append(json.dumps(p.to_dict(), ensure_ascii=False))
         elif p.ok:
             if p.note:
                 print(f"pagelamp: {p.url}: {p.note}", file=sys.stderr)
-            head = f"<!-- {p.url} · {p.mode} · {p.total_chars or p.chars} chars -->\n"
+            if args.show_hidden:
+                _print_hidden(p)
+            elif (p.hidden or {}).get("id") and (p.hidden or {}).get("action") != "removed":
+                n = p.hidden.get("passages", 0)
+                what = ("line(s) in this file match" if "lines" in p.hidden
+                        else "hidden passage(s) on this page match")
+                print(f"pagelamp: {p.url}: {n} {what} AI-instruction wording; copies are at the end"
+                      " under the PageLamp label. --show-hidden lists them"
+                      + ("" if "lines" in p.hidden else ", --drop-hidden leaves them out") + ".",
+                      file=sys.stderr)
+            head = f"<!-- {p.url} · {p.mode} · {p.total_chars or p.chars} chars{_hidden_note(p)} -->\n"
             first = p.markdown.lstrip().split("\n", 1)[0]
             show_title = p.title and not first.startswith("# ")
             parts.append(head + (f"# {p.title}\n\n" if show_title else "") + p.markdown)
@@ -106,6 +157,45 @@ async def _read(args) -> int:
     elif text:
         sys.stdout.write(text + "\n")
     return 1 if failed == len(pages) else 0
+
+
+async def _report(args) -> int:
+    from .report import issue_url, open_in_browser
+
+    try:
+        url = _normalise(args.url)
+    except ValueError as e:
+        print(f"pagelamp: {args.url}: {e}", file=sys.stderr)
+        return 2
+    from .report import is_local_address
+    if is_local_address(url):
+        print(f"pagelamp: {url} is a local or private address, so we could not open it to check. "
+              "Please describe the problem at https://github.com/smalllampstudio/pagelamp/issues/new "
+              "without the address.", file=sys.stderr)
+        return 2
+    info = {}
+    if not args.no_read:
+        print(f"pagelamp: reading {url} once to see what happens ...", file=sys.stderr)
+        async with Reader(_settings(args)) as reader:
+            page = (await reader.read_many([url], mode=args.mode))[0]
+        info = {"ok": page.ok, "used_mode": page.mode, "chars": page.total_chars or page.chars,
+                "error": page.error or "", "note": page.note or ""}
+        print(f"pagelamp: {'read' if page.ok else 'could not read'}"
+              + (f" ({page.mode}, {info['chars']} characters)" if page.ok else f": {page.error}"),
+              file=sys.stderr)
+    address = issue_url(url, mode=args.mode, **info)
+    from urllib.parse import parse_qs, urlsplit
+    body = parse_qs(urlsplit(address).query).get("body", [""])[0]
+    print("pagelamp: the issue will hold only this (never the page's text):\n"
+          + "\n".join("  " + line for line in body.splitlines()), file=sys.stderr)
+    if not args.no_open and open_in_browser(address):
+        print("pagelamp: opened a new GitHub issue in your browser. Nothing is sent until you "
+              "press Submit there.", file=sys.stderr)
+    else:
+        print("pagelamp: open this link to file it. Nothing is sent until you press Submit:",
+              file=sys.stderr)
+        print(address)
+    return 0
 
 
 async def _site(args) -> int:
@@ -234,6 +324,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="skip this many characters (with --max-chars, read a long page in pieces)")
     r.add_argument("--selector", help="CSS selector: keep only this part of the page")
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
+    hidden = r.add_mutually_exclusive_group()
+    hidden.add_argument("--keep-hidden", action="store_true", help="disable hidden text checks and character cleanup")
+    hidden.add_argument("--drop-hidden", action="store_true", help="omit small unstructured hidden HTML matches. File lines stay in place")
+    r.add_argument("--show-hidden", action="store_true",
+                   help="print matching HTML or file samples to stderr")
     r.add_argument("--json", action="store_true", help="one JSON object per page")
     r.add_argument("-o", "--output", help="write to a file instead of the screen")
 
@@ -266,6 +361,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=_port, default=8787)
 
     sub.add_parser("setup", help="download the headless browser (once)")
+
+    rp = sub.add_parser("report", parents=[common],
+                        help="report a page PageLamp read badly: opens a filled-in GitHub issue")
+    rp.add_argument("url")
+    rp.add_argument("--mode", choices=MODES, default="auto", help="the mode you used (default auto)")
+    rp.add_argument("--no-read", action="store_true", help="do not read the page again first")
+    rp.add_argument("--no-open", action="store_true", help="only print the issue address")
     return p
 
 
@@ -318,6 +420,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(asyncio.run(_read(args)))
     if args.command == "site":
         sys.exit(asyncio.run(_site(args)))
+    if args.command == "report":
+        sys.exit(asyncio.run(_report(args)))
     if args.command in ("watch", "map", "shot"):
         sys.exit(asyncio.run({"watch": _watch, "map": _map, "shot": _shot}[args.command](args)))
     if args.command == "mcp":

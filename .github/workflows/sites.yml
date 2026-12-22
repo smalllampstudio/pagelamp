@@ -1,0 +1,49 @@
+name: Real sites
+# Reads a list of real pages every day and fails when one no longer comes out whole,
+# so a change in PageLamp, Crawl4AI or a site shows up before users report it.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: sites
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+      - run: uv venv && uv pip install -e .
+      - run: uv run python -m playwright install --with-deps chromium-headless-shell
+      - id: check
+        run: |
+          set -o pipefail
+          uv run python scripts/check_sites.py | tee result.txt
+      - if: always()
+        run: sed -n '/^| |/,$p' result.txt >> "$GITHUB_STEP_SUMMARY" || true
+      # One open issue at a time: a new failure adds a comment instead of a new issue.
+      # Also when setup failed (a new Crawl4AI that no longer installs is worth knowing about).
+      - if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body="$(printf 'The daily real-site check failed: %s\n\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; sed -n '/^| |/,$p' result.txt 2>/dev/null)"
+          open=$(gh issue list --label site-check --state open --json number --jq '.[0].number')
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$body"
+          else gh label create site-check --color d93f0b --force >/dev/null 2>&1 || true
+               gh issue create --title "Daily real-site check failed" --label site-check --body "$body"; fi
+      # When the pages read well again, close the open report.
+      - if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in $(gh issue list --label site-check --state open --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "All pages read well again: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          done

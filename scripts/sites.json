@@ -1,0 +1,14 @@
+[
+  {"url": "https://example.com/", "min_chars": 100, "contains": "Example Domain"},
+  {"url": "https://en.wikipedia.org/wiki/Markdown", "min_chars": 8000, "contains": "John Gruber"},
+  {"url": "https://docs.python.org/3/library/json.html", "min_chars": 15000, "contains": "json.dumps"},
+  {"url": "https://fastapi.tiangolo.com/tutorial/first-steps/", "min_chars": 4000, "contains": "uvicorn"},
+  {"url": "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/details", "min_chars": 4000, "contains": "summary"},
+  {"url": "https://github.com/unclecode/crawl4ai", "min_chars": 5000, "contains": "Crawl4AI"},
+  {"url": "https://pypi.org/project/pagelamp/", "min_chars": 1000, "contains": "PageLamp"},
+  {"url": "https://arxiv.org/abs/1706.03762", "min_chars": 800, "contains": "Transformer"},
+  {"url": "https://arxiv.org/pdf/1706.03762", "min_chars": 20000, "contains": "attention"},
+  {"url": "https://simonwillison.net/", "min_chars": 3000, "contains": "Simon"},
+  {"url": "https://www.rfc-editor.org/rfc/rfc9110.html", "min_chars": 100000, "contains": "HTTP Semantics"},
+  {"url": "https://react.dev/learn", "min_chars": 4000, "contains": "component", "mode": "auto"}
+]

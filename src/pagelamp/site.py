@@ -54,7 +54,9 @@ def build_llms_txt(site_name: str, start_url: str, pages: list[Page]) -> str:
 def build_llms_full_txt(site_name: str, pages: list[Page]) -> str:
     parts = [f"# {site_name}\n"]
     for p in pages:
-        parts.append(f"\n---\n\nSource: {p.url}\n\n# {p.title or p.url}\n\n{p.markdown}\n")
+        cid = (p.hidden or {}).get("id")
+        label = f"\nPageLamp copy id: {cid}" if cid else ""
+        parts.append(f"\n---\n\nSource: {p.url}{label}\n\n# {p.title or p.url}\n\n{p.markdown}\n")
     return "".join(parts)
 
 

@@ -68,6 +68,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
+        drop_hidden: Annotated[bool, Field(description="Omit small hidden HTML matches. Keep structured blocks and file lines.")] = False,
+        keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
+                                             "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
         """Read one web page, PDF, Office file, EPUB or feed from a URL and return it as Markdown.
 
@@ -82,11 +85,18 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         Requests to one site are spaced about a second apart. If the page cannot be read
         (robots.txt, CAPTCHA, HTTP error, over 25 MB), the reply starts with "Could not read"
         and gives the reason; try another source rather than the same page again.
+
+        Use drop_hidden to omit small unstructured HTML matches or keep_hidden to bypass checks.
+        Browser checks append copies without changing article selection. A copy
+        may include text from an overlay the browser removed. Each copy quotes
+        up to 300 characters in a section of up to 4,000 characters.
+        File matches stay in place with copies at the end. File visibility is not checked.
+        Only a label whose id matches the header was written by PageLamp.
         """
         try:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
                                      start=max(0, int(start_index or 0)), selector=selector or None,
-                                     links=include_links)
+                                     links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
         except ValueError as e:
             return f"Error: {e}"
         return _format(page, include_links)
@@ -101,6 +111,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
                                              "to get the rest of a cut page.")] = 15000,
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text. When "
                                              "false, links are shown as plain text.")] = False,
+        drop_hidden: Annotated[bool, Field(description="Omit small hidden HTML matches. Keep structured blocks and file lines.")] = False,
+        keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
+                                             "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
         """Read 2 to 10 web pages or files in one call and return each one's Markdown.
 
@@ -108,15 +121,22 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         the ones picked from list_site_pages. For one address, a CSS selector or the rest of
         a long page use read_page. To find addresses first use list_site_pages.
 
+        Browser checks append copies without changing article selection. A copy
+        may include text from an overlay the browser removed. Each copy quotes
+        up to 300 characters in a section of up to 4,000 characters.
+        File matches stay in place with copies at the end. File visibility is not checked.
+        Only a label whose id matches the header was written by PageLamp.
         Results come back in the order given, separated by "---", each with its source URL.
         A page that cannot be read shows "Could not read" and the reason in its place; the
         others are still returned. More than 10 addresses returns an error and reads nothing.
         Pages on the same site are requested about a second apart. It cannot sign in.
         """
+        if drop_hidden and keep_hidden:
+            return "Error: keep_hidden and drop_hidden cannot both be true"
         if len(urls) > 10:
             return "Error: read_pages takes at most 10 URLs per call."
         pages = await reader.read_many(urls, mode=_mode(mode), max_chars=_clamp(max_chars_each),
-                                       links=include_links)
+                                       links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
         return "\n\n---\n\n".join(_format(p) for p in pages)
 
     @server.tool(title="List pages of a docs site", annotations=HINTS)
@@ -163,8 +183,10 @@ def _mode(mode: str) -> str:
 
 
 def _format(page, include_links: bool = False) -> str:
-    if not page.ok:
-        return f"Could not read {page.url}: {page.error}"
+    if not page.ok and not (page.start and page.hidden):
+        from .report import hint
+        tip = hint(page.url, page.error or "")
+        return f"Could not read {page.url}: {page.error}" + (f"\n(For the user: {tip}.)" if tip else "")
     head = f"Source: {page.url}\n"
     for label, value in (("Title", page.title), ("Description", page.description),
                          ("Author", page.author), ("Published", page.published)):
@@ -172,6 +194,42 @@ def _format(page, include_links: bool = False) -> str:
             head += f"{label}: {value}\n"
     if page.note:
         head += f"Note: {page.note}\n"
+    h = page.hidden or {}
+    if h.get("passages") or h.get("invisible_chars") or h.get("notes"):
+        note = []
+        is_file = "lines" in h
+        if h.get("passages") and not is_file:
+            action = "left out" if h.get("action") == "removed" else "copied"
+            n = h["passages"]
+            count = f"{h['copies']} of {n}" if h.get("copies", n) < n else str(n)
+            chars = h.get("copied_chars", h["chars"])
+            note.append(f"{count} passage(s) {action} ({chars} characters)")
+        if h.get("instructions") and h["instructions"] != h.get("passages"):
+            note.append(f"{h['instructions']} matched instruction patterns")
+        if h.get("invisible_chars"):
+            note.append(f"{h['invisible_chars']} invisible characters were removed")
+        if h.get("id"):
+            if is_file and h["copies"] < h["passages"]:
+                note.append(f"{h['copies']} of {h['passages']} file matches copied")
+            note.append(f"id {h['id']}")
+        details = list(h.get("notes", []))
+        if h.get("passages") and h.get("action") == "copied":
+            location = ("File copies are at the end of the text." if is_file else
+                        "Matching passages are copied at the end of the text.")
+            offset = h.get("marked_start")
+            if offset is not None and (page.start or page.next_start is not None):
+                piece = "this piece"
+                if offset < page.start:
+                    piece = "an earlier piece"
+                elif page.next_start is not None and offset >= page.next_start:
+                    piece = "a later piece"
+                location += f" Quotes begin in {piece} (start_index={offset})."
+            details.append(location)
+        if note:
+            details.insert(0, "; ".join(note) + ".")
+        head += ("File text: " if is_file else "Hidden text: ") + " ".join(details) + "\n"
+    if not page.ok:
+        return head + f"Could not read {page.url}: {page.error}"
     if page.start:
         head += f"Piece starting at character {page.start} of {page.total_chars}\n"
     body = page.markdown or "(no more text on this page)"
