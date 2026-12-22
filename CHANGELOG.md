@@ -9,7 +9,10 @@
 - The removal check considers adjacent hidden elements together. Removing a hidden table row no longer leaves an empty row in the Markdown.
 - MCP gives the starting character for quotes on long pages. Copies escape Markdown structure and file copies preserve indentation.
 - A higher layer can still conceal text from view. Article extraction can miss a trailing block after a hidden passage.
-- HTML matches and page descriptions stay in place by default. PageLamp appends quoted copies. A responsive class that may reveal a section makes its display uncertain in a plain read.
+- PageLamp keeps matching page descriptions and appends quoted copies of matches. A responsive class that may reveal a section makes its display uncertain in a plain read.
+- Browser reads keep off-screen text inside links that earlier versions could omit. A short, separate off-screen instruction can appear only in the copies to preserve article formatting and paragraph order. Browser table selections omit the page title.
+- Each copy quotes up to 300 characters. The section fits within 4,000 characters and reports omitted text and matches. MCP counts the characters quoted. Each page with copies in `llms-full.txt` includes its copy id.
+- Invisible characters in discarded navigation and footers no longer inflate the count. File titles and matching lines have separate counts.
 - File titles stay in the result. A keyword scan speeds up long ASCII files with few potential matches.
 - Use `--drop-hidden` to omit small HTML matches or `--keep-hidden` to bypass checks. Removal preserves blocks containing headings, tables, code or lists and sections over 30% of the page text. Python, HTTP and both MCP reading tools accept `drop_hidden` and `keep_hidden`. Use `--show-hidden` to inspect samples.
 - The check keeps ordinary product specifications and small icon labels. It cleans selected invisible characters in titles and body text. Soft hyphens no longer add to the count.

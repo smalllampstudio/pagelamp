@@ -86,8 +86,10 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         (robots.txt, CAPTCHA, HTTP error, over 25 MB), the reply starts with "Could not read"
         and gives the reason; try another source rather than the same page again.
 
-        HTML matches stay in place with quoted copies at the end. Use drop_hidden to
-        omit small unstructured HTML matches or keep_hidden to bypass checks.
+        Use drop_hidden to omit small unstructured HTML matches or keep_hidden to bypass checks.
+        HTML matches have copies at the end. Short, separate off-screen instructions
+        may appear only there in browser mode. Copies quote up to 300 characters each
+        in a section of up to 4,000 characters.
         File matches stay in place with copies at the end. File visibility is not checked.
         Only a label whose id matches the header was written by PageLamp.
         """
@@ -119,7 +121,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         the ones picked from list_site_pages. For one address, a CSS selector or the rest of
         a long page use read_page. To find addresses first use list_site_pages.
 
-        Matching hidden HTML passages stay in place with quoted copies at the end.
+        HTML matches have copies at the end. Short, separate off-screen instructions
+        may appear only there in browser mode. Copies quote up to 300 characters each
+        in a section of up to 4,000 characters.
         File matches stay in place with copies at the end. File visibility is not checked.
         Only a label whose id matches the header was written by PageLamp.
         Results come back in the order given, separated by "---", each with its source URL.
@@ -196,18 +200,19 @@ def _format(page, include_links: bool = False) -> str:
             action = "left out" if h.get("action") == "removed" else "copied"
             n = h["passages"]
             count = f"{h['copies']} of {n}" if h.get("copies", n) < n else str(n)
-            note.append(f"{count} passage(s) {action} ({h['chars']} characters)")
+            chars = h.get("copied_chars", h["chars"])
+            note.append(f"{count} passage(s) {action} ({chars} characters)")
         if h.get("instructions") and h["instructions"] != h.get("passages"):
             note.append(f"{h['instructions']} matched instruction patterns")
         if h.get("invisible_chars"):
             note.append(f"{h['invisible_chars']} invisible characters were removed")
         if h.get("id"):
-            if is_file and h["copies"] < h["lines"]:
-                note.append(f"{h['copies']} of {h['lines']} lines copied")
+            if is_file and h["copies"] < h["passages"]:
+                note.append(f"{h['copies']} of {h['passages']} file matches copied")
             note.append(f"id {h['id']}")
         details = list(h.get("notes", []))
         if h.get("passages") and h.get("action") == "copied":
-            location = ("Matching lines are copied at the end of the text." if is_file else
+            location = ("File copies are at the end of the text." if is_file else
                         "Matching passages are copied at the end of the text.")
             offset = h.get("marked_start")
             if offset is not None and (page.start or page.next_start is not None):

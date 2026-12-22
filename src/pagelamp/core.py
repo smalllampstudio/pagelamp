@@ -44,7 +44,7 @@ from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E4
 
 from . import __version__  # noqa: E402
 from .formats import convert, decode, document_url, kind_of  # noqa: E402
-from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, count_invisible,  # noqa: E402
+from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
 
@@ -494,13 +494,13 @@ _CONSENT_MARKER = re.compile(
 
 def _prepare_html(html: str, keep_all: bool, keep_hidden: bool = False, *, browser: bool = False,
                   selector=None, drop_hidden: bool = False) -> tuple[str, str, list[dict] | None, list[str]]:
-    """Collect matches without changing the input to article extraction by default."""
+    """Collect matches and prepare separate article and Markdown inputs."""
     found = None
     notes = []
     if not keep_hidden:
         try:
             html, found = drop_hidden_html(html, browser=browser, notes=notes, selector=selector,
-                                           remove=drop_hidden, protect_content=True)
+                                           remove=drop_hidden, protect_content=True, article=browser and not keep_all)
         except Exception:
             found, notes = [], [SKIPPED]
     if not keep_all:
@@ -1020,6 +1020,8 @@ class Reader:
                                   looks_like_article(html), long_document_share(html, article))
         text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
+        if mode == "browser" and selector:
+            title = ""
         meta = page_metadata(html, page_url)
         hidden = None
         if notes and SKIPPED in notes:
@@ -1037,12 +1039,14 @@ class Reader:
                         meta["description"] = ""
                 text, left = strip_invisible(text)
                 title, title_count = strip_invisible(title)
+                removed = left + title_count
                 for key, value in meta.items():
                     if isinstance(value, str):
-                        meta[key] = strip_invisible(value)[0]
-                quoted_count = sum(strip_invisible(f["passage"])[1] for f in found or []
-                                   if drop_hidden and f["how"] != "meta description")
-                hidden = summary(found or [], max(left + title_count, count_invisible(html)) + quoted_count)
+                        meta[key], n = strip_invisible(value)
+                        if key == "description" and not n:
+                            n = description_invisibles(html, meta[key])
+                        removed += n
+                hidden = summary(found or [], removed)
                 hidden["action"] = "removed" if drop_hidden else "copied"
                 text = render_passages(text, found, drop_hidden, hidden)
                 if notes:
@@ -1358,14 +1362,18 @@ class Reader:
                 text, found = document_passages(text, matching_title)
                 if found or n or title_count or drop_hidden:
                     report = summary(found, n + title_count)
-                    count = len(found)
-                    report["lines"] = count
+                    titles = sum(item["how"] == "file title" for item in found)
+                    lines = len(found) - titles
+                    report.update(lines=lines, titles=titles)
                     notes = []
-                    if count:
+                    if found:
                         report["action"] = "copied"
                         text = render_file(text, found, report)
-                        subject = "1 line matches" if count == 1 else f"{count} lines match"
-                        notes.append(f"{subject} instruction patterns (not checked for visibility).")
+                        if lines:
+                            subject = "1 line matches" if lines == 1 else f"{lines} lines match"
+                            notes.append(f"{subject} instruction patterns (not checked for visibility).")
+                        if titles:
+                            notes.append("The file title matches an instruction pattern (not checked for visibility).")
                     if drop_hidden:
                         notes.append("Removal applies only to HTML. File lines stay in place.")
                     if notes:

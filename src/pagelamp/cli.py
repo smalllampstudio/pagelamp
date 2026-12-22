@@ -65,7 +65,10 @@ def _hidden_note(p: Page) -> str:
             bits.append(f"{k} matched instruction patterns")
     if h.get("id"):
         if "lines" in h:
-            bits.append(f"copied {h['copies']} of {h['lines']} matching lines")
+            n = h["passages"]
+            count = f"{h['copies']} of {n}" if h["copies"] < n else str(n)
+            noun = "match" if n == 1 else "matches"
+            bits.append(f"copied {count} file {noun}")
         bits.append(f"id {h['id']}")
     if h.get("invisible_chars"):
         bits.append(f"{h['invisible_chars']} invisible characters")

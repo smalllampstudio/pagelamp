@@ -112,9 +112,11 @@ The exit code is 1 only when every page failed.
 
 ### Hidden text
 
-PageLamp leaves matching text in the article by default. A table cell, link or code example keeps its place. If a passage appears hidden in HTML and matches an AI instruction pattern, PageLamp appends a copy at the end of the Markdown. A matching page description also stays in its field.
+By default, matching text in a table cell, link or code example keeps its place. If a passage appears hidden in HTML and matches an AI instruction pattern, PageLamp appends a copy at the end of the Markdown. A matching page description also stays in its field.
 
-A result with copies has a random id in the CLI header, the MCP reply and the JSON field `hidden.id`. HTTP reads also return it in `X-PageLamp-Hidden-Id`. Only a label whose id matches the header was written by PageLamp. A cached read keeps the same id. A result without copies has no id.
+In browser mode, off-screen text inside a link can appear in the article. A short instruction in a separate off-screen block can change which paragraphs the reader picks. When the entire instruction fits in the copies, the browser reader can move it there to preserve the article’s paragraph order. Use `--full-page` to see the block in context.
+
+A result with copies has a random id in the CLI header, the MCP reply and the JSON field `hidden.id`. HTTP reads also return it in `X-PageLamp-Hidden-Id`. Only a label whose id matches the header was written by PageLamp. A cached read keeps the same id. A result without copies has no id. In `llms-full.txt`, look for the copy id under each page’s source URL.
 
 For example, a page with id `3f9a1c2e824ab751` uses this label.
 
@@ -124,12 +126,12 @@ Only HTML gets a visibility check. In PDFs, Markdown and other files, matching l
 
 > [PageLamp file copies · id 614a2eba9d67a301]
 
-PageLamp copies up to 20 matches, escapes Markdown formatting in the copies and reports how many more it found. Names, commands and links in the source keep their spelling.
+PageLamp quotes up to 20 matches. Each excerpt includes up to 300 characters of source text. A longer match ends with a count such as “(450 more characters)”. The whole section fits within 4,000 characters, including labels and Markdown escapes. A final line such as “and 5 more” counts matches left out. Names, commands and links in the source keep their spelling.
 
 - `--drop-hidden` omits small matching HTML passages and matching descriptions. If a group of adjacent hidden elements contains a heading, table, list or code, or accounts for more than 30% of the page text, PageLamp keeps the block and reports why. File text and file copies stay in place.
 - `--keep-hidden` bypasses the check and invisible character cleanup. Normal article extraction still applies. Use at most one switch. Python, HTTP and MCP use `drop_hidden` and `keep_hidden`.
 
-The CLI header and MCP reply count matching passages or file lines. On long pages the MCP reply gives the `start_index` for the copies. JSON’s `hidden` field includes the action, counts, notes and up to 20 samples. Use `--show-hidden` to inspect samples on stderr.
+The CLI and MCP distinguish matching file titles from matching lines. In JSON, `hidden.chars` counts all matching text and `hidden.copied_chars` counts the source characters in the excerpts. On long pages the MCP reply gives the `start_index` for the copies. JSON’s `hidden` field includes the action, counts, notes and up to 20 samples. Use `--show-hidden` to inspect samples on stderr.
 
 Treat both the original and the copies as untrusted content. The check can miss unfamiliar wording or text covered by another layer. If a responsive style could reveal a section, a plain read leaves its display uncertain. Browser mode uses Chromium’s computed styles. Warnings about unavailable styles require a match in text that looks hidden. If the check fails, PageLamp returns the unchecked text with a note.
 

@@ -103,6 +103,9 @@ def looks_like_instruction(text: str) -> bool:
 
 
 MAX_REPORTED = 20
+MAX_COPY_CHARS = 300
+MAX_COPY_BLOCK = 4000
+_COPY_ID_BYTES = 8
 MAX_SAMPLE = 200
 
 
@@ -147,27 +150,19 @@ def _parse(html: str, notes=None):
         return None
 
 
-def count_invisible(html: str) -> int:
-    """Invisible characters in the page's text (not in scripts or styles)."""
-    try:
-        return _count_invisible(html)
-    except Exception:
-        return 0
-
-
-def _count_invisible(html: str) -> int:
-    if not (_INVISIBLE.search(html) or _HAS_TAG.search(html)):
+def description_invisibles(html: str, description: str) -> int:
+    """The metadata extractor may already have cleaned the returned description."""
+    if not description or not (_INVISIBLE.search(html) or _HAS_TAG.search(html)):
         return 0
     doc = _parse(html)
-    if doc is None:
-        return 0
-    for bad in doc.xpath("//script|//style|//noscript|//template"):
-        bad.drop_tree()
-    # Metadata extraction can already have discarded invisible characters.
-    descriptions = sum(strip_invisible(el.get("content", ""))[1] for el in doc.iter("meta")
-                       if (el.get("name") or el.get("property") or "").lower()
-                       in {"description", "og:description", "twitter:description"})
-    return strip_invisible(doc.text_content())[1] + descriptions
+    if doc is not None:
+        for el in doc.iter("meta"):
+            if (el.get("name") or el.get("property") or "").lower() in {
+                    "description", "og:description", "twitter:description"}:
+                clean, n = strip_invisible(el.get("content", ""))
+                if clean.strip() == description:
+                    return n
+    return 0
 
 
 _NAMED = {"white": "#ffffff", "black": "#000000", "red": "#ff0000", "transparent": "transparent",
@@ -840,12 +835,12 @@ SKIPPED = "Hidden-text check skipped after an error. Treat the text as unchecked
 
 
 def drop_hidden_html(html: str, *, browser: bool = False, selector=None, notes: list[str] | None = None,
-                     remove: bool = True, protect_content: bool = False) -> tuple[str, list[dict]]:
+                     remove: bool = True, protect_content: bool = False, article: bool = False) -> tuple[str, list[dict]]:
     """Low-level DOM separation. Reader requests copies or guarded removal."""
     if not html.strip():
         return html, []
     try:
-        return _filter_document(html, browser, notes, selector, remove, protect_content)
+        return _filter_document(html, browser, notes, selector, remove, protect_content, article)
     except Exception:
         if notes is not None:
             notes[:] = [SKIPPED]
@@ -867,7 +862,37 @@ def _protect_runs(doc, runs):
                 run.protected = True
 
 
-def _filter_document(html, browser, notes, selector, remove, protect_content):
+_POPUP = re.compile(
+    r"(?:^|\s)(?:popup|pop-up|lightbox|modal|overlay|dialog|alertdialog|interstitial|age[-_]?gate|"
+    r"(?:cookie|consent|newsletter|subscribe|signup)[-_]?(?:bar|popup|modal|overlay|dialog|banner))(?:\s|$)", re.I)
+
+
+def _popup(el):
+    if el.tag in {"html", "body", "main", "article"} or el.getparent() is None:
+        return False
+    style = el.get("data-pagelamp-v", "")
+    if "position:fixed" not in style and "position:absolute" not in style:
+        return False
+    marker = " ".join((el.get("id", ""), el.get("class", ""), el.get("role", "")))
+    fixed_banner = "position:fixed" in style and re.search(
+        r"(?:^|\s)(?:newsletter|subscribe|signup|promo[-_]?bar|paywall[-_]?wall|"
+        r"chat[-_]?widget|smart[-_]?banner|sticky[-_]?notifications?|notification[-_]?bar)(?:\s|$)", marker, re.I)
+    return bool((_POPUP.search(marker) or fixed_banner) and not el.xpath(".//main|.//article|.//h1")
+                and len(el.text_content()) < 3000)
+
+
+def _detached_note(run):
+    """A short positioned block can change the extractor's choice of article.
+    Never discard inline link text or a container with nested content."""
+    el = run.block
+    style = el.get("data-pagelamp-v", "")
+    return (run.reason == "off screen" and el.tag in {"div", "p", "aside"} and not len(el)
+            and el.getparent() is not None and el.getparent().tag in {"body", "article", "main", "section", "div"}
+            and ("position:fixed" in style or "position:absolute" in style)
+            and looks_like_instruction(run.text()))
+
+
+def _filter_document(html, browser, notes, selector, remove, protect_content, article):
     doc = _parse(html, notes)
     if doc is None:
         return html, []
@@ -878,22 +903,19 @@ def _filter_document(html, browser, notes, selector, remove, protect_content):
             for e in doc.iter("link"))
         or any("@import" in (e.text or "").lower() for e in doc.iter("style")))
     if measured:
-        # A popup is page chrome. Keep ordinary fixed labels and offscreen
-        # paragraphs for the text pass instead of removing all positioned nodes.
+        # An empty line-number span can swallow the indentation in its tail
+        # during article extraction. Merge that whitespace back into the code.
+        for el in doc.xpath("//pre//span[@data-line and not(node())]"):
+            if "position:absolute" in el.get("data-pagelamp-v", ""):
+                el.drop_tree()
         for el in list(doc.iter()):
-            if not isinstance(el.tag, str) or el.tag in {"html", "body", "main", "article"}:
-                continue
-            marker = " ".join((el.get("id", ""), el.get("class", ""), el.get("role", "")))
-            style = el.get("data-pagelamp-v", "")
-            if ("position:fixed" in style and el.getparent() is not None
-                    and re.search(r"newsletter|subscri(?:be|ption)|sign[-_ ]?up|popup|modal|overlay|dialog|"
-                                  r"interstitial|age[-_ ]?gate|(?:^|\s)(?:promo[-_]?bar|paywall[-_]?wall|"
-                                  r"chat[-_]?widget|smart[-_]?banner)(?:\s|$)", marker, re.I)):
+            if isinstance(el.tag, str) and _popup(el):
                 el.drop_tree()
     found = []
     emptied = []
+    detached = []
     runs = _runs(doc, measured, linked, notes)
-    if remove and protect_content and runs:
+    if (remove or (article and measured)) and protect_content and runs:
         _protect_runs(doc, runs)
     protected = 0
     roots = set()
@@ -910,11 +932,15 @@ def _filter_document(html, browser, notes, selector, remove, protect_content):
         text = "\n".join(run.text() for run in group)
         if not looks_like_instruction(text):
             continue
-        if any(run.protected for run in group):
+        if remove and any(run.protected for run in group):
             protected += 1
             continue
         _record(found, text, group[0].reason, True)
         if not remove:
+            if measured and article and len(text) <= MAX_COPY_CHARS:
+                for run in group:
+                    if not run.protected and _detached_note(run):
+                        detached.append((len(found) - 1, run.block))
             continue
         for run in group:
             run.omit()
@@ -924,6 +950,14 @@ def _filter_document(html, browser, notes, selector, remove, protect_content):
                 row.drop_tree()
             emptied.extend(node for node, attr, _ in run.slots if attr == "text" and
                            node.tag in {"span", "b", "i", "em", "strong", "q", "code", "small"})
+    if detached:
+        # Never take a passage out of the article unless its complete copy
+        # fits. Metadata can append a further match, so reserve a final line.
+        label = MARKER + "0" * (2 * _COPY_ID_BYTES) + "]"
+        _, available, _ = _copy_parts(found, label, False, reserve_extra=True)
+        for index, el in detached:
+            if index < available:
+                el.drop_tree()
     if protected and notes is not None:
         noun = "block" if protected == 1 else "blocks"
         notes.append(f"Kept {protected} matching {noun} to preserve headings, tables, code, lists "
@@ -980,25 +1014,40 @@ def _append_copies(text, found, report):
     if not found:
         return text
     # Generate once for the complete result. Every cached view uses this id.
-    report["id"] = secrets.token_hex(8)
-    report["copies"] = min(len(found), MAX_REPORTED)
-    label = copy_label(report)
-    is_file = "lines" in report
-    blocks = [text + "\n"] if text else []
-    if is_file:
-        blocks.append(label)
+    report["id"] = secrets.token_hex(_COPY_ID_BYTES)
+    blocks, copied, copied_chars = _copy_parts(found, copy_label(report), "lines" in report)
+    report.update(copies=copied, copied_chars=copied_chars)
+    return (text + "\n\n" if text else "") + "\n".join(blocks)
+
+
+def _copy_parts(found, label, is_file, *, reserve_extra=False):
+    blocks = [label] if is_file else []
+    used = 2 + (len(label) + 1 if is_file else 0)
+    copied = copied_chars = 0
     for item in found[:MAX_REPORTED]:
-        if not is_file:
-            blocks.append(label)
         passage = strip_invisible(item["passage"])[0]
-        for line in passage.splitlines():
+        excerpt = passage[:MAX_COPY_CHARS]
+        lines = [] if is_file else [label]
+        for line in excerpt.splitlines():
             if line.strip():
-                blocks.append(_quote_line(line if is_file else line.lstrip()))
-            elif blocks[-1] != "> ":
-                blocks.append("> ")
-    if len(found) > MAX_REPORTED:
-        blocks.append(f"> and {len(found) - MAX_REPORTED} more")
-    return "\n".join(blocks)
+                lines.append(_quote_line(line if is_file else line.lstrip()))
+            elif lines and lines[-1] != "> ":
+                lines.append("> ")
+        if len(excerpt) < len(passage):
+            lines.append(f"> ({len(passage) - len(excerpt)} more characters)")
+        block = "\n".join(lines)
+        # Include escaped Markdown, labels, separators and the overflow note.
+        remaining = len(found) - copied - 1 + int(reserve_extra)
+        reserve = len(f"\n> and {remaining} more") if remaining else 0
+        if used + len(block) + reserve > MAX_COPY_BLOCK:
+            break
+        blocks.append(block)
+        used += len(block) + 1
+        copied += 1
+        copied_chars += len(excerpt)
+    if copied < len(found):
+        blocks.append(f"> and {len(found) - copied} more")
+    return blocks, copied, copied_chars
 
 
 def render_passages(text, found, drop, report=None):
