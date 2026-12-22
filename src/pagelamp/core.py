@@ -44,8 +44,9 @@ from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E4
 
 from . import __version__  # noqa: E402
 from .formats import convert, decode, document_url, kind_of  # noqa: E402
-from .hidden import (MARKER, SKIPPED, VISIBILITY_JS, count_invisible, document_passages, drop_hidden_html,  # noqa: E402
-                     strip_invisible, summary, looks_like_instruction, neutralize, render_passages)
+from .hidden import (FILE_MARKER, MARKER, SKIPPED, VISIBILITY_JS, count_invisible,  # noqa: E402
+                     document_passages, drop_hidden_html, looks_like_instruction, neutralize,
+                     render_file, render_passages, strip_invisible, summary)
 
 logging.getLogger("crawl4ai").setLevel(logging.ERROR)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -850,9 +851,9 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
         text = piece[:end].rstrip() + (f"\n\n[... cut at {max_chars} characters; {total - nxt} more. "
                                        f"Continue with start={nxt}, or --start {nxt} on the command line]")
     hidden = page.hidden
-    if hidden and hidden.get("action") == "marked" and hidden.get("passages"):
+    if hidden and hidden.get("action") in {"marked", "copied"} and hidden.get("passages"):
         # Link removal can change the offset. Derive it from this view, not the cache.
-        offset = full.find(MARKER)
+        offset = full.find(FILE_MARKER if hidden["action"] == "copied" else MARKER)
         if offset >= 0:
             hidden = dict(hidden, marked_start=offset)
     return replace(page, hidden=hidden, markdown=text, chars=len(text), start=start, total_chars=total,
@@ -1041,7 +1042,8 @@ class Reader:
                 for key, value in meta.items():
                     if isinstance(value, str):
                         meta[key] = neutralize(strip_invisible(value)[0])
-                quoted_count = sum(strip_invisible(f["passage"])[1] for f in found or [])
+                quoted_count = sum(strip_invisible(f["passage"])[1] for f in found or []
+                                   if f["how"] != "meta description")
                 hidden = summary(found or [], max(left + title_count, count_invisible(html)) + quoted_count)
                 hidden["action"] = "removed" if drop_hidden else "marked"
                 if notes:
@@ -1213,8 +1215,9 @@ class Reader:
                    fresh: bool = False, links: bool = True, keep_hidden: bool = False, drop_hidden: bool = False) -> Page:
         """Read one page. fresh=True skips the cache (the result still refreshes it).
 
-        Hidden instruction matches are quoted by default. Set drop_hidden to omit
-        them, or keep_hidden to bypass checks and character cleanup.
+        File matches stay in place with copies at the end. HTML matches are
+        quoted by default. Set drop_hidden to omit HTML matches or keep_hidden
+        to bypass checks and character cleanup.
 
         start and max_chars cut the Markdown: read a long page in pieces by passing
         page.next_start as start. Pieces come from a short-lived cache, so the page
@@ -1355,19 +1358,27 @@ class Reader:
                 text, found = document_passages(text, matching_title)
                 if matching_title:
                     title = ""
-                text = render_passages(text, found, drop_hidden)
+                text = render_file(text, found)
                 title = neutralize(title)
-                if found or n or title_count:
+                if found or n or title_count or drop_hidden:
                     report = summary(found, n + title_count)
-                    if found:
-                        report["action"] = "removed" if drop_hidden else "marked"
-                        report["notes"] = ["visibility not checked for PDFs and plain files"]
+                    count = len(found)
+                    report["lines"] = count
+                    notes = []
+                    if count:
+                        report["action"] = "copied"
+                        subject = "1 line matches" if count == 1 else f"{count} lines match"
+                        notes.append(f"{subject} instruction patterns (not checked for visibility).")
+                    if drop_hidden:
+                        notes.append("Removal applies only to HTML. File lines stay in place.")
+                    if notes:
+                        report["notes"] = notes
                     page.hidden = report
                 page.markdown, page.title = text, title
                 if not text.strip():
                     page.ok, page.error = False, "the document has no readable text"
             except Exception:
-                page.hidden = {"notes": [SKIPPED]}
+                page.hidden = {"lines": 0, "notes": ["File check skipped after an error."]}
         page.chars = page.total_chars = len(page.markdown)
 
     async def screenshot(self, url: str, timeout: int = 30) -> tuple[bytes | None, str | None]:

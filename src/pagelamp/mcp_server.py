@@ -68,7 +68,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
-        drop_hidden: Annotated[bool, Field(description="Omit hidden instruction matches instead of quoting them.")] = False,
+        drop_hidden: Annotated[bool, Field(description="Omit matching hidden HTML passages. File lines stay in place.")] = False,
         keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
                                              "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
@@ -87,7 +87,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         and gives the reason; try another source rather than the same page again.
 
         Hidden passages matching AI instruction patterns appear as quoted page content
-        at the end. Use drop_hidden to omit them or keep_hidden to bypass checks.
+        at the end. Use drop_hidden to omit them in HTML or keep_hidden to bypass checks.
+        File matches stay in place with copies at the end. File visibility is not checked.
         """
         try:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
@@ -107,7 +108,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
                                              "to get the rest of a cut page.")] = 15000,
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text. When "
                                              "false, links are shown as plain text.")] = False,
-        drop_hidden: Annotated[bool, Field(description="Omit hidden instruction matches instead of quoting them.")] = False,
+        drop_hidden: Annotated[bool, Field(description="Omit matching hidden HTML passages. File lines stay in place.")] = False,
         keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
                                              "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
@@ -117,7 +118,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         the ones picked from list_site_pages. For one address, a CSS selector or the rest of
         a long page use read_page. To find addresses first use list_site_pages.
 
-        Hidden passages matching instruction patterns are quoted as page content by default.
+        Matching hidden HTML passages are quoted as page content by default.
+        File matches stay in place with copies at the end. File visibility is not checked.
         Results come back in the order given, separated by "---", each with its source URL.
         A page that cannot be read shows "Could not read" and the reason in its place; the
         others are still returned. More than 10 addresses returns an error and reads nothing.
@@ -187,7 +189,8 @@ def _format(page, include_links: bool = False) -> str:
     h = page.hidden or {}
     if h.get("passages") or h.get("invisible_chars") or h.get("notes"):
         note = []
-        if h.get("passages"):
+        is_file = "lines" in h
+        if h.get("passages") and not is_file:
             action = "left out" if h.get("action") == "removed" else "marked"
             note.append(f"{h['passages']} passage(s) {action} ({h['chars']} characters)")
         if h.get("instructions") and h["instructions"] != h.get("passages"):
@@ -195,8 +198,9 @@ def _format(page, include_links: bool = False) -> str:
         if h.get("invisible_chars"):
             note.append(f"{h['invisible_chars']} invisible characters were removed")
         details = list(h.get("notes", []))
-        if h.get("passages") and h.get("action") == "marked":
-            location = "Marked passages are quoted at the end of the text."
+        if h.get("passages") and h.get("action") in {"marked", "copied"}:
+            location = ("Matching lines are copied at the end of the text." if is_file else
+                        "Marked passages are quoted at the end of the text.")
             offset = h.get("marked_start")
             if offset is not None and (page.start or page.next_start is not None):
                 piece = "this piece"
@@ -208,7 +212,7 @@ def _format(page, include_links: bool = False) -> str:
             details.append(location)
         if note:
             details.insert(0, "; ".join(note) + ".")
-        head += "Hidden text: " + " ".join(details) + "\n"
+        head += ("File text: " if is_file else "Hidden text: ") + " ".join(details) + "\n"
     if page.start:
         head += f"Piece starting at character {page.start} of {page.total_chars}\n"
     body = page.markdown or "(no more text on this page)"

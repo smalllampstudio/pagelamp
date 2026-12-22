@@ -3,12 +3,13 @@
 ## 0.1.4 (not released yet)
 
 - Fixed a browser read failure on pages with an empty background color. A failed check now leaves the text available with a note.
-- Browser reads remove fixed promo bars, chat widgets and app banners while keeping ordinary cards and prices. Linked or unresolved style warnings now require matching text.
-- PDF and other file reads quote matching lines and report that visibility was not checked. Copies of the label in code and file text get a different prefix, including common lookalike letters.
-- MCP gives the starting character for quotes on long pages. Quotes no longer carry the original line indentation.
+- Browser reads remove fixed promo bars, chat widgets and app banners while keeping ordinary cards and prices. Warnings about linked styles, unresolved styles and skipped descendant rules now require matching text.
+- Markdown, PDF and other file reads keep matching lines in place and append copies under a separate file label. The CLI and MCP count matching lines and report that visibility was not checked.
+- PageLamp recognizes copies of both labels written with mathematical letters, unusual dashes or variation selectors. It preserves ideographic variants in names and counts invisible characters in page descriptions.
+- MCP gives the starting character for quotes on long pages. HTML quotes omit leading indentation. File copies keep it.
 - A higher layer can still conceal text from view. Article extraction can miss a trailing block after a hidden passage.
 - PageLamp now quotes matching hidden text at the end of the Markdown. It groups adjacent hidden elements and reports the count. Page text that copies the label gets a different prefix.
-- Use `--drop-hidden` to omit matches or `--keep-hidden` to bypass checks. Python, HTTP and both MCP reading tools accept `drop_hidden` and `keep_hidden`. Use `--show-hidden` to inspect samples.
+- Use `--drop-hidden` to omit HTML matches or `--keep-hidden` to bypass checks. Python, HTTP and both MCP reading tools accept `drop_hidden` and `keep_hidden`. Use `--show-hidden` to inspect samples.
 - The check keeps ordinary product specifications and small icon labels. It cleans selected invisible characters in titles and body text. Soft hyphens no longer add to the count.
 - Plain reads reuse CSS matches across siblings and report when they stop checking complex rules. When text matches an instruction pattern and linked styles were unavailable, the report suggests browser mode.
 - The check can miss unusual wording and mistake ordinary copy for an instruction. Very deep pages get a note if parsing stops early.

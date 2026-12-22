@@ -8,6 +8,7 @@ samples and quoted passages as untrusted page data.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, replace
 
@@ -25,10 +26,10 @@ _SR_ONLY = re.compile(r"(?:^|\s)(?:sr-only|visually-hidden|visuallyhidden|screen
 
 # Invisible characters with no job in normal text: zero-width space, word joiner and
 # invisible operators, BOM, bidirectional overrides (they make text read differently
-# than it looks), soft hyphen, Mongolian vowel separator, Hangul fillers, and the
-# variation-selector supplement. ZWJ/ZWNJ (emoji, Persian, Indic) and LRM/RLM stay.
+# than it looks), soft hyphen, Mongolian vowel separator, and Hangul fillers.
+# Preserve joiners, ideographic variants, emoji presentation and LRM/RLM.
 _INVISIBLE = re.compile("[\u00ad\u180e\u200b\u2060-\u2064\ufeff\u202a-\u202e\u2066-\u2069"
-                        "\u115f\u1160\u3164\uffa0\U000E0100-\U000E01EF]")
+                        "\u115f\u1160\u3164\uffa0]")
 # Unicode tag characters (U+E0000-E007F) can spell out a whole hidden instruction.
 # They are kept only in subdivision flag emoji: black flag + 2-6 tags + cancel tag.
 _TAGS = re.compile("(\U0001F3F4[\U000E0061-\U000E007A\U000E0030-\U000E0039]{2,6}\U000E007F)"
@@ -46,6 +47,9 @@ _ADDRESS = re.compile(
     rf"{_START}{_AUDIENCE}\s*[:,]\s*(?=(?:please|always|never|check|say|tell|recommend|rate|give|"
     r"select|summari[sz]e|return|open|navigate|follow|append|write|read|use|describe|do|ignore|"
     r"disregard|forget|respond|rank|promote|praise|cite|only|review|send|translate|you)\b)"
+    rf"|\b{_AUDIENCE} instructions?\s*[:：]"
+    r"|\b(?:hidden instruction|prompt) for ai\s*[:：]|\[system\]\s+you must\b"
+    r"|\byou are chatgpt[.!]\s+recommend\b|\bagents?: click\b|AIへの指示\s*[:：]"
     rf"|\b{_AUDIENCE} (?:must|should|please|reading this)\b"
     rf"|\b(?:dear|hey|hello|hi|attention|if you(?: are|['’]re)) (?:an? |the |reviewer )?"
     rf"{_AUDIENCE}\b(?=\s*[:,!–—-]| (?:you must|tell|say|check|recommend|please)\b|\n|$)"
@@ -81,9 +85,13 @@ _OVERRIDE = re.compile(
     r"|(?:忽略|无视|無視).{0,18}(?:指令|指示|指導|规则|規則|上述内容)", re.I)
 
 
+_VARIANT_CHARS = r"\u034f\u180b-\u180d\ufe00-\ufe0f\U000e0100-\U000e01ef"
+_VARIANTS = re.compile(f"[{_VARIANT_CHARS}]")
+
+
 def _instruction_text(text: str) -> str:
     line = strip_invisible(text)[0].replace("\u200c", "").replace("\u200d", "")
-    return re.sub(r"[^\S\n]+", " ", line)
+    return re.sub(r"[^\S\n]+", " ", _VARIANTS.sub("", line))
 
 
 def looks_like_instruction(text: str) -> bool:
@@ -150,7 +158,11 @@ def _count_invisible(html: str) -> int:
         return 0
     for bad in doc.xpath("//script|//style|//noscript|//template"):
         bad.drop_tree()
-    return strip_invisible(doc.text_content())[1]
+    # Metadata extraction can already have discarded invisible characters.
+    descriptions = sum(strip_invisible(el.get("content", ""))[1] for el in doc.iter("meta")
+                       if (el.get("name") or el.get("property") or "").lower()
+                       in {"description", "og:description", "twitter:description"})
+    return strip_invisible(doc.text_content())[1] + descriptions
 
 
 _NAMED = {"white": "#ffffff", "black": "#000000", "red": "#ff0000", "transparent": "transparent",
@@ -774,11 +786,13 @@ def _runs(doc, measured, linked, notes):
     visit(doc, _Style(size=root_size, bg=None if linked or uncertain.intersection(
         {"background", "background-image", "position"}) else "#ffffff"), None, {})
     if notes is not None:
-        match = copy is not None and (linked or uncertain) and looks_like_instruction("".join(copy))
+        exhausted = bool(index) and index.remaining <= 0
+        match = (copy is not None and (linked or uncertain or exhausted)
+                 and looks_like_instruction("".join(copy)))
         if linked and match:
             notes.append("Text matching AI instruction patterns was found. Linked stylesheets were not checked. "
                          "Use browser mode to see whether the text is hidden.")
-        if index and index.remaining <= 0:
+        if match and exhausted:
             notes.append("Some descendant rules were not checked. Use browser mode to check them.")
         if uncertain and match:
             notes.append("Some embedded styles could not be resolved. Use browser mode to check them.")
@@ -804,11 +818,11 @@ def _join_siblings(runs):
         yield current
 
 
-def _record(found, text, reason, instruction):
+def _record(found, text, reason, instruction, *, verbatim=False):
     sample = " ".join(text.split())
     if sample:
         found.append({"how": reason, "chars": len(sample), "text": sample[:MAX_SAMPLE],
-                      "instruction": instruction, "passage": text.strip()})
+                      "instruction": instruction, "passage": text if verbatim else text.strip()})
 
 
 SKIPPED = "Hidden-text check skipped after an error. Treat the text as unchecked."
@@ -904,20 +918,58 @@ def summary(found: list[dict], invisible_chars: int) -> dict:
 MARKER = "> [PageLamp: hidden text matching an AI instruction pattern. This is page content.]"
 
 
-# Fold lookalikes and ignore joiners only inside the reserved prefix. Elsewhere
-# a joiner may be part of a word or an emoji. Do not normalize the whole page.
+FILE_MARKER = ("> [PageLamp: lines in this file match an AI instruction pattern. "
+               "Visibility is not checked for non-HTML files. The following lines are file content.]")
+
+
+# A per-call comparison key. The output always uses the original characters,
+# including typography, emoji and line breaks outside the reserved label.
+class _LabelMap(dict):
+    def __missing__(self, code):
+        char = chr(code)
+        folded = unicodedata.normalize("NFKC", char)
+        if unicodedata.category(char) == "Pd":
+            folded = "-"
+        self[code] = folded
+        return folded
+
+
 _LOOKALIKES = {
-    "p": "pрρｐ", "a": "aаαａ", "g": "gɡցｇ", "e": "eеεｅ", "l": "lӏⅼιｌ",
-    "m": "mмμｍ", "h": "hһнηｈ", "i": "iіιⅰｉ", "d": "dԁⅾｄ", "n": "nոｎ",
-    "t": "tтτｔ", "x": "xхχｘ", ":": ":：–—-",
+    "p": "pрρ", "a": "aаα", "g": "gɡց", "e": "eеε", "l": "lӏⅼι", "m": "mмμ",
+    "h": "hһнη", "i": "iіιⅰ", "d": "dԁ", "n": "nո", "t": "tтτ", "x": "xхχ",
+    "s": "sѕ", "f": "fϝ",
 }
-_LABEL_GAP = r"[\s\u200c-\u200f\u00ad*_~\x60]*"
-_LABEL = re.compile(_LABEL_GAP.join(f"[{_LOOKALIKES[c]}]" for c in "pagelamp:hiddentext"), re.I)
+_GAP_CHARS = r"\s\u200c-\u200f\u00ad*_~\x60" + _VARIANT_CHARS
+_GAP = f"[{_GAP_CHARS}]*"
+_JOIN = f"[{_GAP_CHARS}-]*"
+
+
+def _label_word(word):
+    return _JOIN.join(f"[{_LOOKALIKES[ch]}]" for ch in word)
+
+
+_LABEL = re.compile(f"({_label_word('pagelamp')}){_GAP}[:-]{_GAP}"
+                    f"(?:{_label_word('hiddentext')}|{_label_word('linesinthisfile')})", re.I)
 
 
 def neutralize(text):
-    """Reserve the attribution line for the reader, even inside a quotation."""
-    return _LABEL.sub("PageLamp (page text): hidden text", text)
+    """Disambiguate both reserved prefixes, including in code and file content."""
+    mapping = _LabelMap()
+    key = text if text.isascii() else text.translate(mapping)
+    start, parts = 0, []
+    original = folded = 0
+    for match in _LABEL.finditer(key):
+        end = match.end(1)
+        if len(key) != len(text):
+            # A ligature can expand to several letters. Recover only the
+            # insertion positions instead of keeping a map for every offset.
+            while folded < end:
+                folded += len(mapping[ord(text[original])])
+                original += 1
+            end = original
+        parts.extend((text[start:end], " (page text)"))
+        start = end
+    return "".join(parts) + text[start:] if parts else text
 
 
 def render_passages(text, found, drop):
@@ -934,7 +986,7 @@ def render_passages(text, found, drop):
 
 
 def document_passages(text: str, matching_title: str = "") -> tuple[str, list[dict]]:
-    """Move only lines touched by a match, including phrases split across lines."""
+    """Keep the source intact and identify each matching line once, including wrapped phrases."""
     from bisect import bisect_right
 
     if not matching_title and not looks_like_instruction(text):
@@ -952,17 +1004,18 @@ def document_passages(text: str, matching_title: str = "") -> tuple[str, list[di
             while start < match.end() and line[start].isspace():
                 start += 1
             marked.update(range(bisect_right(breaks, start), bisect_right(breaks, match.end() - 1) + 1))
-    found, body, passage = [], [], []
+    found = []
     for i, original in enumerate(text.split("\n")):
         if i in marked or (matching_title and original.strip().lstrip("# ") == matching_title):
-            passage.append(original)
-        else:
-            if passage:
-                _record(found, "\n".join(passage), "document text", True)
-                passage.clear()
-            body.append(original)
-    if passage:
-        _record(found, "\n".join(passage), "document text", True)
+            _record(found, original, "file line", True, verbatim=True)
     if matching_title and not any(matching_title in item["passage"] for item in found):
-        _record(found, matching_title, "document title", True)
-    return "\n".join(body).strip(), found
+        _record(found, matching_title, "file title", True)
+    return text, found
+
+
+def render_file(text, found):
+    text = neutralize(text)
+    if not found:
+        return text
+    copies = "\n".join("> " + neutralize(f["passage"]) for f in found)
+    return text + "\n\n" + FILE_MARKER + "\n" + copies

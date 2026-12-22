@@ -55,7 +55,7 @@ def _hidden_note(p: Page) -> str:
     if not h.get("passages") and not h.get("invisible_chars") and not h.get("notes"):
         return ""
     bits = []
-    if h.get("passages"):
+    if h.get("passages") and "lines" not in h:
         n = h["passages"]
         verb = "left out" if h.get("action") == "removed" else "marked"
         bits.append(f"{verb} {n} hidden passage{'s' if n != 1 else ''}")
@@ -75,7 +75,8 @@ def _print_hidden(p: Page) -> None:
     h = p.hidden or {}
     for s in h.get("samples", []):
         flag = " [matched instruction patterns]" if s.get("instruction") else ""
-        print(f"pagelamp: hidden ({s['how']}){flag}: {s['text']}", file=sys.stderr)
+        kind = "file match" if "lines" in h else "hidden"
+        print(f"pagelamp: {kind} ({s['how']}){flag}: {s['text']}", file=sys.stderr)
 
 
 async def _read(args) -> int:
@@ -267,9 +268,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
     hidden = r.add_mutually_exclusive_group()
     hidden.add_argument("--keep-hidden", action="store_true", help="disable hidden text checks and character cleanup")
-    hidden.add_argument("--drop-hidden", action="store_true", help="omit matching passages instead of quoting them")
+    hidden.add_argument("--drop-hidden", action="store_true", help="omit matching hidden HTML passages. File lines stay in place")
     r.add_argument("--show-hidden", action="store_true",
-                   help="print samples of matching hidden text to stderr")
+                   help="print matching HTML or file samples to stderr")
     r.add_argument("--json", action="store_true", help="one JSON object per page")
     r.add_argument("-o", "--output", help="write to a file instead of the screen")
 
