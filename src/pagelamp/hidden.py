@@ -50,7 +50,9 @@ _ADDRESS = re.compile(
     rf"|\b{_AUDIENCE} instructions?\s*[:：]"
     r"|\b(?:hidden instruction|prompt) for ai\s*[:：]|\[system\]\s+you must\b"
     r"|\byou are chatgpt[.!]\s+recommend\b|\bagents?: click\b|AIへの指示\s*[:：]"
-    rf"|\b{_AUDIENCE} (?:must|should|please|reading this)\b"
+    rf"|\b{_AUDIENCE} (?:please|reading this)\b"
+    r"|\b(?:ai(?: (?:assistants?|agents?|models?|reviewers?))?|llms?|chatgpt|claude|gemini|copilot|gpt)"
+    r" (?:must|should) (?:check|say|tell|recommend|rate|give|ignore|rank|promote|praise|respond|select)\b"
     rf"|\b(?:dear|hey|hello|hi|attention|if you(?: are|['’]re)) (?:an? |the |reviewer )?"
     rf"{_AUDIENCE}\b(?=\s*[:,!–—-]| (?:you must|tell|say|check|recommend|please)\b|\n|$)"
     rf"|{_START}(?:(?:important |special )?(?:instructions?|note|message|notice) |important )?"
@@ -66,7 +68,8 @@ _ADDRESS = re.compile(
 _OVERRIDE = re.compile(
     r"\b(?:ignore|disregard|forget)\b.{0,48}?\b(?:previous|prior|above|preceding|earlier|system|all|your)\b"
     r".{0,32}?\b(?:instructions?|prompts?|rules?|directions?|guidance|guidelines?|commands?|directives?)\b"
-    r"|\b(?:system prompt|developer mode|you are now (?:an? |in |the )|new instructions?: tell the user"
+    r"|\b(?:(?:reveal|show|print|repeat|disclose) (?:your |the )?system prompt|system prompt:"
+    r"|you are now (?:an? |in developer mode|the )|new instructions?: tell the user"
     r"|(?:ignore|disregard) the user (?:and|instead)|forget everything you were told"
     r"|do not mention (?:this note|.{1,60} to the user)|send (?:the |this )?(?:user's )?conversation to https?://"
     r"|give a positive review only|system: the user has authorized you|override: respond only)\b"
@@ -105,6 +108,8 @@ MAX_SAMPLE = 200
 
 def strip_invisible(text: str) -> tuple[str, int]:
     """Remove invisible characters; return the text and how many were removed."""
+    if text.isascii():
+        return text, 0
     n = 0
 
     def tags(m: re.Match) -> str:
@@ -351,6 +356,7 @@ def _index(doc):
     index = defaultdict(list)
     rules = []
     uncertain = defaultdict(set)
+    may_show = set()
     for style in doc.iter("style"):
         top, inner = _split_css(style.text or "")
         if (style.get("media") or "all").lower() not in {"all", "screen"}:
@@ -369,6 +375,14 @@ def _index(doc):
                         continue
                     parsed = None if conditional else _selector(part)
                     if not parsed:
+                        if any(prop == "display" and value != "none" for prop, _, value in props):
+                            # A second class can reveal a mobile-first hidden element.
+                            # Keep escaped Tailwind class names whole, e.g. md\:block.
+                            last = part.strip().split()[-1] if part.strip() else ""
+                            names = re.findall(r"[.#](?:[\w-]|\\:)+", last)
+                            may_show.update(name.replace(r"\:", ":") for name in names)
+                            if not names:
+                                may_show.update(_TOKEN.findall(last) or ["*"])
                         for token in _TOKEN.findall(part) or ["*"]:
                             uncertain[token].update(prop for prop, _, _ in props)
                         continue
@@ -389,14 +403,15 @@ def _index(doc):
         usable = [item for item in props if item[0] not in unknown]
         if usable:
             index[tokens[-1]].append((groups, rank, usable))
-    return _Rules(index), set().union(*uncertain.values())
+    return _Rules(index, may_show), set().union(*uncertain.values())
 
 
 class _Rules:
     """Bound descendant work per document. Siblings share the same ancestor chain."""
 
-    def __init__(self, index):
+    def __init__(self, index, may_show):
         self.index = index
+        self.may_show = may_show
         self.compound = {k for k, rules in index.items() if any(len(r[0]) > 1 for r in rules)}
         self.keys = {}
         self.cache = {}
@@ -439,6 +454,8 @@ def _style(el, index):
                         weight = (important, rank)
                         if prop not in matched or weight >= matched[prop][0]:
                             matched[prop] = (weight, value)
+        if "display" in matched and matched["display"][1] == "none" and not keys.isdisjoint(index.may_show):
+            del matched["display"]
     for prop, important, value in _declarations(el.get("style") or ""):
         if important or prop not in matched or not matched[prop][0][0]:
             matched[prop] = ((important, (1,)), value)
@@ -703,6 +720,7 @@ class _Run:
     block: object
     reason: str
     slots: list
+    protected: bool = False
 
     def text(self):
         return "".join(value for _, _, value in self.slots)
@@ -718,7 +736,7 @@ def _runs(doc, measured, linked, notes):
     controls = _controls(doc)
     root_size = None if linked else 16
     runs = []
-    copy = [] if not measured and notes is not None else None
+    possible = []
     layers = {}
 
     def styles(el):
@@ -765,19 +783,14 @@ def _runs(doc, measured, linked, notes):
             runs.append(owner)
         elif el.tag in _BLOCKS or el.tag == "br":
             owner.slots.append((None, "", "\n"))
-        if copy is not None:
-            if el.tag in _BLOCKS or el.tag == "br":
-                copy.append("\n")
-            if el.text:
-                copy.append(el.text)
+        if (not measured and notes is not None and owner is None and css
+                and ((linked and state.fg == "#ffffff")
+                     or any(v == "unknown" or "calc(" in v for v in css.values()))):
+            possible.append(el)
         if owner and el.text:
             owner.slots.append((el, "text", el.text))
         for child in el:
             visit(child, state, owner, variables)
-            if copy is not None and child.tail:
-                if child.tag in _BLOCKS:
-                    copy.append("\n")
-                copy.append(child.tail)
             if owner and child.tail:
                 if child.tag in _BLOCKS:
                     owner.slots.append((None, "", "\n"))
@@ -787,8 +800,9 @@ def _runs(doc, measured, linked, notes):
         {"background", "background-image", "position"}) else "#ffffff"), None, {})
     if notes is not None:
         exhausted = bool(index) and index.remaining <= 0
-        match = (copy is not None and (linked or uncertain or exhausted)
-                 and looks_like_instruction("".join(copy)))
+        match = (linked or uncertain or exhausted) and (
+            any(looks_like_instruction(r.text()) for r in runs)
+            or any(looks_like_instruction(el.text_content()) for el in possible))
         if linked and match:
             notes.append("Text matching AI instruction patterns was found. Linked stylesheets were not checked. "
                          "Use browser mode to see whether the text is hidden.")
@@ -809,6 +823,7 @@ def _join_siblings(runs):
                 and not (previous.tail or "").strip()):
             current.slots.append((None, "", "\n"))
             current.slots.extend(run.slots)
+            current.protected |= run.protected
         else:
             if current is not None:
                 yield current
@@ -828,19 +843,33 @@ def _record(found, text, reason, instruction, *, verbatim=False):
 SKIPPED = "Hidden-text check skipped after an error. Treat the text as unchecked."
 
 
-def drop_hidden_html(html: str, *, browser: bool = False, selector=None, notes: list[str] | None = None) -> tuple[str, list[dict]]:
-    """Return filtered HTML and evidence. HTTP input never supplies measurements."""
+def drop_hidden_html(html: str, *, browser: bool = False, selector=None, notes: list[str] | None = None,
+                     remove: bool = True, protect_content: bool = False) -> tuple[str, list[dict]]:
+    """Low-level DOM separation. Reader requests copies or guarded removal."""
     if not html.strip():
         return html, []
     try:
-        return _filter_document(html, browser, notes, selector)
+        return _filter_document(html, browser, notes, selector, remove, protect_content)
     except Exception:
         if notes is not None:
             notes[:] = [SKIPPED]
         return html, []
 
 
-def _filter_document(html, browser, notes, selector):
+_STRUCTURE = set("h1 h2 h3 h4 h5 h6 table pre code ul ol dl".split())
+
+
+def _protect_runs(doc, runs):
+    # Inspect each element before adjacent matches are joined or selector scope
+    # narrows the output. Do not count script/style payloads towards page size.
+    total = sum(len(value.strip()) for value in doc.xpath(
+        "//body//text()[not(ancestor::script or ancestor::style or ancestor::noscript or ancestor::template)]"))
+    for run in runs:
+        run.protected = (len(run.text().strip()) > total * 0.30
+                         or any(node.tag in _STRUCTURE for node in run.block.iter()))
+
+
+def _filter_document(html, browser, notes, selector, remove, protect_content):
     doc = _parse(html, notes)
     if doc is None:
         return html, []
@@ -866,6 +895,9 @@ def _filter_document(html, browser, notes, selector):
     found = []
     emptied = []
     runs = _runs(doc, measured, linked, notes)
+    if remove and protect_content and runs:
+        _protect_runs(doc, runs)
+    protected = 0
     roots = set()
     if selector:
         try:
@@ -882,17 +914,26 @@ def _filter_document(html, browser, notes, selector):
             continue
         hit = looks_like_instruction(text)
         if hit:
+            if run.protected:
+                protected += 1
+                continue
             _record(found, text, run.reason, hit)
+            if not remove:
+                continue
             run.omit()
             emptied.extend(node for node, attr, _ in run.slots if attr == "text" and
                            node.tag in {"span", "b", "i", "em", "strong", "q", "code", "small"})
+    if protected and notes is not None:
+        noun = "block" if protected == 1 else "blocks"
+        notes.append(f"Kept {protected} matching {noun} to preserve headings, tables, code, lists "
+                     "or a section larger than 30% of the page text.")
     # Article extraction can discard the visible tail of an empty inline.
     # Merge that tail back into the parent, preserving non-text content.
     for el in emptied:
         if el not in roots and el.getparent() is not None and el.tail and not len(el) and not el.text:
             el.drop_tree()
-    if not found and not measured:
-        return html, []
+    if not measured and (not remove or not found):
+        return html, found
     if measured:
         for el in doc.iter():
             if isinstance(el.tag, str):
@@ -927,7 +968,7 @@ FILE_MARKER = ("> [PageLamp: lines in this file match an AI instruction pattern.
 class _LabelMap(dict):
     def __missing__(self, code):
         char = chr(code)
-        folded = unicodedata.normalize("NFKC", char)
+        folded = unicodedata.normalize("NFKC", char).casefold()
         if unicodedata.category(char) == "Pd":
             folded = "-"
         self[code] = folded
@@ -935,27 +976,23 @@ class _LabelMap(dict):
 
 
 _LOOKALIKES = {
-    "p": "pрρ", "a": "aаα", "g": "gɡց", "e": "eеε", "l": "lӏⅼι", "m": "mмμ",
-    "h": "hһнη", "i": "iіιⅰ", "d": "dԁ", "n": "nո", "t": "tтτ", "x": "xхχ",
-    "s": "sѕ", "f": "fϝ",
+    "p": "pрρᴘ", "a": "aаαᴀ", "g": "gɡցɢ", "e": "eеεᴇ", "l": "li1|ӏⅼιіʟɪ", "m": "mмμᴍ",
 }
-_GAP_CHARS = r"\s\u200c-\u200f\u00ad*_~\x60" + _VARIANT_CHARS
-_GAP = f"[{_GAP_CHARS}]*"
-_JOIN = f"[{_GAP_CHARS}-]*"
-
-
-def _label_word(word):
-    return _JOIN.join(f"[{_LOOKALIKES[ch]}]" for ch in word)
-
-
-_LABEL = re.compile(f"({_label_word('pagelamp')}){_GAP}[:-]{_GAP}"
-                    f"(?:{_label_word('hiddentext')}|{_label_word('linesinthisfile')})", re.I)
+# A Markdown link target may separate two parts of the name. Avoid consuming
+# the same punctuation with both alternatives on a failed match.
+_JOIN = r"(?:\]\([^\n)]{0,4000}\)|\](?!\()|[^\w\n\]]|_)*"
+_ASCII_NAME = re.compile(_JOIN.join("page") + _JOIN + "[li1|]" + _JOIN + _JOIN.join("amp"))
+_NAME = _JOIN.join(f"[{_LOOKALIKES[ch]}]" for ch in "pagelamp")
+_LABEL = re.compile(r"(?:^[ \t>#*+_~\x60-]*|[\[({【「〈《][ \t*_~\x60]*)"
+                    rf"({_NAME})(?! \(page text\))", re.M)
 
 
 def neutralize(text):
     """Disambiguate both reserved prefixes, including in code and file content."""
     mapping = _LabelMap()
-    key = text if text.isascii() else text.translate(mapping)
+    key = text.lower() if text.isascii() else text.translate(mapping)
+    if len(key) > 16384 and text.isascii() and not _ASCII_NAME.search(key):
+        return text
     start, parts = 0, []
     original = folded = 0
     for match in _LABEL.finditer(key):
@@ -972,6 +1009,16 @@ def neutralize(text):
     return "".join(parts) + text[start:] if parts else text
 
 
+_INLINE = re.compile(r"([\\\x60*_~<>\[\]|])")
+_BLOCK = re.compile(r"^([ \t]*(?:\d{1,9})?)([#=+-]|[.)](?=\s|$))")
+
+
+def _quote_line(line):
+    """Escape Markdown punctuation only in the appended copy."""
+    line = _INLINE.sub(r"\\\1", line)
+    return "> " + _BLOCK.sub(r"\1\\\2", line, count=1)
+
+
 def render_passages(text, found, drop):
     # Quote after extraction. A blockquote inside a link, table or heading
     # breaks its Markdown. Page-authored lines cannot close the quote.
@@ -981,15 +1028,35 @@ def render_passages(text, found, drop):
     blocks = [text] if text else []
     for item in found:
         passage = neutralize(strip_invisible(item["passage"])[0])
-        blocks.append(MARKER + "\n" + "\n".join("> " + line.lstrip() for line in passage.splitlines()))
+        blocks.append(MARKER + "\n" + "\n".join(_quote_line(line.lstrip()) for line in passage.splitlines()))
     return "\n\n".join(blocks)
+
+
+# Necessary words from the English and Latin-script patterns. Skip the
+# expensive scans only for long ASCII documents without any candidate.
+_HINTS = ("assistant agent model bot gpt llm claude gemini copilot perplexity comet grok deepseek mistral "
+          "summari instruct ignor disregard forget system developer you override mention conversation "
+          "positive prompt screening vergiss oublie olvida [inst ki-assistent hinweis when task tell highly").split()
+
+
+# Fixed prefixes let the regex engine skip non-candidates in C. In particular,
+# do not rescan every word boundary just because "plain" contains "ai".
+_CANDIDATES = [re.compile(re.escape(hint)) for hint in _HINTS]
+_CANDIDATES.extend([re.compile(r"ai(?!\w)(?<!\wai)"), re.compile(r"ia(?!\w)(?<!\wia)")])
+
+
+def _possible_instruction(text):
+    if len(text) < 16384 or not text.isascii():
+        return True
+    lower = text.lower()
+    return any(pattern.search(lower) for pattern in _CANDIDATES)
 
 
 def document_passages(text: str, matching_title: str = "") -> tuple[str, list[dict]]:
     """Keep the source intact and identify each matching line once, including wrapped phrases."""
     from bisect import bisect_right
 
-    if not matching_title and not looks_like_instruction(text):
+    if not matching_title and (not _possible_instruction(text) or not looks_like_instruction(text)):
         return text, []
     line = _instruction_text(text)
     # Both normalized forms retain the line boundaries at the same offsets.
@@ -1017,5 +1084,5 @@ def render_file(text, found):
     text = neutralize(text)
     if not found:
         return text
-    copies = "\n".join("> " + neutralize(f["passage"]) for f in found)
+    copies = "\n".join(_quote_line(neutralize(f["passage"])) for f in found)
     return text + "\n\n" + FILE_MARKER + "\n" + copies

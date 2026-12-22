@@ -268,7 +268,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
     hidden = r.add_mutually_exclusive_group()
     hidden.add_argument("--keep-hidden", action="store_true", help="disable hidden text checks and character cleanup")
-    hidden.add_argument("--drop-hidden", action="store_true", help="omit matching hidden HTML passages. File lines stay in place")
+    hidden.add_argument("--drop-hidden", action="store_true", help="omit small unstructured hidden HTML matches. File lines stay in place")
     r.add_argument("--show-hidden", action="store_true",
                    help="print matching HTML or file samples to stderr")
     r.add_argument("--json", action="store_true", help="one JSON object per page")

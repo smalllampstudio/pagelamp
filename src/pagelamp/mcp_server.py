@@ -68,7 +68,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
-        drop_hidden: Annotated[bool, Field(description="Omit matching hidden HTML passages. File lines stay in place.")] = False,
+        drop_hidden: Annotated[bool, Field(description="Omit small hidden HTML matches. Keep structured blocks and file lines.")] = False,
         keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
                                              "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
@@ -86,8 +86,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         (robots.txt, CAPTCHA, HTTP error, over 25 MB), the reply starts with "Could not read"
         and gives the reason; try another source rather than the same page again.
 
-        Hidden passages matching AI instruction patterns appear as quoted page content
-        at the end. Use drop_hidden to omit them in HTML or keep_hidden to bypass checks.
+        HTML matches stay in place with quoted copies at the end. Use drop_hidden to
+        omit small unstructured HTML matches or keep_hidden to bypass checks.
         File matches stay in place with copies at the end. File visibility is not checked.
         """
         try:
@@ -108,7 +108,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
                                              "to get the rest of a cut page.")] = 15000,
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text. When "
                                              "false, links are shown as plain text.")] = False,
-        drop_hidden: Annotated[bool, Field(description="Omit matching hidden HTML passages. File lines stay in place.")] = False,
+        drop_hidden: Annotated[bool, Field(description="Omit small hidden HTML matches. Keep structured blocks and file lines.")] = False,
         keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
                                              "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
@@ -118,7 +118,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         the ones picked from list_site_pages. For one address, a CSS selector or the rest of
         a long page use read_page. To find addresses first use list_site_pages.
 
-        Matching hidden HTML passages are quoted as page content by default.
+        Matching hidden HTML passages stay in place with quoted copies at the end.
         File matches stay in place with copies at the end. File visibility is not checked.
         Results come back in the order given, separated by "---", each with its source URL.
         A page that cannot be read shows "Could not read" and the reason in its place; the
