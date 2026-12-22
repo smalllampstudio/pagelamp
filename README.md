@@ -482,6 +482,9 @@ Yes, from a link or from your disk: `pagelamp paper.pdf slides.pptx`. EPUB, CSV,
 **Does it get past Cloudflare checks or CAPTCHAs?**
 No. It stops and tells you. See [What it will not do](#what-it-will-not-do).
 
+**What does it do with hidden text aimed at AI tools?**
+When hidden HTML on a page reads like an instruction to an AI, PageLamp adds a copy of it to the end of the Markdown under its own label. The page text itself stays as it was. Use `--drop-hidden` to leave small matches out, or `--keep-hidden` to turn the check off. It works by matching wording, so it can miss unusual phrasing and flag ordinary text. Treat any web page as untrusted input. Details are [above](#hidden-text).
+
 **Does it work on Windows?**
 It is tested on macOS and Linux. Windows is not tested yet; reports are welcome.
 

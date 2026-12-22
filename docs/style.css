@@ -155,6 +155,13 @@ h2 { font-size: clamp(1.5rem, 2.6vw, 2rem); line-height: 1.15; letter-spacing: -
 .md .h { color: var(--text-primary); font-weight: 700; }
 .md .l { color: var(--accent-text); }
 
+.demo .md pre { height: auto; }
+#hidden .more code { white-space: nowrap; }
+.demo mark { background: color-mix(in srgb, var(--accent-mark) 22%, transparent); color: var(--text-primary); display: block; margin: 0 calc(-1 * var(--space-sm)); padding: var(--space-s) var(--space-sm); border-radius: var(--radius-small); }
+.seen { flex: 1; background: var(--bg-base); padding: var(--space-l) var(--space-xl); }
+.seen p { margin: 0 0 var(--space-m); max-width: 34rem; }
+.seen .seen-h { font-size: 1.4rem; font-weight: 700; line-height: 1.2; letter-spacing: -.015em; }
+
 /* formats */
 .formats { width: 100%; border-collapse: collapse; }
 .formats th, .formats td { text-align: left; padding: var(--space-m) 0; border-bottom: 1px solid var(--line-hairline); vertical-align: top; }
