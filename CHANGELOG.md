@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.5
 
-- Long pages and articles come out more complete where the extractor used to drop headings, code or whole paragraphs, for example parts of the Go, Bash and Kubernetes documentation. PageLamp takes the wider reading only when it adds paragraphs and keeps what the page had before. Most pages do not change.
+- Long pages and articles come out more complete where the extractor used to drop headings, code or whole paragraphs, for example in the Go, Java and Python documentation. PageLamp takes a wider reading only when it adds paragraphs and keeps the links, tables, quotes and code the page had before. Most pages do not change.
 - Browser mode: some sites came back with one or two hundred characters because pop-up cleanup removed the article along with the pop-ups. When the page's title and main region are lost this way, PageLamp now reads that region as it was before the cleanup. Other pages are read as before.
 
 ## 0.1.4
