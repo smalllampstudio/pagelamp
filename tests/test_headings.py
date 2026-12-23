@@ -104,3 +104,54 @@ def test_deep_and_broken_pages_are_read():
     deep = "<div>" * 5000 + f"<h2>One</h2><p>{ONE}</p>" + "</div>" * 5000
     for html in (page(deep), "<h2", "<h2>One</h2>", "<!-- <h2>x</h2> -->"):
         assert "The first section" in restore_headings(ONE, html)
+
+
+def test_a_block_that_opens_at_the_end_of_a_line_does_not_turn_code_inside_out():
+    md = ("A common pattern for sharing: ```\nFROM base AS dev\n```\nThe tag values are optional here.\n\n"
+          "```dockerfile\nRUN --mount=type=cache go build\n```")
+    html = page("<ul><li>A common pattern for sharing: <pre>FROM base AS dev</pre></li></ul>"
+                "<p>The tag values are optional here.</p><h2>Cache mounts</h2>"
+                "<pre>RUN --mount=type=cache go build</pre>")
+    assert restore_headings(md, html) == md.replace("```dockerfile", "## Cache mounts\n\n```dockerfile")
+
+
+def test_a_tilde_line_inside_code_is_code():
+    md = f"```\n~~~\nlamp --clean the-glass\n```\n\n{ONE}"
+    html = page(f"<h2>Usage</h2><pre>lamp --clean the-glass</pre><h2>One</h2><p>{ONE}</p>")
+    out = restore_headings(md, html)
+    assert out == "## Usage\n\n" + md.replace(ONE, "## One\n\n" + ONE)
+
+
+def test_a_heading_spread_over_lines_is_not_doubled():
+    html = page(f"<h4><a href='#f'>func ServeFile</a> <span>added in</span> <span>go1.22.0</span></h4><p>{ONE}</p>")
+    md = f"#### func [ServeFile](https://x/y)\n  added in\n  go1.22.0\n\n{ONE}"
+    assert restore_headings(md, html) == md
+
+
+def test_sections_that_open_with_the_same_words_do_not_pile_up():
+    same = "<p>Support in all current engines.</p>"
+    html = page(f"<h4>The p element</h4>{same}<p>{ONE}</p><h4>The hr element</h4>{same}<p>{TWO}</p>")
+    md = f"Support in all current engines.\n\n{TWO}"
+    assert restore_headings(md, html) == md
+
+
+def test_a_dropped_table_of_contents_does_not_leave_its_heading():
+    html = page(f'<div><h2>Contents</h2><div><a href="#a">Filling the lamp with oil</a></div></div>'
+                f'<h2 id="a">Filling the lamp with oil</h2><p>{ONE}</p>')
+    md = f"## Filling the lamp with oil\n\n{ONE}"
+    assert restore_headings(md, html) == md
+
+
+def test_a_short_term_stays_under_its_heading():
+    html = page(f"<h2>Parameters</h2><dl><dt>UNIQUE</dt><dd><p>{ONE}</p></dd></dl>")
+    assert restore_headings(f"`UNIQUE`\n\n{ONE}", html) == f"## Parameters\n\n`UNIQUE`\n\n{ONE}"
+
+
+def test_very_many_headings_do_not_take_forever():
+    import time
+
+    text = "a" * 1_000_000
+    html = page("".join(f"<h2>Part {i}</h2><p>{'a' * 200}</p>" for i in range(6000)))
+    start = time.perf_counter()
+    assert restore_headings(text, html) == text
+    assert time.perf_counter() - start < 10

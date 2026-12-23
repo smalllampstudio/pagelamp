@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections import Counter
 
 from .hidden import looks_like_instruction, strip_invisible
 from .rescue import _hidden
@@ -25,10 +26,11 @@ _BLOCKS = {"address", "article", "aside", "blockquote", "body", "dd", "details",
            "figcaption", "figure", "form", "header", "li", "main", "ol", "p", "pre", "section",
            "summary", "table", "tbody", "td", "th", "thead", "tr", "ul"}
 _TARGET = re.compile(r"(?<=\])\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}\)")
-_FENCE = re.compile(r"\s*(?:```|~~~)")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})\s*(\S?)")
 _ENOUGH = 12  # characters of following text needed to place a heading
 _PROBE = 40   # characters compared; more when the same words open several sections
 _LONG_PROBE = 160
+_MAX_WORK = 5_000_000_000  # headings times characters; real pages stay far below
 _KEPT_BLOCKS = 6  # blocks of text after a heading that are looked at
 # Captions, tables and boxed notes beside the text. The extractor often leaves them out while
 # it keeps the section they stand in.
@@ -82,13 +84,14 @@ def _sections(doc) -> list[tuple[int, str, list[tuple[str, bool]]]]:
     an empty title; it still ends the section before it."""
     out: list[tuple[int, str, list[tuple[str, bool]]]] = []
     blocks: list[tuple[str, bool]] = []
-    text = ""
+    parts: list[str] = []
 
     def close(beside):
-        nonlocal text
-        if _key(text) and len(blocks) < _KEPT_BLOCKS:
-            blocks.append((text, beside))
-        text = ""
+        if parts and len(blocks) < _KEPT_BLOCKS:
+            text = "".join(parts)
+            if _key(text):
+                blocks.append((text, beside))
+        parts.clear()
 
     # An explicit stack, as pages can be nested thousands deep.
     stack: list[tuple] = [("open", doc, True, False)]
@@ -98,7 +101,7 @@ def _sections(doc) -> list[tuple[int, str, list[tuple[str, bool]]]]:
             close(beside)
             continue
         if step == "tail":
-            text += el.tail or ""
+            parts.append(el.tail or "")
             continue
         if _skipped(el):
             continue
@@ -116,7 +119,7 @@ def _sections(doc) -> list[tuple[int, str, list[tuple[str, bool]]]]:
         if el.tag in _BLOCKS or el.tag in _LEVELS or el.tag == "br":
             close(beside)
             stack.append(("end", el, usable, inner))
-        text += el.text or ""
+        parts.append(el.text or "")
         usable = usable and el.tag not in _NOT_SECTIONS
         for child in reversed(el):
             stack.append(("tail", child, usable, inner))
@@ -132,22 +135,29 @@ class _Text:
         self.lines = md.split("\n")
         self.keys = [_key(_TARGET.sub("", line)) for line in self.lines]
         self.starts, self.numbers = [], []
-        at, inside, opened = 0, False, None
-        self.fence: dict[int, int | None] = {}  # line -> its opening fence, or None
+        at = 0
+        mark, opened = "", None  # the fence that is open, and the line a heading may go before
+        self.fence: dict[int, int | None] = {}  # line of code -> that line
         for i, line in enumerate(self.lines):
-            if _FENCE.match(line):
-                inside, opened = not inside, i
+            m = _FENCE.match(line)
+            if m and (not mark or m[1].startswith(mark)):
+                # "```" ends a block. "```python" always starts one, as one before it may be unpaired.
+                mark = "" if mark and not m[2] else m[1]
+                opened = i
                 self.keys[i] = ""  # "```python" is not text of the page
-            elif inside:
+            elif mark:
                 self.fence[i] = opened
+            elif line.count("```") % 2 and line.rstrip().endswith("```"):
+                mark, opened = "```", None  # a block that starts at the end of a line of text
             if self.keys[i]:
                 self.starts.append(at)
                 self.numbers.append(i)
                 at += len(self.keys[i])
         self.all = "".join(self.keys)
 
-    def find(self, block: str) -> int | None:
-        """Where the block stands in the text: an offset, -1 when absent, None when unclear."""
+    def find(self, block: str, seen: Counter) -> int | None:
+        """Where the block stands in the text: an offset, -1 when absent, None when unclear.
+        seen counts how many blocks of the page start with the same words."""
         key = _key(block)[:_LONG_PROBE]
         if len(key) < _ENOUGH:
             return None if key and key in self.all else -1
@@ -155,8 +165,27 @@ class _Text:
             at = self.all.find(key[:size])
             if at < 0:
                 return -1
-            if self.all.find(key[:size], at + 1) < 0:
+            if seen[key[:size]] < 2 and self.all.find(key[:size], at + 1) < 0:
                 return at
+        return None
+
+    def before(self, line: int) -> int | None:
+        """The line of text above this one."""
+        n = bisect.bisect_left(self.numbers, line)
+        return self.numbers[n - 1] if n else None
+
+    def heading_above(self, line: int, title: str) -> int | None:
+        """The line where this very heading already stands above the line, or None. It can be
+        spread over several lines."""
+        key, at = "", self.before(line)
+        for _ in range(6):
+            if at is None:
+                return None
+            key = self.keys[at] + key
+            if key.endswith(title) or self.lines[at].startswith("#") and (
+                    key == title or len(key) >= _ENOUGH and title.startswith(key)):
+                return at
+            at = self.before(at)
         return None
 
     def line_at(self, offset: int) -> int | None:
@@ -167,12 +196,12 @@ class _Text:
         i = self.numbers[n]
         if i in self.fence:
             opener = self.fence[i]
-            if any(self.keys[opener + 1:i]):
+            if opener is None or any(self.keys[opener + 1:i]):
                 return None  # in the middle of a code block
             i = opener
         line = self.lines[i]
         before = self.lines[i - 1].lstrip() if i else ""
-        if line[:1] in " \t" or (line.startswith("|") and before.startswith("|")) \
+        if line[:1] in " \t#" or (line.startswith("|") and before.startswith("|")) \
                 or (line.startswith(">") and before.startswith(">")):
             return None
         return i
@@ -189,22 +218,30 @@ def restore_headings(md: str, html: str) -> str:
     except Exception:
         return md
     text = _Text(md)
+    sections = _sections(doc)
+    if len(sections) * len(text.all) > _MAX_WORK:
+        return md
+    seen: Counter = Counter()
+    for _, _, blocks in sections:
+        for block, _ in blocks:
+            key = _key(block)
+            seen.update({key[:_PROBE], key[:_LONG_PROBE]})
     insert: dict[int, list[str]] = {}
-    waiting: list[tuple[int, str]] = []  # headings above this one whose own text is not there
-    last = 0
-    added: tuple[int, str] = (-1, "")
-    for level, title, blocks in _sections(doc):
+    waiting: list[tuple[int, str]] = []  # headings above this one that have no text of their own
+    last = -1
+    for level, title, blocks in sections:
         waiting = [w for w in waiting if w[0] < level]
         if not title:
             continue
         # The heading belongs to the first text after it. When that text was left out, the
         # section was too, and what comes later is not about this heading.
-        place, found = -1, False
+        place, found, short = -1, False, []
         for block, beside in blocks:
             if len(_key(block)) < _ENOUGH:
+                short.append(_key(block))
                 continue
             found = True
-            place = text.find(block)
+            place = text.find(block, seen)
             if place != -1 or not beside:
                 break
         if not found:
@@ -212,23 +249,27 @@ def restore_headings(md: str, html: str) -> str:
                 waiting.append((level, title))
             continue
         line = text.line_at(place) if place is not None and place >= 0 else None
-        if line is None or line < last:
+        if line is None or line <= last:
             waiting = []
             continue
-        between = [i for i in range(last, line) if text.keys[i]]
-        above = next((i for i in range(line - 1, -1, -1) if text.keys[i]), None)
-        if above is not None and text.keys[above].endswith(_key(title)):
+        end = line
+        for key in reversed(short):  # a term or label that stands between the two
+            above = text.before(line)
+            if above is None or above <= last or text.keys[above] != key or above in text.fence:
+                break
+            line = above
+        above = text.heading_above(line, _key(title))
+        if above is not None:
             # This one is there. Those above it go in front of it.
-            new, where = waiting if above >= last else [], above
+            new, where = waiting if above > last else [], above
         else:
             new, where = [*waiting, (level, title)], line
-        kept = {text.keys[i] for i in between}
+        kept = {text.keys[i] for i in range(last + 1, line)}
         for n, t in new:
-            if _key(t) not in kept and added != (where, _key(t)):
+            if _key(t) not in kept:
                 insert.setdefault(where, []).append(
                     "#" * n + " " + re.sub(r"([\\`*<\[\]])", r"\\\1", t))
-                added = where, _key(t)
-        waiting, last = [], line
+        waiting, last = [], end
     if not insert:
         return md
     out: list[str] = []
