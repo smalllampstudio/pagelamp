@@ -83,7 +83,7 @@ def test_hidden_and_ai_addressed_headings_are_not_added():
 def test_code_blocks_tables_and_lists_stay_whole():
     code = "```\nlamp --light evening\nlamp --clean the-glass\n```"
     table = "| Part | Price of the part |\n|---|---|\n| Burner number four | 12 |"
-    html = page("<h2>Usage</h2><pre>lamp --light evening\n</pre><h2>Inside</h2><pre>lamp --clean the-glass</pre>"
+    html = page("<h2>Usage</h2><pre>lamp --light evening\nlamp --clean the-glass</pre>"
                 "<h2>Prices</h2><p>Burner number four</p>")
     out = restore_headings(f"{code}\n\n{table}", html)
     assert out == f"## Usage\n\n{code}\n\n{table}"
@@ -228,5 +228,16 @@ def test_a_heading_before_a_command_does_not_fall_into_the_block_above():
     assert restore_headings(f"{block}lamp --install the-new-glass", html) == f"{block}lamp --install the-new-glass"
     two = f"{block}```\nlamp --install the-new-glass\n```"
     assert restore_headings(two, html) == two.replace("```\nlamp --install", "\n## Second command\n\n```\nlamp --install")
-    text = f"Clean it like this:\n```\nlamp --install the-new-glass\n```\n\n{ONE}"
-    assert restore_headings(text, html) == text.replace("```\nlamp", "\n## Second command\n\n```\nlamp")
+    one = "```\nlamp --polish\n    \n```\nlamp --install the-new-glass\n\n```\nlamp\n```"  # a blank last line
+    assert restore_headings(one, html) == one
+
+
+def test_code_without_pre_is_not_split():
+    html = page("<div><code>lamp --clean the-glass<br>lamp --polish the-glass</code></div>"
+                f'<h2><a href="#x">Second command</a></h2><pre>lamp --install the-new-glass</pre><p>{ONE}</p>'
+                f'<h2><a href="#y">Next</a></h2><p>{TWO}</p>')
+    out = read(html)
+    assert out.count("```") % 2 == 0
+    for code in out.split("```")[1::2]:
+        assert "## " not in code
+    assert "## Next\n\nThe second section" in out

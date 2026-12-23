@@ -147,8 +147,7 @@ def _sections(doc) -> list[tuple[int, str, list[_Block]]]:
 class _Text:
     """The Markdown as one run of letters and digits, with the places where lines start."""
 
-    def __init__(self, md: str, code: str):
-        self.code = code  # the text of the page's <pre> elements
+    def __init__(self, md: str):
         self.lines = md.split("\n")
         self.keys = [_key(_TARGET.sub("", line)) for line in self.lines]
         self.starts, self.numbers = [], []
@@ -203,16 +202,27 @@ class _Text:
         n = bisect.bisect_left(self.starts, offset)
         return self.numbers[n] if n < len(self.starts) and self.starts[n] == offset else None
 
-    def front(self, i: int, kind: str) -> int | None:
+    def _is_block(self, i: int, key: str) -> bool:
+        """True when the fence above line i opens a block that holds exactly this code. A bare
+        "```" can also end the block before, with this code left outside any block."""
+        before = self.lines[i - 2] if i > 1 else ""
+        if before and not _FENCE.match(before):
+            return False
+        code = ""
+        for j in range(i, len(self.lines)):
+            if _FENCE.match(self.lines[j]):
+                return code == key
+            code += self.keys[j]
+            if len(code) > len(key):
+                return False
+        return False
+
+    def front(self, i: int, kind: str, key: str) -> int | None:
         """Where a heading can stand in front of this line, or None. Only the line above is
         looked at: the fences of a whole page do not always pair up."""
         line, above = self.lines[i], self.lines[i - 1] if i else ""
         fence = _FENCE.match(above)
-        # A bare "```" right under a line of code ends the block before.
-        before = self.lines[i - 2] if i > 1 else ""
-        starts = not before.strip() or _FENCE.match(before) or (
-            self.keys[i - 2] and self.keys[i - 2] not in self.code)
-        if fence and (fence[1] or kind == "pre" and starts):
+        if fence and (fence[1] or kind == "pre" and self._is_block(i, key)):
             return i - 1  # the first line of a code block
         if fence and kind == "code" or kind == "pre" and above.strip():
             return None
@@ -233,7 +243,7 @@ def restore_headings(md: str, html: str) -> str:
         doc = lxml.html.fromstring(html)
     except Exception:
         return md
-    text = _Text(md, "\n".join(_key(pre.text_content()) for pre in doc.iter("pre")))
+    text = _Text(md)
     sections = _sections(doc)
     if len(sections) * len(text.all) > _MAX_WORK:
         return md
@@ -272,13 +282,13 @@ def restore_headings(md: str, html: str) -> str:
         if end is None or end <= last:
             waiting = []
             continue
-        line, kind = end, block.kind
-        for key, short_kind in reversed(short):  # a term or label that stands between the two
+        line, kind, key = end, block.kind, _key(block.text)
+        for label, short_kind in reversed(short):  # a term or label that stands between the two
             above = text.before(line)
-            if above is None or above <= last or text.keys[above] != key:
+            if above is None or above <= last or text.keys[above] != label:
                 break
-            line, kind = above, short_kind
-        line = text.front(line, kind)
+            line, kind, key = above, short_kind, label
+        line = text.front(line, kind, key)
         if line is None:
             waiting = []
             continue
