@@ -219,3 +219,14 @@ def test_short_code_stays_whole():
     md = f'```dockerfile\nVOLUME ["/data"]\n```\n{ONE}'
     html = page(f'<h2>VOLUME</h2><pre>VOLUME ["/data"]</pre><p>{ONE}</p>')
     assert restore_headings(md, html) == "## VOLUME\n\n" + md
+
+
+def test_a_heading_before_a_command_does_not_fall_into_the_block_above():
+    html = page('<pre>lamp --clean the-glass --slowly\nlamp --polish the-glass\n}</pre><h2><a href="#x">Second command</a></h2>'
+                f"<pre>lamp --install the-new-glass</pre><p>{ONE}</p>")
+    block = "```\nlamp --clean the-glass --slowly\nlamp --polish the-glass\n}\n```\n"
+    assert restore_headings(f"{block}lamp --install the-new-glass", html) == f"{block}lamp --install the-new-glass"
+    two = f"{block}```\nlamp --install the-new-glass\n```"
+    assert restore_headings(two, html) == two.replace("```\nlamp --install", "\n## Second command\n\n```\nlamp --install")
+    text = f"Clean it like this:\n```\nlamp --install the-new-glass\n```\n\n{ONE}"
+    assert restore_headings(text, html) == text.replace("```\nlamp", "\n## Second command\n\n```\nlamp")

@@ -147,7 +147,8 @@ def _sections(doc) -> list[tuple[int, str, list[_Block]]]:
 class _Text:
     """The Markdown as one run of letters and digits, with the places where lines start."""
 
-    def __init__(self, md: str):
+    def __init__(self, md: str, code: str):
+        self.code = code  # the text of the page's <pre> elements
         self.lines = md.split("\n")
         self.keys = [_key(_TARGET.sub("", line)) for line in self.lines]
         self.starts, self.numbers = [], []
@@ -207,7 +208,11 @@ class _Text:
         looked at: the fences of a whole page do not always pair up."""
         line, above = self.lines[i], self.lines[i - 1] if i else ""
         fence = _FENCE.match(above)
-        if fence and (kind == "pre" or fence[1]):
+        # A bare "```" right under a line of code ends the block before.
+        before = self.lines[i - 2] if i > 1 else ""
+        starts = not before.strip() or _FENCE.match(before) or (
+            self.keys[i - 2] and self.keys[i - 2] not in self.code)
+        if fence and (fence[1] or kind == "pre" and starts):
             return i - 1  # the first line of a code block
         if fence and kind == "code" or kind == "pre" and above.strip():
             return None
@@ -228,7 +233,7 @@ def restore_headings(md: str, html: str) -> str:
         doc = lxml.html.fromstring(html)
     except Exception:
         return md
-    text = _Text(md)
+    text = _Text(md, "\n".join(_key(pre.text_content()) for pre in doc.iter("pre")))
     sections = _sections(doc)
     if len(sections) * len(text.all) > _MAX_WORK:
         return md
