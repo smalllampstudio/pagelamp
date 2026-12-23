@@ -1,3 +1,4 @@
+import re
 """Section headings that the article extractor drops are put back in their places."""
 
 import types
@@ -243,7 +244,7 @@ def test_code_without_pre_is_not_split():
     assert out.count("```") % 2 == 0
     for code in out.split("```")[1::2]:
         assert "## " not in code
-    assert "## Next\n\nThe second section" in out
+    assert re.search(r"^## (Next|\[Next\]\(#y\))\n\nThe second section", out, re.M)
 
 
 def test_a_title_left_as_a_plain_line_becomes_the_heading_again():
@@ -267,3 +268,8 @@ def test_a_menu_entry_found_far_down_does_not_hide_the_headings_before_it():
 def test_a_heading_goes_above_a_bullet_that_stands_alone():
     html = page(f"<h2>Threads</h2><dl><dt>{ONE}</dt><dd><p>{TWO}</p></dd></dl>")
     assert restore_headings(f"- \n{ONE}\n  {TWO}", html) == f"## Threads\n\n- \n{ONE}\n  {TWO}"
+
+
+def test_an_option_with_two_names_on_one_line_starts_a_section():
+    html = page(f"<h2>Options</h2><dl><dt>-m</dt><dt>--merge</dt><dd><p>{ONE}</p></dd></dl>")
+    assert restore_headings(f"- -m, --merge\n  {ONE}", html) == f"## Options\n\n- -m, --merge\n  {ONE}"

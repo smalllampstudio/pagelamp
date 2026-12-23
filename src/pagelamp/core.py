@@ -680,6 +680,7 @@ _PARAGRAPH_LINE = 80
 _MARKUP = re.compile(r"(?<=\])\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}\)|<[^<>]{1,2000}>")
 _TARGETS = re.compile(r"\]\(<?((?:[^()\s]|\([^()\s]{0,500}\)){1,2000})")
 _FENCE = re.compile(r"[ \t]*(?:```|~~~)")
+_CODE_BLOCK = re.compile(r"^```", re.M)
 
 
 def _words(md: str) -> list[str]:
@@ -710,20 +711,24 @@ def fuller_reading(strict: str, wide: str) -> str:
     paragraphs = [line for line in strict.split("\n") if len(line) >= _PARAGRAPH_LINE]
     lines = {" ".join(_words(line)) for line in strict.split("\n")}
     everything = " " + " ".join(_words(strict)) + " "
-    added, in_code = 0, False
+    added, short, in_code = 0, 0, False
     for line in wide.split("\n"):
         if _FENCE.match(line):
             in_code = not in_code
-        elif len(line) >= _PARAGRAPH_LINE or in_code:  # lines of code are short
+        else:
             words = " ".join(_words(line))
             if words not in lines and f" {words} " not in everything:
                 plain = len(_LINKS.sub(" ", line).strip())
-                if plain >= _PARAGRAPH_LINE or in_code:
+                if plain >= _PARAGRAPH_LINE or in_code:  # lines of code are short
                     added += plain
-    if added <= ADDED_PARAGRAPHS or _loses_structure(strict, wide):
-        return strict
+                short += plain
     before = Counter(_words(strict))
     missing = sum((before - Counter(_words(wide))).values())
+    # On a page with code, what the strict reading leaves out is mostly headings, notes and short
+    # steps. There the wide one is taken when it has every word of the strict one and more.
+    enough = 0 if not missing and _CODE_BLOCK.search(strict) else ADDED_PARAGRAPHS
+    if (short if enough == 0 else added) <= enough or _loses_structure(strict, wide):
+        return strict
     if missing > MISSING_WORDS * sum(before.values()):
         return strict
     # A paragraph that is no longer a line of its own was joined to another one.

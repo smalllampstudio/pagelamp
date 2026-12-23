@@ -204,13 +204,19 @@ def _keep_notes(doc) -> None:
     for term in list(doc.iter("dt")):
         term.attrib.pop("id", None)
         term.attrib.pop("class", None)
-        for el in list(term.iter("span", "a")):
-            if el.tag == "span":
+        for el in list(term.iter("span", "time", "a")):
+            if _not_shown(el):
+                el.drop_tree()
+            elif el.tag != "a":
                 el.drop_tag()
             elif el.text_content().strip() in ("", "#", "¶"):  # a link to the term itself
                 el.drop_tree()
-        first = term.getprevious()
-        if first is not None and first.tag == "dt" and not (first.tail or "").strip():
+    for term in list(doc.iter("dt")):
+        first, about = term.getprevious(), term.getnext()
+        while about is not None and about.tag == "dt":
+            about = about.getnext()
+        if about is not None and about.tag == "dd" and first is not None and first.tag == "dt" \
+                and not (first.tail or "").strip() and first.text_content().strip():
             if len(first):  # "-m" and "--merge" for one description
                 first[-1].tail = (first[-1].tail or "").rstrip()
             else:
@@ -231,8 +237,7 @@ def _keep_notes(doc) -> None:
                 and not (box.text or "").strip() and not _not_shown(box):
             box.drop_tag()
     for box in doc.iter("div", "aside", "section"):
-        name = box.get("class") or ""
-        if "expand" in name and _NOTE.search(name):
+        if _NOTE.search(box.get("class") or ""):
             box.attrib.pop("class")
     for box in list(doc.iter("blockquote")):  # Sphinx indents the members of a class this way
         boxes = [box]

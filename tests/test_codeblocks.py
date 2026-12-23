@@ -190,3 +190,23 @@ def test_version_notes_are_kept():
     md = read('<dl><dt>fill()</dt><dd><p>Fill the lamp.</p><div class="versionchanged"><p><span>Changed in version 3: </span>'
               'Added support for <a href="#c">chars</a>.</p></div></dd></dl><pre>x</pre>')
     assert "Changed in version 3: Added support for [chars](#c)." in md
+
+
+def test_a_note_keeps_its_place_whatever_its_title():
+    for name in ("migrating-auto-created", "related-topics", "expandable", "cookies"):
+        assert "Mind the wick." in read(f"<div class='admonition-{name} admonition'><p>Mind the wick.</p></div><pre>x</pre>")
+
+
+def test_hidden_and_empty_terms():
+    md = read("<dl><dt>Price<span style='display:none'> OLDPRICE</span></dt><dd><p>Nine.</p></dd>"
+              "<dt></dt><dt>Who made it?</dt><dd><p>We did.</p></dd><dt><time>2020</time></dt><dt>Founded</dt><dd><p>Here.</p></dd></dl><pre>x</pre>")
+    assert "OLDPRICE" not in md and ", Who" not in md and "2020, Founded" in md
+
+
+def test_on_a_page_with_code_the_wide_reading_wins_when_it_only_adds():
+    from pagelamp.core import fuller_reading
+    strict = "Fill the lamp first.\n\n```\nlamp --fill\n```"
+    wide = "## Before you start\n\n" + strict
+    assert fuller_reading(strict, wide) == wide
+    assert fuller_reading("Fill the lamp first.", "## Before you start\n\nFill the lamp first.") == "Fill the lamp first."
+    assert fuller_reading(strict, wide.replace("first.", "")) == strict
