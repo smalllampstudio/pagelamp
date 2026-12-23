@@ -281,8 +281,16 @@ def mark_code(html: str) -> str:
         return html
     _unwrap_number_tables(doc)
     _keep_notes(doc)
-    for title in doc.iter("h1", "h2", "h3", "h4", "h5", "h6"):
+    for title in list(doc.iter("h1", "h2", "h3", "h4", "h5", "h6")):
+        for br in title.findall(".//br"):
+            br.tail = " " + (br.tail or "")
+            br.drop_tag()
         _on_one_line(title)
+        if title.getparent() is not None and title.getparent().tag == "summary":
+            title.getparent().drop_tag()  # it would become a heading inside a heading
+        beside = title.getnext()
+        if beside is not None and beside.tag == "a" and title.get("id") and beside.get("href") == "#" + title.get("id"):
+            beside.drop_tree()  # a "Section titled ..." link to this heading
         for link in title.findall(".//a[@href]"):
             if link.get("href").startswith("#"):
                 words = _letters(link)

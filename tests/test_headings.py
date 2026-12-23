@@ -289,3 +289,16 @@ def test_signs_beside_a_title_are_left_out_and_other_links_kept():
                     f'<h2>The wick and how it is trimmed <a href="#note">[1]</a></h2><p>{TWO}</p>'))
     assert out.count("## 1 Oil\n") == 1 and "TOC" not in out and "\u00a7" not in out
     assert "#note)" in out
+
+
+def test_a_title_in_a_summary_or_with_a_line_break_is_one_clean_heading():
+    out = read(page(f'<pre>lamp --fill</pre><details open><summary><h3 id="a">Oil<a href="#a"></a></h3></summary><p>{ONE}</p>'
+                    f'</details><h2 id="b">The wick<br>(cotton)<a href="#b"></a></h2><h3>Trim it</h3><p>{TWO}</p>'))
+    assert [line for line in out.split("\n") if line.startswith("## ") or line.startswith("### ")] == [
+        "### Oil", "## The wick (cotton)", "### Trim it"]
+
+
+def test_a_link_beside_a_title_that_leads_to_it_is_left_out():
+    out = read(page(f'<pre>lamp --fill</pre><div><h2 id="oil">Oil</h2><a href="#oil">Section titled Oil</a></div>'
+                    f'<p>{ONE}</p><p>{TWO}</p>'))
+    assert "\n## Oil\n" in out and "Section titled" not in out
