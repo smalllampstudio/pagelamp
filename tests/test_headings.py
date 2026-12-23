@@ -119,7 +119,7 @@ def test_a_tilde_line_inside_code_is_code():
     md = f"```\n~~~\nlamp --clean the-glass\n```\n\n{ONE}"
     html = page(f"<h2>Usage</h2><pre>lamp --clean the-glass</pre><h2>One</h2><p>{ONE}</p>")
     out = restore_headings(md, html)
-    assert out == "## Usage\n\n" + md.replace(ONE, "## One\n\n" + ONE)
+    assert out == md.replace(ONE, "## One\n\n" + ONE)
 
 
 def test_a_heading_spread_over_lines_is_not_doubled():
@@ -182,11 +182,40 @@ def test_a_section_that_is_on_the_page_twice_keeps_its_heading():
     assert restore_headings(ONE, html) == f"## One\n\n{ONE}"
 
 
+def test_a_block_right_after_inline_code_does_not_turn_code_inside_out():
+    md = (f"1. Install it with `lamp````\nlamp --install now\nlamp --go\n```\n2. Then wait a while\n\n{ONE}\n\n"
+          f"```\nlamp --clean the-glass\nlamp --dry\n```\n\n{TWO}")
+    html = page("<ol><li>Install it with <code>lamp</code><pre>lamp --install now\nlamp --go</pre></li>"
+                f"<li>Then wait a while</li></ol><h2>One</h2><p>{ONE}</p>"
+                f"<h2>Usage</h2><pre>lamp --clean the-glass\nlamp --dry</pre><h2>Two</h2><p>{TWO}</p>")
+    assert restore_headings(md, html) == md.replace(ONE, "## One\n\n" + ONE).replace(
+        "```\nlamp --clean", "## Usage\n\n```\nlamp --clean").replace(TWO, "## Two\n\n" + TWO)
+
+
+def test_text_that_starts_with_a_shown_fence_is_text():
+    first = "``` opens a code block in Markdown."
+    html = page(f"<p><code>```</code> opens a code block in Markdown.</p><h2>One</h2><p>{ONE}</p><h2>Two</h2><p>{TWO}</p>")
+    out = restore_headings(f"{first}\n\n{ONE}\n\n{TWO}", html)
+    assert out == f"{first}\n\n## One\n\n{ONE}\n\n## Two\n\n{TWO}"
+
+
+def test_names_and_dates_under_a_heading_may_be_missing():
+    html = page(f"<h2>How to clean the lamp</h2><div>Ann Lee</div><div>5 May 2026</div><p>{ONE}</p>")
+    assert headings(restore_headings(ONE, html)) == ["## How to clean the lamp"]
+
+
 def test_a_sentence_that_ends_like_the_title_is_not_the_heading():
-    html = page(f"<p>This cuts oil usage</p><h2>Usage</h2><p>{ONE}</p>")
-    assert "## Usage" in restore_headings(f"This cuts oil usage\n\n{ONE}", html)
+    html = page(f"<h2>Overview</h2><p>This cuts oil usage</p><h2>Usage</h2><p>{ONE}</p>")
+    out = restore_headings(f"## Overview\n\nThis cuts oil usage\n\n{ONE}", html)
+    assert headings(out) == ["## Overview", "## Usage"]
 
 
 def test_a_dropped_list_of_labels_does_not_leave_its_heading():
     html = page(f"<h4>Other purposes</h4><ul><li>Location</li><li>Usage data</li></ul><p>{ONE}</p>")
     assert restore_headings(ONE, html) == ONE
+
+
+def test_short_code_stays_whole():
+    md = f'```dockerfile\nVOLUME ["/data"]\n```\n{ONE}'
+    html = page(f'<h2>VOLUME</h2><pre>VOLUME ["/data"]</pre><p>{ONE}</p>')
+    assert restore_headings(md, html) == "## VOLUME\n\n" + md
