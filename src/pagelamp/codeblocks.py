@@ -22,6 +22,7 @@ _LANGUAGE = re.compile(r"(?:^|\s)(?:(?:language|lang|highlight-source|highlight)
 _NO_LANGUAGE = {"text", "none", "plain", "plaintext", "default", "source", "notranslate", "nohighlight"}
 _BOX_TEXT = 60  # characters beside the code in a box that holds nothing else, such as a file name
 _BOX_PARTS = 30
+_BOXES = 6
 _BOX_CONTENT = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl", "table", "blockquote"}
 _MENU_TEXT = 300  # the extractor drops a box with links and less text than this
 _BUTTON = re.compile(r"[^\W\d_]*(?:\s+[^\W\d_]+)?")  # at most two words: "Run", "View raw"
@@ -112,8 +113,10 @@ def _code_text(pre) -> str:
     return "\n".join(lines)
 
 
-def _counts_up(text: str) -> bool:
-    numbers = text.split()
+def _counts_up(cell) -> bool:
+    numbers = cell.text_content().split()
+    if len(numbers) < 2 and cell.find(".//pre") is None and not _GUTTER.search(cell.get("class") or ""):
+        return False  # one number in a plain cell can be data
     return bool(numbers) and all(n.isdecimal() and len(n) < 9 for n in numbers) and all(
         int(b) == int(a) + 1 for a, b in zip(numbers, numbers[1:]))
 
@@ -125,7 +128,7 @@ def _unwrap_number_tables(doc) -> None:
         if len(cells) != 2 or table.getparent() is None or table.find(".//caption") is not None:
             continue
         pre = cells[1].find(".//pre")
-        if pre is None or not _counts_up(cells[0].text_content()) \
+        if pre is None or not _counts_up(cells[0]) \
                 or "".join(cells[1].text_content().split()) != "".join(pre.text_content().split()):
             continue
         pre.tail, table.tail = table.tail, None
@@ -145,9 +148,8 @@ def _drop_buttons(pre) -> None:
     """Links such as "Run" or "Copy" in the box around a block. The extractor takes a box with
     a link and little text for a menu and drops it, the code included."""
     links = []
-    size = 0
-    for box in list(pre.iterancestors())[:3]:
-        if box.tag not in ("div", "figure"):
+    for box in list(pre.iterancestors())[:_BOXES]:
+        if box.tag not in ("div", "figure", "section"):
             break
         found = []
         size = 0
@@ -166,9 +168,11 @@ def _drop_buttons(pre) -> None:
                 size += len("".join((child.tail or "").split()))
                 walk.append(child)
         if size > _BOX_TEXT:
-            if _is_short(box) and box.find(".//a") is not None:
+            if not _is_short(box):
+                break
+            if box.tag == "div" and box.find(".//a") is not None:
                 box.drop_tag()  # its paragraphs and the code are then judged one by one
-            break
+            continue
         links = found
     for a in links:
         around = a.getparent()
@@ -197,11 +201,38 @@ def _keep_apart(n: int) -> str:
 
 def _keep_notes(doc) -> None:
     """Take away the ids and classes that make the extractor drop terms and boxed notes."""
-    for term in doc.iter("dt"):
+    for term in list(doc.iter("dt")):
         term.attrib.pop("id", None)
         term.attrib.pop("class", None)
+        for el in list(term.iter("span", "a")):
+            if el.tag == "span":
+                el.drop_tag()
+            elif el.text_content().strip() in ("", "#", "¶"):  # a link to the term itself
+                el.drop_tree()
+        first = term.getprevious()
+        if first is not None and first.tag == "dt" and not (first.tail or "").strip():
+            if len(first):  # "-m" and "--merge" for one description
+                first[-1].tail = (first[-1].tail or "").rstrip()
+            else:
+                first.text = (first.text or "").rstrip()
+            term.text = ", " + (term.text or "").lstrip()
+            term.tag = "span"
+            first.append(term)
+            term.drop_tag()
+    for term in list(doc.iter("dt")):
+        if term.find("code") is not None and term.find(".//p") is None:
+            line = term.makeelement("p")
+            line.text, term.text = term.text, None
+            line.extend(list(term))
+            term.append(line)
+    for box in list(doc.iter("div")):  # "Changed in version 3.15" in a box of its own
+        if box.getparent() is not None and box.getparent().tag == "dd" and len(box) \
+                and all(el.tag == "p" and not (el.tail or "").strip() for el in box) \
+                and not (box.text or "").strip() and not _not_shown(box):
+            box.drop_tag()
     for box in doc.iter("div", "aside", "section"):
-        if _NOTE.search(box.get("class") or ""):
+        name = box.get("class") or ""
+        if "expand" in name and _NOTE.search(name):
             box.attrib.pop("class")
     for box in list(doc.iter("blockquote")):  # Sphinx indents the members of a class this way
         boxes = [box]
@@ -239,24 +270,27 @@ def mark_code(html: str) -> str:
         if code.find(".//pre") is not None:
             code.drop_tag()  # <code><pre>
         elif code.find(".//br") is None:
-            if len(code) and code.find(".//a") is None:
+            if len(code) and not any(el.tag == "a" or el.tag in _NOT_CODE or _not_shown(el) for el in code.iter()):
                 text = code.text_content()  # the extractor puts words of nested elements out of order
                 for el in list(code):
                     code.remove(el)
                 code.text = text
-            if _in_sentence(code):
+            if _in_sentence(code) or "\n" not in code.text_content().strip():
                 for el in code.iter():
                     el.text = re.sub(r"\s*\n\s*", " ", el.text or "")
                     if el is not code:
                         el.tail = re.sub(r"\s*\n\s*", " ", el.tail or "")
-    count = 0
+    for pre in list(doc.iter("pre")):
+        if pre.getparent() is not None and pre.getparent().tag == "pre":
+            pre.drop_tag()  # <pre><pre>
+    count, before = 0, ""
     for pre in list(doc.iter("pre")):
         above = list(pre.iterancestors())
         if any(el.tag in ("table", "pre") for el in above):
             continue
         if len(pre.xpath(".//a[@href]")) > _MANY_LINKS:
             continue  # a document set in <pre>, such as a man page; its links matter
-        text, language, tail = _code_text(pre), _language(pre), pre.tail
+        text, language = _code_text(pre), _language(pre)
         if not text:
             continue
         _drop_buttons(pre)
@@ -265,20 +299,27 @@ def mark_code(html: str) -> str:
                 el.tag = "div"
                 for caption in el.iter("figcaption"):
                     caption.tag = "p"
-        count += 1
+        # The number keeps a step that comes twice. Copies are left to the extractor: hidden ones
+        # and the same code twice in a row, for wide and narrow screens.
         lead = pre.getprevious() if pre.getprevious() is not None else pre.getparent().getprevious()
-        if lead is not None and lead.tag == "p" and lead.text_content().strip():
-            last = lead[-1] if len(lead) else None
-            if last is None:
+        if lead is not None and (lead.tag != "p" or not lead.text_content().strip()):
+            lead = None
+        copy = any(_not_shown(el) for el in above)
+        if not copy and (text != before or lead is not None):
+            count += 1
+            if lead is not None and len(lead):
+                lead[-1].tail = (lead[-1].tail or "") + _keep_apart(count)
+            elif lead is not None:
                 lead.text += _keep_apart(count)
-            else:
-                last.tail = (last.tail or "") + _keep_apart(count)
+        number = "" if copy else _keep_apart(count)
+        before = text
+        tail = pre.tail
         pre.clear()
         pre.tail = tail
         code = etree.SubElement(pre, "code")
         if language:
             code.set("class", f"language-{language}")
-        code.text = _START + _keep_apart(count) + text.replace("\n\n", f"\n{_BLANK}\n").replace("\n\n", f"\n{_BLANK}\n") + _END + "\n"
+        code.text = _START + number + text.replace("\n\n", f"\n{_BLANK}\n").replace("\n\n", f"\n{_BLANK}\n") + _END + "\n"
     return _plain_links(lxml.html.tostring(doc, encoding="unicode"), doc)
 
 

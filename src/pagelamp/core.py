@@ -652,7 +652,12 @@ def extract_main(html: str, url: str | None = None, wide: bool = False) -> str:
         return ""
     import trafilatura
 
-    html = _fix_code_lines(mark_code(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))))
+    html = _infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))
+    try:
+        html = mark_code(html)
+    except Exception:
+        pass  # the page is then read as it is
+    html = _fix_code_lines(html)
     try:
         return unmark_code(trafilatura.extract(
             html, url=url, output_format="markdown", favor_precision=not wide, favor_recall=wide,

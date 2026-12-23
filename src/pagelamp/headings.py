@@ -188,6 +188,16 @@ class _Text:
         n = bisect.bisect_left(self.numbers, line)
         return self.numbers[n - 1] if n else None
 
+    def block_above(self, line: int, block: str) -> int | None:
+        """The line where this text starts, if it stands right above the line."""
+        key, at = "", self.before(line)
+        while at is not None and len(key) < len(block):
+            key = self.keys[at] + key
+            if key == block:
+                return at
+            at = self.before(at)
+        return None
+
     def heading_above(self, line: int, title: str, titles: set[str]) -> int | None:
         """The line where this very heading already stands above the line, or None. It can be
         spread over several lines or cut short. titles are all those of the page."""
@@ -230,6 +240,8 @@ class _Text:
     def front(self, i: int, kind: str, key: str) -> int | None:
         """Where a heading can stand in front of this line, or None. Only the line above is
         looked at: the fences of a whole page do not always pair up."""
+        if i and self.lines[i - 1].strip() in ("-", "*"):
+            i -= 1  # a bullet that stands alone above its text
         line, above = self.lines[i], self.lines[i - 1] if i else ""
         fence = _FENCE.match(above)
         if fence and (fence[1] or kind == "pre" and self._is_block(i, key)):
@@ -241,6 +253,46 @@ class _Text:
         if any(line.startswith(c) and above.lstrip().startswith(c) for c in "|>"):
             return None
         return i
+
+
+def _first_line(text: _Text, blocks: list[_Block], seen: dict[str, set[str]]):
+    """The line where a section's text starts, the block found there and the short ones before it.
+
+    The heading belongs to the first text after it. When that text was left out, the section
+    was too, and what comes later is not about this heading."""
+    place, last, short = -1, None, []
+    for block in blocks:
+        if len(_key(block.text)) < _ENOUGH:
+            short.append((_key(block.text), block.kind))
+            continue
+        last = block
+        place = text.find(block.text, seen)
+        if place is None:  # the same words come again elsewhere; what follows can tell the place
+            short.append((_key(block.text), block.kind))
+        elif place >= 0 or not block.beside:
+            break
+    return (text.line_at(place) if place is not None and place >= 0 else None), last, short
+
+
+def _longest_rise(lines: list[int | None]) -> set[int]:
+    """The sections that stand in the text in the order of the page. A menu entry can also match
+    a word far down; counting it would leave no place for the headings in between."""
+    tops: list[int] = []  # the lowest last line of a run of each length
+    at: list[int] = []
+    before: list[int | None] = [None] * len(lines)
+    for i, line in enumerate(lines):
+        if line is None:
+            continue
+        n = bisect.bisect_left(tops, line)
+        if tops[n:n + 1] == [line]:
+            continue  # two headings in front of the same text: the first one keeps it
+        before[i] = at[n - 1] if n else None
+        tops[n:n + 1], at[n:n + 1] = [line], [i]
+    kept, i = set(), at[-1] if at else None
+    while i is not None:
+        kept.add(i)
+        i = before[i]
+    return kept
 
 
 def restore_headings(md: str, html: str) -> str:
@@ -268,38 +320,31 @@ def restore_headings(md: str, html: str) -> str:
     promoted: dict[int, int] = {}
     waiting: list[tuple[int, str]] = []  # headings above this one that have no text of their own
     last = -1
-    for level, title, blocks in sections:
+    ends = [_first_line(text, blocks, seen)[0] if title else None for _, title, blocks in sections]
+    in_order = _longest_rise(ends)
+    for n_section, (level, title, blocks) in enumerate(sections):
         waiting = [w for w in waiting if w[0] < level]
         if not title:
             continue
-        # The heading belongs to the first text after it. When that text was left out, the
-        # section was too, and what comes later is not about this heading.
-        place, found, short = -1, False, []
-        for block in blocks:
-            if len(_key(block.text)) < _ENOUGH:
-                short.append((_key(block.text), block.kind))
-                continue
-            found = True
-            place = text.find(block.text, seen)
-            if place != -1 or not block.beside:
-                break
-        if not found:
+        end, block, short = _first_line(text, blocks, seen)
+        if block is None:
             if not blocks:
                 waiting.append((level, title))
             continue
         if sum(kind == "li" and key not in text.all for key, kind in short) > 1:
             continue  # a list of short items was left out, and it was the section
-        end = text.line_at(place) if place is not None and place >= 0 else None
-        if end is None or end <= last:
+        if end is None or n_section not in in_order:
             waiting = []
             continue
         line, kind, key = end, block.kind, _key(block.text)
         for label, short_kind in reversed(short):  # a term or label that stands between the two
-            above = text.before(line)
-            if above is None or above <= last or text.keys[above] != label:
+            above = text.block_above(line, label)
+            if above is None or above <= last:
+                if len(label) >= _ENOUGH:
+                    line = None  # it is not where the page has it, so the place is not sure
                 break
             line, kind, key = above, short_kind, label
-        line = text.front(line, kind, key)
+        line = text.front(line, kind, key) if line is not None else None
         if line is None:
             waiting = []
             continue

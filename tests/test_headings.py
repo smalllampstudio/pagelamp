@@ -132,6 +132,9 @@ def test_sections_that_open_with_the_same_words_do_not_pile_up():
     same = "<p>Support in all current engines.</p>"
     html = page(f"<h4>The p element</h4>{same}<p>{ONE}</p><h4>The hr element</h4>{same}<p>{TWO}</p>")
     md = f"Support in all current engines.\n\n{TWO}"
+    assert restore_headings(md, html) == f"#### The hr element\n\n{md}"
+    # Its first words are not right above, so where the section starts is not sure.
+    md = f"Support in all current engines.\n\nSomething else on this page.\n\n{TWO}"
     assert restore_headings(md, html) == md
 
 
@@ -252,3 +255,15 @@ def test_a_title_inside_code_is_not_the_heading():
     html = page(f"<pre>lamp_fill(oil)</pre><h2>Reference</h2><h3>lamp_fill(oil)</h3><p>{ONE}</p>")
     assert restore_headings(f"```\nlamp_fill(oil)\n```\n\n{ONE}", html) \
         == f"```\nlamp_fill(oil)\n```\n\n## Reference\n\n### lamp_fill(oil)\n\n{ONE}"
+
+
+def test_a_menu_entry_found_far_down_does_not_hide_the_headings_before_it():
+    menu = "<h3>Guides</h3><div>lamp attributes</div>"
+    html = page(f"{menu}<h2>Notes</h2><p>{ONE}</p><h2>Files</h2><p>{TWO}</p><p>lamp attributes</p>")
+    md = restore_headings(f"{ONE}\n\n{TWO}\n\nlamp attributes", html)
+    assert md.startswith(f"## Notes\n\n{ONE}\n\n## Files\n\n{TWO}")
+
+
+def test_a_heading_goes_above_a_bullet_that_stands_alone():
+    html = page(f"<h2>Threads</h2><dl><dt>{ONE}</dt><dd><p>{TWO}</p></dd></dl>")
+    assert restore_headings(f"- \n{ONE}\n  {TWO}", html) == f"## Threads\n\n- \n{ONE}\n  {TWO}"

@@ -142,3 +142,51 @@ def test_the_wide_reading_wins_when_it_adds_code():
     from pagelamp.core import fuller_reading
     code = "\n".join(f"lamp --step {i} --wait" for i in range(20))
     assert fuller_reading("Intro.", f"Intro.\n\n```\n{code}\n```").count("--wait") == 20
+
+
+def test_a_block_inside_a_block():
+    assert read("<pre class='wp-block'><pre>lamp --one</pre></pre>") == "```\nlamp --one\n```"
+
+
+@pytest.mark.parametrize("wrap", ["<div><div>{}</div></div>", "<section><div><div>{}</div></div></section>",
+                                  "<div><div>1</div><div><div>{}</div></div></div>"])
+def test_a_short_step_in_nested_boxes_is_kept(wrap):
+    step = ("<h3>Install the {0}</h3><p>Run this command first (see <a href='https://e.com/g'>the guide</a>):</p>"
+            "<div><pre>npm install {0}</pre></div>")
+    md = read("".join(wrap.format(step.format(name)) for name in ("lamp", "bulb", "cord")))
+    for name in ("lamp", "bulb", "cord"):
+        assert f"### Install the {name}" in md and f"```\nnpm install {name}\n```" in md
+    assert md.count("[the guide](https://e.com/g)") == 3
+
+
+def test_copies_for_other_screens_are_not_kept_apart():
+    code = "\n".join(f"lamp --step {i}" for i in range(5))
+    numbered = mark_code(f"<div><div><pre>{code}</pre></div><div hidden><pre>{code}</pre></div>"
+                         f"<div><pre>{code}</pre></div><p>Then {LONG}</p><pre>{code}</pre></div>")
+    first, hidden, narrow, again = re.findall("\U00010100([\U00010107\U00010108]*)", numbered)
+    assert hidden == "" and first == narrow != again
+
+
+def test_words_after_code_in_the_same_box():
+    assert "Then wait" in mark_code('<div><pre>x = 1</pre> Then wait <a href="/w">5 minutes</a> before 25.</div>')
+    assert "5 minutes before 25." in mark_code('<div><pre>x = 1</pre> Then wait <a href="/w">5 minutes</a> before 25.</div>')
+
+
+def test_buttons_inside_inline_code_are_left_to_the_extractor():
+    assert "Copy" not in read("<p>Its sum is <code>f288924c<button>Copy</button></code> today.</p>")
+
+
+def test_a_number_beside_code_can_be_data():
+    assert "404" in read("<table><tr><td>404</td><td><pre>page not found</pre></td></tr></table>")
+
+
+def test_two_names_for_one_option():
+    md = read('<dl><dt><a class="anchor" href="#m"></a>-m </dt><dt>--merge </dt><dd><p>Use merging.</p></dd>'
+              '<dt><span><code>fast</code> (<code>boolean</code>) <a href="#f">#</a></span></dt><dd><p>Its speed.</p></dd></dl><pre>x</pre>')
+    assert "-m, --merge" in md and "`fast` (`boolean`)" in md
+
+
+def test_version_notes_are_kept():
+    md = read('<dl><dt>fill()</dt><dd><p>Fill the lamp.</p><div class="versionchanged"><p><span>Changed in version 3: </span>'
+              'Added support for <a href="#c">chars</a>.</p></div></dd></dl><pre>x</pre>')
+    assert "Changed in version 3: Added support for [chars](#c)." in md
