@@ -65,7 +65,7 @@ Prices and limits checked 2026-12-20 on each service's pricing page. Firecrawl r
 | Kind | How |
 |---|---|
 | Articles, blogs, news | The article only, without menus or sidebars (F1 0.958 on the Zyte benchmark, see below) |
-| Docs sites | The site's own Markdown when it offers it; code blocks keep their line breaks |
+| Docs sites | The site's own Markdown when it offers it; section headings stay, and code blocks keep their line breaks and language |
 | Pages built with JavaScript | Headless Chromium, only when the plain request comes back nearly empty and the page looks like it needs JavaScript |
 | PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, slide notes |
 | JSON, CSV/TSV, RSS/Atom feeds, XML, Markdown, plain text | Pretty JSON, Markdown tables, a list of feed items |
@@ -478,6 +478,9 @@ Yes, from a link or from your disk: `pagelamp paper.pdf slides.pptx`. EPUB, CSV,
 
 **How do I make llms.txt for a documentation site?**
 `pagelamp site https://docs.example.com/` writes `llms.txt` and `llms-full.txt`.
+
+**Does it keep headings and code blocks from documentation pages?**
+Headings, yes, and most code blocks. Each one gets its own fence, with its line breaks, indentation and the language the page names. We checked 429 saved documentation pages with 7,506 code blocks: 343 blocks were still missing, against 1,152 with the version before. Lists made only of links can still be left out, and pictures are not mentioned in the text.
 
 **Does it get past Cloudflare checks or CAPTCHAs?**
 No. It stops and tells you. See [What it will not do](#what-it-will-not-do).
