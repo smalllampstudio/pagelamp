@@ -155,3 +155,38 @@ def test_very_many_headings_do_not_take_forever():
     start = time.perf_counter()
     assert restore_headings(text, html) == text
     assert time.perf_counter() - start < 10
+
+
+def test_code_inside_a_quote_does_not_open_a_block():
+    quote = "> Fill the lamp like this:\n> ```\n> lamp --fill\n> lamp --light\n> ```"
+    md = f"{quote}\n\n{ONE}\n\n```\nlamp --clean the-glass\n```\n\n{TWO}"
+    html = page("<blockquote><p>Fill the lamp like this:</p><pre>lamp --fill\nlamp --light</pre></blockquote>"
+                f"<h2>One</h2><p>{ONE}</p><h2>Usage</h2><pre>lamp --clean the-glass</pre><h2>Two</h2><p>{TWO}</p>")
+    out = restore_headings(md, html)
+    assert out == f"{quote}\n\n## One\n\n{ONE}\n\n## Usage\n\n```\nlamp --clean the-glass\n```\n\n## Two\n\n{TWO}"
+
+
+def test_inline_code_that_shows_a_fence_does_not_open_a_block():
+    md = f"Fences are written with ```` ``` ````\n\n{ONE}"
+    assert "## One\n\n" + ONE in restore_headings(md, page(f"<h2>One</h2><p>{ONE}</p>"))
+
+
+def test_a_subsection_may_start_with_the_title_above_it():
+    html = page(f"<h2>Installation</h2><h3>Installation on Linux</h3><p>{ONE}</p>")
+    out = restore_headings(f"## Installation\n\n{ONE}", html)
+    assert headings(out) == ["## Installation", "### Installation on Linux"]
+
+
+def test_a_section_that_is_on_the_page_twice_keeps_its_heading():
+    html = page(f"<div><h2>One</h2><p>{ONE}</p></div><div><h2>One</h2><p>{ONE}</p></div>")
+    assert restore_headings(ONE, html) == f"## One\n\n{ONE}"
+
+
+def test_a_sentence_that_ends_like_the_title_is_not_the_heading():
+    html = page(f"<p>This cuts oil usage</p><h2>Usage</h2><p>{ONE}</p>")
+    assert "## Usage" in restore_headings(f"This cuts oil usage\n\n{ONE}", html)
+
+
+def test_a_dropped_list_of_labels_does_not_leave_its_heading():
+    html = page(f"<h4>Other purposes</h4><ul><li>Location</li><li>Usage data</li></ul><p>{ONE}</p>")
+    assert restore_headings(ONE, html) == ONE

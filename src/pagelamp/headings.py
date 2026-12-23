@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections import Counter
+from collections import defaultdict
 
 from .hidden import looks_like_instruction, strip_invisible
 from .rescue import _hidden
@@ -31,6 +31,7 @@ _ENOUGH = 12  # characters of following text needed to place a heading
 _PROBE = 40   # characters compared; more when the same words open several sections
 _LONG_PROBE = 160
 _MAX_WORK = 5_000_000_000  # headings times characters; real pages stay far below
+_GLUED_FENCE = re.compile(r"[^`]```\s*$")
 _KEPT_BLOCKS = 6  # blocks of text after a heading that are looked at
 # Captions, tables and boxed notes beside the text. The extractor often leaves them out while
 # it keeps the section they stand in.
@@ -147,7 +148,7 @@ class _Text:
                 self.keys[i] = ""  # "```python" is not text of the page
             elif mark:
                 self.fence[i] = opened
-            elif line.count("```") % 2 and line.rstrip().endswith("```"):
+            elif _GLUED_FENCE.search(line) and line.count("```") % 2 and not line.lstrip().startswith(">"):
                 mark, opened = "```", None  # a block that starts at the end of a line of text
             if self.keys[i]:
                 self.starts.append(at)
@@ -155,9 +156,9 @@ class _Text:
                 at += len(self.keys[i])
         self.all = "".join(self.keys)
 
-    def find(self, block: str, seen: Counter) -> int | None:
+    def find(self, block: str, seen: dict[str, set[str]]) -> int | None:
         """Where the block stands in the text: an offset, -1 when absent, None when unclear.
-        seen counts how many blocks of the page start with the same words."""
+        seen has the titles of the sections with a block that starts with the same words."""
         key = _key(block)[:_LONG_PROBE]
         if len(key) < _ENOUGH:
             return None if key and key in self.all else -1
@@ -165,7 +166,7 @@ class _Text:
             at = self.all.find(key[:size])
             if at < 0:
                 return -1
-            if seen[key[:size]] < 2 and self.all.find(key[:size], at + 1) < 0:
+            if len(seen[key[:size]]) < 2 and self.all.find(key[:size], at + 1) < 0:
                 return at
         return None
 
@@ -174,16 +175,17 @@ class _Text:
         n = bisect.bisect_left(self.numbers, line)
         return self.numbers[n - 1] if n else None
 
-    def heading_above(self, line: int, title: str) -> int | None:
+    def heading_above(self, line: int, title: str, titles: set[str]) -> int | None:
         """The line where this very heading already stands above the line, or None. It can be
-        spread over several lines."""
+        spread over several lines or cut short. titles are all those of the page."""
         key, at = "", self.before(line)
         for _ in range(6):
             if at is None:
                 return None
             key = self.keys[at] + key
-            if key.endswith(title) or self.lines[at].startswith("#") and (
-                    key == title or len(key) >= _ENOUGH and title.startswith(key)):
+            if key == title or self.lines[at].startswith("#") and (
+                    key.endswith(title)
+                    or len(key) >= _ENOUGH and title.startswith(key) and key not in titles):
                 return at
             at = self.before(at)
         return None
@@ -221,11 +223,13 @@ def restore_headings(md: str, html: str) -> str:
     sections = _sections(doc)
     if len(sections) * len(text.all) > _MAX_WORK:
         return md
-    seen: Counter = Counter()
-    for _, _, blocks in sections:
+    seen: dict[str, set[str]] = defaultdict(set)
+    for _, title, blocks in sections:
         for block, _ in blocks:
             key = _key(block)
-            seen.update({key[:_PROBE], key[:_LONG_PROBE]})
+            seen[key[:_PROBE]].add(title)
+            seen[key[:_LONG_PROBE]].add(title)
+    titles = {_key(title) for _, title, _ in sections}
     insert: dict[int, list[str]] = {}
     waiting: list[tuple[int, str]] = []  # headings above this one that have no text of their own
     last = -1
@@ -248,6 +252,8 @@ def restore_headings(md: str, html: str) -> str:
             if not blocks:
                 waiting.append((level, title))
             continue
+        if len(short) > 1 and not any(key in text.all for key in short):
+            continue  # a list of short labels was left out, and it was the section
         line = text.line_at(place) if place is not None and place >= 0 else None
         if line is None or line <= last:
             waiting = []
@@ -258,7 +264,7 @@ def restore_headings(md: str, html: str) -> str:
             if above is None or above <= last or text.keys[above] != key or above in text.fence:
                 break
             line = above
-        above = text.heading_above(line, _key(title))
+        above = text.heading_above(line, _key(title), titles)
         if above is not None:
             # This one is there. Those above it go in front of it.
             new, where = waiting if above > last else [], above
