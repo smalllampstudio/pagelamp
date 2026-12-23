@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.6
+
+- Section headings no longer go missing on many documentation pages, for example in the Kubernetes, PostgreSQL, MDN, React and Docker docs. A heading is only added in front of the text that follows it on the page.
+- Code blocks come through whole, each in its own fence, with blank lines, indentation and the language the page names. Before, many documentation pages lost blocks or had them flattened into the text. This also covers code in figures, lists and quotes, line-number tables, and code beside a "Run" or "Copy" link.
+- Parts of documentation pages that used to go missing are kept: a command or sentence that appears twice, some option names in Git's manual, parameter types in PostgreSQL's, the methods of a class and the version notes in Python's docs, and the Note and Pitfall boxes in React's docs.
+- A heading that the page's source writes over several lines stays one heading on pages with code. Before, only its first line was the heading, often just the number. Links from a heading to itself are left out.
+- On pages with code, PageLamp takes the wider reading whenever it keeps every word, link, table and quote of the strict one and adds something between its first and last line. This brings back short steps, notes and headings, and leaves banners and menus around the text out.
+- Links inside a code block become plain text, because a fence cannot hold links. Pages that set a whole document in one block keep theirs.
+
 ## 0.1.5
 
 - Long pages and articles come out more complete where the extractor used to drop headings, code or whole paragraphs, for example in the Go, Java and Python documentation. PageLamp takes a wider reading only when it adds paragraphs and keeps the links, tables, quotes and code the page had before. Most pages do not change.

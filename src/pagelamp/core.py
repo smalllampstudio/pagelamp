@@ -44,7 +44,9 @@ from crawl4ai import (  # noqa: E402
 from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
 
 from . import __version__  # noqa: E402
+from .codeblocks import mark_code, unmark_code  # noqa: E402
 from .formats import convert, decode, kind_of  # noqa: E402
+from .headings import restore_headings  # noqa: E402
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
@@ -650,13 +652,18 @@ def extract_main(html: str, url: str | None = None, wide: bool = False) -> str:
         return ""
     import trafilatura
 
-    html = _fix_code_lines(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html))))
+    html = _infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))
     try:
-        return trafilatura.extract(
+        html = mark_code(html)
+    except Exception:
+        pass  # the page is then read as it is
+    html = _fix_code_lines(html)
+    try:
+        return unmark_code(trafilatura.extract(
             html, url=url, output_format="markdown", favor_precision=not wide, favor_recall=wide,
             include_links=True, include_tables=True, include_comments=False,
             include_images=False,
-        ) or ""
+        ) or "")
     except Exception:
         return ""
 
@@ -673,6 +680,7 @@ _PARAGRAPH_LINE = 80
 _MARKUP = re.compile(r"(?<=\])\((?:[^()\n]|\([^()\n]{0,500}\)){0,2000}\)|<[^<>]{1,2000}>")
 _TARGETS = re.compile(r"\]\(<?((?:[^()\s]|\([^()\s]{0,500}\)){1,2000})")
 _FENCE = re.compile(r"[ \t]*(?:```|~~~)")
+_CODE_BLOCK = re.compile(r"^```", re.M)
 
 
 def _words(md: str) -> list[str]:
@@ -698,29 +706,58 @@ def _loses_structure(strict: str, wide: str) -> bool:
 
 
 def fuller_reading(strict: str, wide: str) -> str:
-    """The wide reading when it holds whole paragraphs that the strict one lost and also keeps
-    what the strict one has, in the same shape; otherwise the strict reading."""
+    """The wide reading when it holds paragraphs or code that the strict one lost and also keeps
+    what the strict one has, in the same shape; otherwise the strict reading.
+
+    On a page with code, what the strict reading leaves out is mostly headings, notes and short
+    steps. There any addition counts if no word is lost, but only between the first and the last
+    line of the strict reading: what stands around them is often a banner or a menu."""
+    if _is_fuller(strict, wide):
+        return wide
+    if _CODE_BLOCK.search(strict):
+        inside = _between_same_ends(strict, wide)
+        if inside and _is_fuller(strict, inside, any_length=True):
+            return inside
+    return strict
+
+
+def _between_same_ends(strict: str, wide: str) -> str:
+    """The wide reading from the strict one's first line to its last. "" if they are not there."""
+    ends = [line for line in strict.split("\n") if line.strip()]
+    lines = wide.split("\n")
+    if ends[0] not in lines or ends[-1] not in lines:
+        return ""
+    first = lines.index(ends[0])
+    if not ends[0].startswith("#"):  # the heading that this text belongs to
+        first = next((n for n in range(first - 1, -1, -1) if lines[n].startswith("#")), first)
+    last = len(lines) - lines[::-1].index(ends[-1])
+    return "\n".join(lines[first:last])
+
+
+def _is_fuller(strict: str, wide: str, any_length: bool = False) -> bool:
     paragraphs = [line for line in strict.split("\n") if len(line) >= _PARAGRAPH_LINE]
     lines = {" ".join(_words(line)) for line in strict.split("\n")}
     everything = " " + " ".join(_words(strict)) + " "
-    added = 0
+    added, in_code = 0, False
     for line in wide.split("\n"):
-        if len(line) >= _PARAGRAPH_LINE:
+        if _FENCE.match(line):
+            in_code = not in_code
+        else:
             words = " ".join(_words(line))
             if words not in lines and f" {words} " not in everything:
                 plain = len(_LINKS.sub(" ", line).strip())
-                if plain >= _PARAGRAPH_LINE:
+                if any_length or plain >= _PARAGRAPH_LINE or in_code:  # lines of code are short
                     added += plain
-    if added <= ADDED_PARAGRAPHS or _loses_structure(strict, wide):
-        return strict
+    if added <= (0 if any_length else ADDED_PARAGRAPHS) or _loses_structure(strict, wide):
+        return False
     before = Counter(_words(strict))
     missing = sum((before - Counter(_words(wide))).values())
-    if missing > MISSING_WORDS * sum(before.values()):
-        return strict
+    if missing > (0 if any_length else MISSING_WORDS * sum(before.values())):
+        return False
     # A paragraph that is no longer a line of its own was joined to another one.
     wide_lines = {" ".join(_words(line)) for line in wide.split("\n")}
     joined = sum(" ".join(_words(line)) not in wide_lines for line in paragraphs)
-    return wide if joined <= JOINED_PARAGRAPHS * len(paragraphs) else strict
+    return joined <= JOINED_PARAGRAPHS * len(paragraphs)
 
 
 _OG_TYPE = re.compile(
@@ -1105,6 +1142,10 @@ class Reader:
                                   looks_like_article(html), long_document_share(html, article))
             if text == article.strip():
                 text = fuller_reading(text, extract_main(html, page_url, wide=True).strip())
+                try:
+                    text = restore_headings(text, html)
+                except Exception:
+                    pass  # the text without its headings is still right
         text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
