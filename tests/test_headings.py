@@ -1,6 +1,6 @@
-import re
 """Section headings that the article extractor drops are put back in their places."""
 
+import re
 import types
 
 from pagelamp.core import Reader
@@ -244,7 +244,7 @@ def test_code_without_pre_is_not_split():
     assert out.count("```") % 2 == 0
     for code in out.split("```")[1::2]:
         assert "## " not in code
-    assert re.search(r"^## (Next|\[Next\]\(#y\))\n\nThe second section", out, re.M)
+    assert re.search(r"^## (Next|\[Next\]\([^)]*\))\n\nThe second section", out, re.M)
 
 
 def test_a_title_left_as_a_plain_line_becomes_the_heading_again():
@@ -273,3 +273,11 @@ def test_a_heading_goes_above_a_bullet_that_stands_alone():
 def test_an_option_with_two_names_on_one_line_starts_a_section():
     html = page(f"<h2>Options</h2><dl><dt>-m</dt><dt>--merge</dt><dd><p>{ONE}</p></dd></dl>")
     assert restore_headings(f"- -m, --merge\n  {ONE}", html) == f"## Options\n\n- -m, --merge\n  {ONE}"
+
+
+def test_a_title_written_over_several_lines_stays_a_heading():
+    out = read(page(f'<p>{TWO}</p><pre>lamp --fill</pre>'
+                    f'<h2>\n  <a href="#clean">\n    Clean\n    the glass\n  </a>\n</h2><p>{ONE}</p>'
+                    f'<h2><span>1.2. </span><span>\nTrim the wick</span></h2><p>{TWO}</p>'))
+    assert re.search(r"^## +(Clean the glass|\[Clean the glass\]\([^)]*\)) *$", out, re.M)
+    assert "\n## 1.2. Trim the wick\n" in out

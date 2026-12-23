@@ -256,6 +256,14 @@ def _plain_links(html: str, doc) -> str:
         "&", "&amp;") if "&" in m[0] else plain.get(m[0], m[0]), html) if plain else html
 
 
+def _on_one_line(box) -> None:
+    """A line break inside a heading or a word of code would cut its Markdown in two."""
+    for el in box.iter():
+        el.text = re.sub(r"\s*\n\s*", " ", el.text or "")
+        if el is not box:
+            el.tail = re.sub(r"\s*\n\s*", " ", el.tail or "")
+
+
 def mark_code(html: str) -> str:
     """The page with its code in the form that the extractor keeps."""
     if "<pre" not in html and "<code" not in html or _MARKS.search(html):
@@ -269,6 +277,11 @@ def mark_code(html: str) -> str:
         return html
     _unwrap_number_tables(doc)
     _keep_notes(doc)
+    for title in doc.iter("h1", "h2", "h3", "h4", "h5", "h6"):
+        _on_one_line(title)
+        title.text = (title.text or "").lstrip()
+        if len(title):
+            title[-1].tail = (title[-1].tail or "").rstrip()
     for code in list(doc.iter("code")):
         if any(el.tag == "pre" for el in code.iterancestors()) or code.getparent() is None:
             continue
@@ -281,10 +294,7 @@ def mark_code(html: str) -> str:
                     code.remove(el)
                 code.text = text
             if _in_sentence(code) or "\n" not in code.text_content().strip():
-                for el in code.iter():
-                    el.text = re.sub(r"\s*\n\s*", " ", el.text or "")
-                    if el is not code:
-                        el.tail = re.sub(r"\s*\n\s*", " ", el.tail or "")
+                _on_one_line(code)
     for pre in list(doc.iter("pre")):
         if pre.getparent() is not None and pre.getparent().tag == "pre":
             pre.drop_tag()  # <pre><pre>

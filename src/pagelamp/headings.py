@@ -339,8 +339,8 @@ def restore_headings(md: str, html: str) -> str:
         line, kind, key = end, block.kind, _key(block.text)
         joined, unsure = "", False
         for label, short_kind in reversed(short):  # a term or label that stands between the two
+            unsure = unsure or not joined and len(label) >= _ENOUGH
             joined = label + joined  # two names of one option share a line
-            unsure = unsure or len(label) >= _ENOUGH
             above = text.block_above(line, joined)
             if above is not None and above > last:
                 line, kind, key, joined, unsure = above, short_kind, joined, "", False
