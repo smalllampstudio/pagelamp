@@ -2,8 +2,9 @@
 
 trafilatura loses headings in two common cases: a heading that holds a link to itself looks
 like a block of links, and on a page whose main block it cannot find it collects paragraphs
-without their headings. The text it chose stays exactly as it is. A heading is only added, on
-lines of its own, in front of the text that follows it on the page.
+without their headings. The text it chose stays as it is. A heading is only added, on lines of
+its own, in front of the text that follows it on the page. A line that already holds just the
+heading's words is marked as a heading.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import re
 from collections import defaultdict
 from typing import NamedTuple
 
+from .codeblocks import _XML
 from .hidden import looks_like_instruction, strip_invisible
 from .rescue import _hidden
 
@@ -32,6 +34,7 @@ _ENOUGH = 12  # characters of following text needed to place a heading
 _PROBE = 40   # characters compared; more when the same words open several sections
 _LONG_PROBE = 160
 _MAX_WORK = 5_000_000_000  # headings times characters; real pages stay far below
+_PLAIN = re.compile(r"[`*_\"'(\w]")  # the first character of a line that is only text
 _KEPT_BLOCKS = 6  # blocks of text after a heading that are looked at
 # Captions, tables and boxed notes beside the text. The extractor often leaves them out while
 # it keeps the section they stand in.
@@ -240,7 +243,7 @@ def restore_headings(md: str, html: str) -> str:
     import lxml.html
 
     try:
-        doc = lxml.html.fromstring(html)
+        doc = lxml.html.fromstring(_XML.sub("", html))
     except Exception:
         return md
     text = _Text(md)
@@ -255,6 +258,7 @@ def restore_headings(md: str, html: str) -> str:
             seen[key[:_LONG_PROBE]].add(title)
     titles = {_key(title) for _, title, _ in sections}
     insert: dict[int, list[str]] = {}
+    promoted: dict[int, int] = {}
     waiting: list[tuple[int, str]] = []  # headings above this one that have no text of their own
     last = -1
     for level, title, blocks in sections:
@@ -296,6 +300,8 @@ def restore_headings(md: str, html: str) -> str:
         if above is not None:
             # This one is there. Those above it go in front of it.
             new, where = waiting if above > last else [], above
+            if above > last and text.keys[above] == _key(title) and _PLAIN.match(text.lines[above]):
+                promoted[above] = level  # it is there as a plain line, often as inline code
         else:
             new, where = [*waiting, (level, title)], line
         kept = {text.keys[i] for i in range(last + 1, line)}
@@ -304,7 +310,7 @@ def restore_headings(md: str, html: str) -> str:
                 insert.setdefault(where, []).append(
                     "#" * n + " " + re.sub(r"([\\`*<\[\]])", r"\\\1", t))
         waiting, last = [], end
-    if not insert:
+    if not insert and not promoted:
         return md
     out: list[str] = []
     for i, line in enumerate(text.lines):
@@ -312,5 +318,5 @@ def restore_headings(md: str, html: str) -> str:
             if out and out[-1].strip():
                 out.append("")
             out += [heading, ""]
-        out.append(line)
+        out.append("#" * promoted[i] + " " + line if i in promoted else line)
     return "\n".join(out)

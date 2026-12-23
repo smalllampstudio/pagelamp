@@ -241,3 +241,8 @@ def test_code_without_pre_is_not_split():
     for code in out.split("```")[1::2]:
         assert "## " not in code
     assert "## Next\n\nThe second section" in out
+
+
+def test_a_title_left_as_a_plain_line_becomes_the_heading_again():
+    html = page(f"<h3><code>lamp_fill</code></h3><p>{ONE}</p>")
+    assert restore_headings(f"`lamp_fill`\n\n{ONE}", html) == f"### `lamp_fill`\n\n{ONE}"

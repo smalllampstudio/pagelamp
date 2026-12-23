@@ -44,6 +44,7 @@ from crawl4ai import (  # noqa: E402
 from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
 
 from . import __version__  # noqa: E402
+from .codeblocks import mark_code, unmark_code  # noqa: E402
 from .formats import convert, decode, kind_of  # noqa: E402
 from .headings import restore_headings  # noqa: E402
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
@@ -651,13 +652,13 @@ def extract_main(html: str, url: str | None = None, wide: bool = False) -> str:
         return ""
     import trafilatura
 
-    html = _fix_code_lines(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html))))
+    html = mark_code(_fix_code_lines(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))))
     try:
-        return trafilatura.extract(
+        return unmark_code(trafilatura.extract(
             html, url=url, output_format="markdown", favor_precision=not wide, favor_recall=wide,
             include_links=True, include_tables=True, include_comments=False,
             include_images=False,
-        ) or ""
+        ) or "")
     except Exception:
         return ""
 
