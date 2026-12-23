@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Section headings no longer go missing on many documentation pages, for example in the Kubernetes, PostgreSQL, MDN, React and Docker docs. The text itself is the same as before. A heading is only added in front of the text that follows it on the page.
+
 ## 0.1.5
 
 - Long pages and articles come out more complete where the extractor used to drop headings, code or whole paragraphs, for example in the Go, Java and Python documentation. PageLamp takes a wider reading only when it adds paragraphs and keeps the links, tables, quotes and code the page had before. Most pages do not change.

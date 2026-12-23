@@ -45,6 +45,7 @@ from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E4
 
 from . import __version__  # noqa: E402
 from .formats import convert, decode, kind_of  # noqa: E402
+from .headings import restore_headings  # noqa: E402
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
@@ -1105,6 +1106,10 @@ class Reader:
                                   looks_like_article(html), long_document_share(html, article))
             if text == article.strip():
                 text = fuller_reading(text, extract_main(html, page_url, wide=True).strip())
+                try:
+                    text = restore_headings(text, html)
+                except Exception:
+                    pass  # the text without its headings is still right
         text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
