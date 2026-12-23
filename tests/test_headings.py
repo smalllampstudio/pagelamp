@@ -279,5 +279,5 @@ def test_a_title_written_over_several_lines_stays_a_heading():
     out = read(page(f'<p>{TWO}</p><pre>lamp --fill</pre>'
                     f'<h2>\n  <a href="#clean">\n    Clean\n    the glass\n  </a>\n</h2><p>{ONE}</p>'
                     f'<h2><span>1.2. </span><span>\nTrim the wick</span></h2><p>{TWO}</p>'))
-    assert re.search(r"^## +(Clean the glass|\[Clean the glass\]\([^)]*\)) *$", out, re.M)
+    assert "\n## Clean the glass\n" in out  # a link to the heading itself says nothing
     assert "\n## 1.2. Trim the wick\n" in out

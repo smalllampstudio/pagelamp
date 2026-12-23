@@ -279,6 +279,12 @@ def mark_code(html: str) -> str:
     _keep_notes(doc)
     for title in doc.iter("h1", "h2", "h3", "h4", "h5", "h6"):
         _on_one_line(title)
+        for link in title.findall(".//a[@href]"):
+            if link.get("href").startswith("#"):  # a link to the heading itself
+                if link.text_content().strip() in ("", "#", "¶"):
+                    link.drop_tree()
+                else:
+                    link.drop_tag()
         title.text = (title.text or "").lstrip()
         if len(title):
             title[-1].tail = (title[-1].tail or "").rstrip()
