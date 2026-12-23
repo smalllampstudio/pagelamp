@@ -281,3 +281,11 @@ def test_a_title_written_over_several_lines_stays_a_heading():
                     f'<h2><span>1.2. </span><span>\nTrim the wick</span></h2><p>{TWO}</p>'))
     assert "\n## Clean the glass\n" in out  # a link to the heading itself says nothing
     assert "\n## 1.2. Trim the wick\n" in out
+
+
+def test_signs_beside_a_title_are_left_out_and_other_links_kept():
+    out = read(page(f'<p>{TWO}</p><pre>lamp --fill</pre>'
+                    f'<h2><a href="#a">\u00a7</a>1 Oil <a href="#toc" aria-hidden="true">TOC</a></h2><p>{ONE}</p>'
+                    f'<h2>The wick and how it is trimmed <a href="#note">[1]</a></h2><p>{TWO}</p>'))
+    assert out.count("## 1 Oil\n") == 1 and "TOC" not in out and "\u00a7" not in out
+    assert "#note)" in out

@@ -707,11 +707,38 @@ def _loses_structure(strict: str, wide: str) -> bool:
 
 def fuller_reading(strict: str, wide: str) -> str:
     """The wide reading when it holds paragraphs or code that the strict one lost and also keeps
-    what the strict one has, in the same shape; otherwise the strict reading."""
+    what the strict one has, in the same shape; otherwise the strict reading.
+
+    On a page with code, what the strict reading leaves out is mostly headings, notes and short
+    steps. There any addition counts if no word is lost, but only between the first and the last
+    line of the strict reading: what stands around them is often a banner or a menu."""
+    if _is_fuller(strict, wide):
+        return wide
+    if _CODE_BLOCK.search(strict):
+        inside = _between_same_ends(strict, wide)
+        if inside and _is_fuller(strict, inside, any_length=True):
+            return inside
+    return strict
+
+
+def _between_same_ends(strict: str, wide: str) -> str:
+    """The wide reading from the strict one's first line to its last. "" if they are not there."""
+    ends = [line for line in strict.split("\n") if line.strip()]
+    lines = wide.split("\n")
+    if ends[0] not in lines or ends[-1] not in lines:
+        return ""
+    first = lines.index(ends[0])
+    if not ends[0].startswith("#"):  # the heading that this text belongs to
+        first = next((n for n in range(first - 1, -1, -1) if lines[n].startswith("#")), first)
+    last = len(lines) - lines[::-1].index(ends[-1])
+    return "\n".join(lines[first:last])
+
+
+def _is_fuller(strict: str, wide: str, any_length: bool = False) -> bool:
     paragraphs = [line for line in strict.split("\n") if len(line) >= _PARAGRAPH_LINE]
     lines = {" ".join(_words(line)) for line in strict.split("\n")}
     everything = " " + " ".join(_words(strict)) + " "
-    added, short, in_code = 0, 0, False
+    added, in_code = 0, False
     for line in wide.split("\n"):
         if _FENCE.match(line):
             in_code = not in_code
@@ -719,22 +746,18 @@ def fuller_reading(strict: str, wide: str) -> str:
             words = " ".join(_words(line))
             if words not in lines and f" {words} " not in everything:
                 plain = len(_LINKS.sub(" ", line).strip())
-                if plain >= _PARAGRAPH_LINE or in_code:  # lines of code are short
+                if any_length or plain >= _PARAGRAPH_LINE or in_code:  # lines of code are short
                     added += plain
-                short += plain
+    if added <= (0 if any_length else ADDED_PARAGRAPHS) or _loses_structure(strict, wide):
+        return False
     before = Counter(_words(strict))
     missing = sum((before - Counter(_words(wide))).values())
-    # On a page with code, what the strict reading leaves out is mostly headings, notes and short
-    # steps. There the wide one is taken when it has every word of the strict one and more.
-    enough = 0 if not missing and _CODE_BLOCK.search(strict) else ADDED_PARAGRAPHS
-    if (short if enough == 0 else added) <= enough or _loses_structure(strict, wide):
-        return strict
-    if missing > MISSING_WORDS * sum(before.values()):
-        return strict
+    if missing > (0 if any_length else MISSING_WORDS * sum(before.values())):
+        return False
     # A paragraph that is no longer a line of its own was joined to another one.
     wide_lines = {" ".join(_words(line)) for line in wide.split("\n")}
     joined = sum(" ".join(_words(line)) not in wide_lines for line in paragraphs)
-    return wide if joined <= JOINED_PARAGRAPHS * len(paragraphs) else strict
+    return joined <= JOINED_PARAGRAPHS * len(paragraphs)
 
 
 _OG_TYPE = re.compile(

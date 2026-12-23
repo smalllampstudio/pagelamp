@@ -264,6 +264,10 @@ def _on_one_line(box) -> None:
             el.tail = re.sub(r"\s*\n\s*", " ", el.tail or "")
 
 
+def _letters(box) -> str:
+    return re.sub(r"[\W_]+", "", box.text_content())
+
+
 def mark_code(html: str) -> str:
     """The page with its code in the form that the extractor keeps."""
     if "<pre" not in html and "<code" not in html or _MARKS.search(html):
@@ -280,11 +284,12 @@ def mark_code(html: str) -> str:
     for title in doc.iter("h1", "h2", "h3", "h4", "h5", "h6"):
         _on_one_line(title)
         for link in title.findall(".//a[@href]"):
-            if link.get("href").startswith("#"):  # a link to the heading itself
-                if link.text_content().strip() in ("", "#", "¶"):
-                    link.drop_tree()
-                else:
-                    link.drop_tag()
+            if link.get("href").startswith("#"):
+                words = _letters(link)
+                if link.get("aria-hidden") == "true" or not words:
+                    link.drop_tree()  # a sign or a "TOC" beside the title
+                elif 2 * len(words) > len(_letters(title)):
+                    link.drop_tag()  # the title links to itself
         title.text = (title.text or "").lstrip()
         if len(title):
             title[-1].tail = (title[-1].tail or "").rstrip()

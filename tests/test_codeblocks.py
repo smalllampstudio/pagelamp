@@ -205,8 +205,11 @@ def test_hidden_and_empty_terms():
 
 def test_on_a_page_with_code_the_wide_reading_wins_when_it_only_adds():
     from pagelamp.core import fuller_reading
-    strict = "Fill the lamp first.\n\n```\nlamp --fill\n```"
-    wide = "## Before you start\n\n" + strict
+    strict = "Fill the lamp first.\n\n```\nlamp --fill\n```\n\nDone."
+    wide = strict.replace("```\n\nDone", "```\n\n## Check\n\nIt burns.\n\nDone")
     assert fuller_reading(strict, wide) == wide
-    assert fuller_reading("Fill the lamp first.", "## Before you start\n\nFill the lamp first.") == "Fill the lamp first."
+    assert fuller_reading(strict, f"Lamp 2 is out!\n\n{wide}\n\nNext article") == wide  # banner and menu
+    assert fuller_reading(strict, f"Lamp 2 is out!\n\n{strict}") == strict
+    assert fuller_reading(strict, f"Lamp 2 is out!\n\n## Oil\n\n{strict}") == f"## Oil\n\n{strict}"
     assert fuller_reading(strict, wide.replace("first.", "")) == strict
+    assert fuller_reading("Fill it.\n\nDone.", "Fill it.\n\n## Check\n\nDone.") == "Fill it.\n\nDone."
