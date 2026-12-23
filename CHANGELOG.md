@@ -2,7 +2,10 @@
 
 ## 0.1.6
 
-- Section headings no longer go missing on many documentation pages, for example in the Kubernetes, PostgreSQL, MDN, React and Docker docs. The text itself is the same as before. A heading is only added in front of the text that follows it on the page.
+- Section headings no longer go missing on many documentation pages, for example in the Kubernetes, PostgreSQL, MDN, React and Docker docs. A heading is only added in front of the text that follows it on the page.
+- Code blocks come through whole, each in its own fence, with blank lines, indentation and the language the page names. Before, many documentation pages lost blocks or had them flattened into the text. This also covers code in figures, lists and quotes, line-number tables, and code beside a "Run" or "Copy" link.
+- Parts of documentation pages that used to go missing are kept: a command or sentence that appears twice, some option names in Git's manual, the methods of a class in Python's docs, and the Note and Pitfall boxes in React's docs.
+- Links inside a code block become plain text, because a fence cannot hold links. Pages that set a whole document in one block keep theirs.
 
 ## 0.1.5
 

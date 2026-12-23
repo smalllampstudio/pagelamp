@@ -154,8 +154,13 @@ class _Text:
         self.lines = md.split("\n")
         self.keys = [_key(_TARGET.sub("", line)) for line in self.lines]
         self.starts, self.numbers = [], []
-        at = 0
+        self.in_code: set[int] = set()  # lines between two fences
+        at, fence = 0, None
         for i, key in enumerate(self.keys):
+            if _FENCE.match(self.lines[i]):
+                if fence is not None:
+                    self.in_code.update(range(fence, i))
+                fence = i if fence is None else None
             if key and _FENCE.match(self.lines[i]):
                 key = self.keys[i] = ""  # "```python" is not text of the page
             if key:
@@ -189,6 +194,8 @@ class _Text:
         key, at = "", self.before(line)
         for step in range(6):
             if at is None:
+                return None
+            if at in self.in_code:
                 return None
             key = self.keys[at] + key
             if key == title:
@@ -304,7 +311,7 @@ def restore_headings(md: str, html: str) -> str:
                 promoted[above] = level  # it is there as a plain line, often as inline code
         else:
             new, where = [*waiting, (level, title)], line
-        kept = {text.keys[i] for i in range(last + 1, line)}
+        kept = {text.keys[i] for i in range(last + 1, line) if i not in text.in_code}
         for n, t in new:
             if _key(t) not in kept:
                 insert.setdefault(where, []).append(

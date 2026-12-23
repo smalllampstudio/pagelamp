@@ -2,25 +2,40 @@
 
 trafilatura takes a <pre> for code only when it holds certain child elements, throws away
 every <figure> with the code in it, drops blank lines inside code, and turns inline code that
-wraps over two lines into a block. mark_code() writes all code in the one form it keeps and
+wraps over two lines into a block. It also leaves out a block or a sentence that says the same
+as an earlier one ("The output is similar to this:"), option names whose id holds a word such as
+"author", and notes whose class holds "expand". mark_code() writes all code in the one form it keeps and
 marks where each block starts and ends; unmark_code() turns the marks into clean fences.
 """
 
 from __future__ import annotations
 
 import re
+import string
+from urllib.parse import quote
 
 # Aegean word dividers: characters that the extractor keeps and that pages do not use.
 _START, _END, _BLANK = "\U00010100", "\U00010101", "\U00010102"
-_MARKS = re.compile(f"[{_START}{_END}{_BLANK}]")
+_ZERO, _ONE = "\U00010107", "\U00010108"  # digits of the number that keeps equal texts apart
+_MARKS = re.compile(f"[{_START}{_END}{_BLANK}{_ZERO}{_ONE}]")
 _LANGUAGE = re.compile(r"(?:^|\s)(?:(?:language|lang|highlight-source|highlight)-|brush:\s*)([\w+#.-]+)")
 _NO_LANGUAGE = {"text", "none", "plain", "plaintext", "default", "source", "notranslate", "nohighlight"}
 _BOX_TEXT = 60  # characters beside the code in a box that holds nothing else, such as a file name
+_BOX_PARTS = 30
+_BOX_CONTENT = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl", "table", "blockquote"}
+_MENU_TEXT = 300  # the extractor drops a box with links and less text than this
+_BUTTON = re.compile(r"[^\W\d_]*(?:\s+[^\W\d_]+)?")  # at most two words: "Run", "View raw"
 _MANY_LINKS = 60
-_NOT_CODE = {"button", "script", "style", "svg", "template"}
+_NOT_CODE = {"button", "option", "script", "select", "style", "svg", "template", "textarea"}
+_HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+_LINES = {"div", "li", "p", "tr"}
+_LINE_CLASSES = {"line", "token-line", "code-line", "ec-line", "cm-line", "highlight-line"}
+_INLINE = {"a", "b", "em", "font", "i", "span", "strong", "tt"}
+_LAYOUT = {"ol", "table", "tbody", "tr", "ul"}  # white space right inside these is not code
+_GUTTER = re.compile(r"gutter|line-?no|line-?num|(?:^|\s)ln(?:\s|$)", re.I)
+_NOTE = re.compile(r"callout|admonition", re.I)
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _XML = re.compile(r"\A\s*<\?xml[^>]*>")  # lxml refuses text that names an encoding
-_NUMBERS = re.compile(r"[\s\d]*\d[\s\d]*")
 
 
 def _language(pre) -> str:
@@ -34,18 +49,61 @@ def _language(pre) -> str:
     return ""
 
 
+def _not_shown(el) -> bool:
+    return el.get("hidden") is not None or bool(_HIDDEN.search(el.get("style") or ""))
+
+
+def _is_line_number(el) -> bool:
+    """The number that a highlighter puts beside a line, in a cell or an element of its own."""
+    if el.tag != "td" and not _GUTTER.search(el.get("class") or ""):
+        return False
+    if el.tag == "td" and (el.getparent() is None or len(el.getparent()) < 2 or el.getprevious() is not None):
+        return False
+    numbers = el.text_content().split()
+    return not numbers or all(n.isdecimal() for n in numbers)
+
+
 def _code_text(pre) -> str:
+    """The code as a reader sees it, with a newline after every element that holds one line."""
+    if _not_shown(pre):
+        return ""
     parts: list[str] = []
+    starts: list[int] = []
+    ends = True  # the text so far ends with a newline
     stack: list[tuple[str, object]] = [("open", pre)]
+
+    def add(text: str) -> None:
+        nonlocal ends
+        if text:
+            parts.append(text)
+            ends = text.endswith("\n")
+
     while stack:
         step, el = stack.pop()
+        line = el is not pre and (
+            el.tag in _LINES or bool(_LINE_CLASSES & set((el.get("class") or "").split())))
         if step == "tail":
-            parts.append(el.tail or "")
-        elif isinstance(el.tag, str) and el.tag not in _NOT_CODE:
-            parts.append(el.text or "")
+            tail = (el.tail or "").replace("\r\n", "\n")
+            if not tail.strip() and (el.getparent().tag in _LAYOUT or el.tag in _LINES):
+                continue
+            add(tail.removeprefix("\n") if line else tail)
+        elif step == "close":
+            if len(parts) == starts.pop() or not ends:
+                add("\n")
+        elif el.tag == "br":
+            add("\n")
+        elif isinstance(el.tag, str) and el.tag not in _NOT_CODE and (
+                el is pre or not _not_shown(el) and not _is_line_number(el)):
+            if line:
+                if not ends:
+                    add("\n")
+                starts.append(len(parts))
+                stack.append(("close", el))
+            if el.tag not in _LAYOUT or (el.text or "").strip():
+                add((el.text or "").replace("\r\n", "\n"))
             for child in reversed(el):
                 stack += [("tail", child), ("open", child)]
-    text = _CONTROL.sub("", "".join(parts)).replace("\r\n", "\n").replace("\xa0", " ")
+    text = _CONTROL.sub("", "".join(parts)).replace("\xa0", " ")
     lines = [line.rstrip() for line in text.split("\n")]
     while lines and not lines[0]:
         lines.pop(0)
@@ -54,31 +112,112 @@ def _code_text(pre) -> str:
     return "\n".join(lines)
 
 
+def _counts_up(text: str) -> bool:
+    numbers = text.split()
+    return bool(numbers) and all(n.isdecimal() and len(n) < 9 for n in numbers) and all(
+        int(b) == int(a) + 1 for a, b in zip(numbers, numbers[1:]))
+
+
 def _unwrap_number_tables(doc) -> None:
     """A highlighter's table with line numbers in one cell and the code in the other."""
     for table in list(doc.iter("table")):
-        blocks = list(table.iter("pre"))
-        code = [pre for pre in blocks if not _NUMBERS.fullmatch(pre.text_content())]
-        if len(blocks) == 2 and len(code) == 1 and table.getparent() is not None \
-                and len(list(table.iter("td"))) == 2:
-            pre = code[0]
-            pre.tail = table.tail
-            table.tail = None
-            table.getparent().replace(table, pre)
+        cells = list(table.iter("td"))
+        if len(cells) != 2 or table.getparent() is None or table.find(".//caption") is not None:
+            continue
+        pre = cells[1].find(".//pre")
+        if pre is None or not _counts_up(cells[0].text_content()) \
+                or "".join(cells[1].text_content().split()) != "".join(pre.text_content().split()):
+            continue
+        pre.tail, table.tail = table.tail, None
+        table.getparent().replace(table, pre)
+
+
+def _is_short(box) -> bool:
+    size = 0
+    for text in box.itertext():
+        size += len(text)
+        if size > _MENU_TEXT:
+            return False
+    return True
 
 
 def _drop_buttons(pre) -> None:
     """Links such as "Run" or "Copy" in the box around a block. The extractor takes a box with
-    a link and little text for a menu and drops it."""
+    a link and little text for a menu and drops it, the code included."""
+    links = []
+    size = 0
     for box in list(pre.iterancestors())[:3]:
         if box.tag not in ("div", "figure"):
-            return
-        links = [a for a in box.iter("a") if pre not in a.iterancestors()]
-        rest = re.sub(r"\s+", "", box.text_content())
-        if len(rest) - len(re.sub(r"\s+", "", pre.text_content())) > _BOX_TEXT:
-            return
-        for a in links:
-            a.drop_tag() if len(a.text_content().split()) > 2 else a.drop_tree()
+            break
+        found = []
+        size = 0
+        walk = [box]
+        while walk:  # stops early, because many blocks can share one large box
+            el = walk.pop()
+            if el is pre or not isinstance(el.tag, str):
+                continue
+            if el.tag in _BOX_CONTENT or el.tag == "pre" or len(el) > _BOX_PARTS or size > _BOX_TEXT:
+                size = _BOX_TEXT + 1
+                break
+            if el.tag == "a":
+                found.append(el)
+            size += len("".join((el.text or "").split()))
+            for child in el:
+                size += len("".join((child.tail or "").split()))
+                walk.append(child)
+        if size > _BOX_TEXT:
+            if _is_short(box) and box.find(".//a") is not None:
+                box.drop_tag()  # its paragraphs and the code are then judged one by one
+            break
+        links = found
+    for a in links:
+        around = a.getparent()
+        alone = not (around.text or "").strip() and not any((el.tail or "").strip() for el in around)
+        text = a.text_content().strip()
+        a.drop_tree() if alone and _BUTTON.fullmatch(text) else a.drop_tag()
+
+
+def _in_sentence(el) -> bool:
+    """False for code on its own, which pages without <pre> show over several lines."""
+    while True:
+        around = el.getparent()
+        if around is None:
+            return False
+        before = el.getprevious()
+        if before is not None or el.getnext() is not None or (el.tail or "").strip() or (around.text or "").strip():
+            return True
+        if around.tag not in _INLINE:
+            return False
+        el = around
+
+
+def _keep_apart(n: int) -> str:
+    return format(n, "b").replace("0", _ZERO).replace("1", _ONE)
+
+
+def _keep_notes(doc) -> None:
+    """Take away the ids and classes that make the extractor drop terms and boxed notes."""
+    for term in doc.iter("dt"):
+        term.attrib.pop("id", None)
+        term.attrib.pop("class", None)
+    for box in doc.iter("div", "aside", "section"):
+        if _NOTE.search(box.get("class") or ""):
+            box.attrib.pop("class")
+    for box in list(doc.iter("blockquote")):  # Sphinx indents the members of a class this way
+        boxes = [box]
+        while len(boxes[-1]) == 1 and boxes[-1][0].tag == "div":
+            boxes.append(boxes[-1][0])
+        if len(boxes[-1]) and all(el.tag == "dl" for el in boxes[-1]):
+            for el in boxes:
+                el.drop_tag()  # inside a list item the extractor loses a list that stands in a box
+
+
+def _plain_links(html: str, doc) -> str:
+    """Links written in Arabic, Chinese and so on stay readable; lxml writes them in %-codes."""
+    plain = {quote(link, safe=string.punctuation): link
+             for link in doc.xpath("//a/@href") if not link.isascii() and '"' not in link}
+    return re.sub(r'(?<= href=")[^"]*%[^"]*', lambda m: plain.get(m[0].replace("&amp;", "&"), m[0]).replace(
+        "&", "&amp;") if "&" in m[0] else plain.get(m[0], m[0]), html) if plain else html
 
 
 def mark_code(html: str) -> str:
@@ -93,12 +232,24 @@ def mark_code(html: str) -> str:
     except Exception:
         return html
     _unwrap_number_tables(doc)
+    _keep_notes(doc)
     for code in list(doc.iter("code")):
-        if code.find(".//br") is None and not any(el.tag == "pre" for el in code.iterancestors()):
-            for el in code.iter():
-                el.text = re.sub(r"\s*\n\s*", " ", el.text or "")
-                if el is not code:
-                    el.tail = re.sub(r"\s*\n\s*", " ", el.tail or "")
+        if any(el.tag == "pre" for el in code.iterancestors()) or code.getparent() is None:
+            continue
+        if code.find(".//pre") is not None:
+            code.drop_tag()  # <code><pre>
+        elif code.find(".//br") is None:
+            if len(code) and code.find(".//a") is None:
+                text = code.text_content()  # the extractor puts words of nested elements out of order
+                for el in list(code):
+                    code.remove(el)
+                code.text = text
+            if _in_sentence(code):
+                for el in code.iter():
+                    el.text = re.sub(r"\s*\n\s*", " ", el.text or "")
+                    if el is not code:
+                        el.tail = re.sub(r"\s*\n\s*", " ", el.tail or "")
+    count = 0
     for pre in list(doc.iter("pre")):
         above = list(pre.iterancestors())
         if any(el.tag in ("table", "pre") for el in above):
@@ -114,17 +265,25 @@ def mark_code(html: str) -> str:
                 el.tag = "div"
                 for caption in el.iter("figcaption"):
                     caption.tag = "p"
+        count += 1
+        lead = pre.getprevious() if pre.getprevious() is not None else pre.getparent().getprevious()
+        if lead is not None and lead.tag == "p" and lead.text_content().strip():
+            last = lead[-1] if len(lead) else None
+            if last is None:
+                lead.text += _keep_apart(count)
+            else:
+                last.tail = (last.tail or "") + _keep_apart(count)
         pre.clear()
         pre.tail = tail
         code = etree.SubElement(pre, "code")
         if language:
             code.set("class", f"language-{language}")
-        code.text = _START + text.replace("\n\n", f"\n{_BLANK}\n").replace("\n\n", f"\n{_BLANK}\n") + _END + "\n"
-    return lxml.html.tostring(doc, encoding="unicode")
+        code.text = _START + _keep_apart(count) + text.replace("\n\n", f"\n{_BLANK}\n").replace("\n\n", f"\n{_BLANK}\n") + _END + "\n"
+    return _plain_links(lxml.html.tostring(doc, encoding="unicode"), doc)
 
 
 _BLOCK = re.compile(
-    rf"^(?P<quote>(?:> ?)*)(?P<before>[^\n]*?)(?P<open>`{{3,}})(?P<language>[^\n`]*)\n(?:> ?)*{_START}"
+    rf"^(?P<quote>(?:> ?)*)(?P<before>[^\n]*?)(?P<open>`{{3,}})(?P<language>[^\n`]*)\n(?:> ?)*{_START}[{_ZERO}{_ONE}]*"
     rf"(?P<code>[^{_START}{_END}]*){_END}\n(?:> ?)*(?P<close>`{{3,}})[ \t]*\n?(?:(?:> ?)*\n)?", re.M)
 
 

@@ -652,7 +652,7 @@ def extract_main(html: str, url: str | None = None, wide: bool = False) -> str:
         return ""
     import trafilatura
 
-    html = mark_code(_fix_code_lines(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))))
+    html = _fix_code_lines(mark_code(_infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))))
     try:
         return unmark_code(trafilatura.extract(
             html, url=url, output_format="markdown", favor_precision=not wide, favor_recall=wide,
@@ -700,18 +700,20 @@ def _loses_structure(strict: str, wide: str) -> bool:
 
 
 def fuller_reading(strict: str, wide: str) -> str:
-    """The wide reading when it holds whole paragraphs that the strict one lost and also keeps
+    """The wide reading when it holds paragraphs or code that the strict one lost and also keeps
     what the strict one has, in the same shape; otherwise the strict reading."""
     paragraphs = [line for line in strict.split("\n") if len(line) >= _PARAGRAPH_LINE]
     lines = {" ".join(_words(line)) for line in strict.split("\n")}
     everything = " " + " ".join(_words(strict)) + " "
-    added = 0
+    added, in_code = 0, False
     for line in wide.split("\n"):
-        if len(line) >= _PARAGRAPH_LINE:
+        if _FENCE.match(line):
+            in_code = not in_code
+        elif len(line) >= _PARAGRAPH_LINE or in_code:  # lines of code are short
             words = " ".join(_words(line))
             if words not in lines and f" {words} " not in everything:
                 plain = len(_LINKS.sub(" ", line).strip())
-                if plain >= _PARAGRAPH_LINE:
+                if plain >= _PARAGRAPH_LINE or in_code:
                     added += plain
     if added <= ADDED_PARAGRAPHS or _loses_structure(strict, wide):
         return strict

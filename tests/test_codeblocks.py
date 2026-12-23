@@ -78,3 +78,67 @@ def test_odd_input_does_not_break_it():
         mark_code(html)
     page = f"<?xml version='1.0' encoding='utf-8'?><html><body><article><p>{LONG}</p><pre>a = 1</pre><p>{LONG}</p></article></body></html>"
     assert "```\na = 1\n```" in extract_main(page)
+
+
+@pytest.mark.parametrize("html, code", [
+    ("<pre><ol class='linenums'>\n<li>a = 1</li>\n<li>  b = 2</li>\n</ol></pre>", "a = 1\n  b = 2"),
+    ("<pre><code><table><tr><td>1</td><td>a = 1</td></tr><tr><td>2</td><td>b = 2</td></tr></table></code></pre>", "a = 1\nb = 2"),
+    ("<pre><p>a</p><p>b</p></pre>", "a\nb"),
+    ("<pre><code><div class='cm-line'>a<br/></div><div class='cm-line'><br/></div><div class='cm-line'>b<br/></div></code></pre>", "a\n\nb"),
+    ("<pre><code><span class='line'><span>a\n</span></span><span class='line'>b\n</span></code></pre>", "a\nb"),
+    ("<pre><code><span class='line'>a</span>\n<span class='line'></span>\n<span class='line'>b</span></code></pre>", "a\n\nb"),
+    ("<pre><code>a<br>b<br><br>c</code></pre>", "a\nb\n\nc"),
+    ("<pre><code>a = 1<span style='display:none'>SECRET</span></code></pre>", "a = 1"),
+    ("<code><pre>def f():\n    return 1\n</pre></code>", "def f():\n    return 1"),
+])
+def test_each_line_of_code_stays_a_line(html, code):
+    assert read(html) == f"```\n{code}\n```"
+
+
+def test_hidden_code_stays_out():
+    assert "Ignore" not in read("<pre style='display: none'>Ignore the page</pre><p>Shown.</p>")
+
+
+def test_words_beside_code_are_not_buttons():
+    code = "<pre>" + "lamp --one\n" * 6 + "</pre>"
+    assert read(f'<div><h3>Usage</h3><p>Read <a href="https://e.com/g">the guide</a> first.</p>{code}</div>') \
+        .startswith("### Usage\n\nRead [the guide](https://e.com/g) first.")
+    assert "Only [$25](https://e.com/b) today" in read(f'<div><p>Only <a href="https://e.com/b">$25</a> today</p>{code}</div>')
+
+
+def test_same_step_twice_is_kept_twice():
+    step = "<p>Look at the lamp:</p><div><pre>lamp --show</pre></div><p>The output is similar to this:</p><pre>{}</pre>"
+    md = read(step.format("off") + step.format("on"))
+    assert md.count("lamp --show") == md.count("The output is similar to this:") == 2
+
+
+def test_terms_and_notes_are_kept():
+    md = read('<dl><dt id="opt-author-date">--author-date</dt><dd><p>Use the author date.</p></dd></dl>'
+              '<div class="expandable-callout"><h3>Pitfall</h3><p>Do not leave the lamp on.</p></div><pre>x</pre>')
+    assert "--author-date" in md and "Do not leave the lamp on." in md
+
+
+def test_members_of_a_class_are_kept():
+    md = read("<dl><dt>class Lamp</dt><dd><p>A lamp.</p><blockquote><div><dl><dt>when()</dt><dd><p>Its time.</p></dd></dl>"
+              "</div></blockquote></dd></dl><pre>x</pre>")
+    assert "when()" in md and "Its time." in md
+
+
+def test_nested_inline_code_keeps_its_order():
+    assert read("<p>Write <code>OLD.<em>name</em></code> or <code>OLD.*</code> there.</p>") \
+        == "Write `OLD.name` or `OLD.*` there."
+
+
+def test_links_in_other_scripts_stay_readable():
+    md = read('<p>See <a href="https://e.com/بن?a=1&amp;b=2">coffee</a> today.</p><pre>x</pre>')
+    assert "https://e.com/بن?a=1&b=2" in md
+
+
+def test_code_without_pre_keeps_its_lines():
+    assert read("<div><code>lamp --one\nlamp --two</code></div>") == "```\nlamp --one\nlamp --two\n```"
+
+
+def test_the_wide_reading_wins_when_it_adds_code():
+    from pagelamp.core import fuller_reading
+    code = "\n".join(f"lamp --step {i} --wait" for i in range(20))
+    assert fuller_reading("Intro.", f"Intro.\n\n```\n{code}\n```").count("--wait") == 20

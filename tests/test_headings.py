@@ -246,3 +246,9 @@ def test_code_without_pre_is_not_split():
 def test_a_title_left_as_a_plain_line_becomes_the_heading_again():
     html = page(f"<h3><code>lamp_fill</code></h3><p>{ONE}</p>")
     assert restore_headings(f"`lamp_fill`\n\n{ONE}", html) == f"### `lamp_fill`\n\n{ONE}"
+
+
+def test_a_title_inside_code_is_not_the_heading():
+    html = page(f"<pre>lamp_fill(oil)</pre><h2>Reference</h2><h3>lamp_fill(oil)</h3><p>{ONE}</p>")
+    assert restore_headings(f"```\nlamp_fill(oil)\n```\n\n{ONE}", html) \
+        == f"```\nlamp_fill(oil)\n```\n\n## Reference\n\n### lamp_fill(oil)\n\n{ONE}"
