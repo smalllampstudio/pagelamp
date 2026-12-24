@@ -119,7 +119,8 @@ h1 { font-size: clamp(2.1rem, 4.2vw, 3.1rem); line-height: 1.08; letter-spacing:
 .ttabs button:hover { color: var(--term-text); }
 .ttabs button[aria-selected="true"] { color: var(--term-text); background: #2a2a2f; }
 .term-body { min-width: 0; }
-.term-body pre { margin: 0; padding: var(--space-m) var(--space-l); height: 27rem; overflow: auto; font-size: .76rem; line-height: 1.6;
+.term-body .nb { white-space: nowrap; }
+.term-body pre { margin: 0; padding: var(--space-m) var(--space-l); height: 30.5rem; overflow: auto; font-size: .76rem; line-height: 1.6;
   white-space: pre-wrap; word-break: break-word; }
 .tp.wide pre { white-space: pre; word-break: normal; }
 .term .p { color: var(--term-dim); }

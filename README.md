@@ -484,6 +484,9 @@ Yes, from a link or from your disk: `pagelamp paper.pdf slides.pptx`. EPUB, CSV,
 **Does it keep headings and code blocks from documentation pages?**
 Headings, yes, and most code blocks. Each one gets its own fence, with its line breaks, indentation and the language the page names. We checked 429 saved documentation pages with 7,506 code blocks: 343 blocks were still missing, against 1,152 with the version before. Lists made only of links can still be left out, and pictures are not mentioned in the text.
 
+**Can it read just one part of a long page?**
+Yes. `pagelamp URL --outline` lists the headings of a page with the length of each section, and `pagelamp URL --section "Installation"` prints only that part, word for word as in a full read. Assistants get the same through `read_page`. On 65 long pages we tested, the outline plus one section came to about 9% of the page (median). It needs headings: PDFs, plain text and data files have no outline, and 18 of 84 long pages had too few headings for a useful one.
+
 **Does it get past Cloudflare checks or CAPTCHAs?**
 No. It stops and tells you. See [What it will not do](#what-it-will-not-do).
 
