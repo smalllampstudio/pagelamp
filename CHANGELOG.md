@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.7
+
+- **Read one section of a long page.** `--outline` prints a page's headings, each with a number and the length of its section. `--section "Installation"` or `--section 12` then prints only the text under that heading, with its subsections, word for word as in a full read. MCP `read_page` and the HTTP API take `outline` and `section` too, and MCP mentions them when it cuts a long page. A few words of a heading are enough; when they fit several, PageLamp lists them with their numbers.
+- A name that is not a heading is looked up in the text: PageLamp says which sections have the words, which helps with option lists and terms.
+- A page needs headings for this. PDFs, plain text and data files have none, and some pages set their titles as ordinary text. Those are read in pieces as before.
+- Words inside custom elements stay in their sentences. On some pages that are not articles they went missing, for example the linked terms in the JavaScript standard (`Let result be a new empty .`).
+- MCP: a cut page says `Continue with start_index=N`, the parameter's real name.
+
 ## 0.1.6
 
 - Section headings no longer go missing on many documentation pages, for example in the Kubernetes, PostgreSQL, MDN, React and Docker docs. A heading is only added in front of the text that follows it on the page.

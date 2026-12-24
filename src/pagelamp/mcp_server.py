@@ -6,15 +6,16 @@ from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 from . import __version__
 from .core import MODES, Reader, Settings
 
 INSTRUCTIONS = (
     "PageLamp reads web pages, PDFs and Office files from a URL and returns them as Markdown. "
-    "Use read_page for one URL (long pages come in pieces; follow 'Continue with start=N'), "
-    "read_pages for a few at once, and list_site_pages to find pages in a docs site. "
+    "Use read_page for one URL. For one part of a long page, set section to the heading you expect, "
+    "or see the headings first with outline=true; or read the page in pieces. Use "
+    "read_pages for a few pages at once, and list_site_pages to find pages in a docs site. "
     "It respects robots.txt and stops at CAPTCHA or bot-check pages; "
     "if a page is refused, try another source instead of retrying."
 )
@@ -29,6 +30,22 @@ Mode = Annotated[str, Field(
     description='"auto" (plain request first, browser only if the page needs JavaScript), '
                 '"http" (never open a browser) or "browser" (always render JavaScript).',
     json_schema_extra={"enum": list(MODES)})]
+
+
+# Models pass a section number as a number as often as they pass it as text.
+def _section_text(value):
+    if value is None:
+        return ""
+    if type(value) is float and value.is_integer():
+        value = int(value)
+    return str(value) if type(value) is int else value
+
+
+Section = Annotated[str, BeforeValidator(_section_text), Field(
+    description='Return only the text under one heading, with its subsections: the heading\'s name or a '
+                'part of it, e.g. "Installation", or its number from the outline, e.g. "12". Empty for '
+                "the whole page. "
+                "With outline=true, list the headings inside that section.")]
 
 
 def build_server(settings: Settings | None = None) -> MCPServer:
@@ -61,10 +78,13 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         max_chars: Annotated[int, Field(description="Length of each piece in characters "
                                         "(1,000 to 200,000).")] = 20000,
         start_index: Annotated[int, Field(description="Where to start in the page's Markdown. Use the "
-                                          "N from \"Continue with start=N\" to get the next piece, and keep "
+                                          "N from \"Continue with start_index=N\" to get the next piece, and keep "
                                           "the other settings the same.")] = 0,
         selector: Annotated[str, Field(description='CSS selector, e.g. "main" or "#pricing", to return '
                                        "only that part of the page. Empty for the usual main content.")] = "",
+        outline: Annotated[bool, Field(description="Return the page's headings, numbered and with the "
+                                       "length of each section in characters, instead of its text.")] = False,
+        section: Section = "",
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
@@ -78,9 +98,13 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         use read_pages; to find pages in a docs site use list_site_pages. It does not search
         the web and cannot sign in, so pages behind a login are not readable.
 
-        Long pages come back in pieces: when the text ends with "Continue with
-        start=N", call again with start_index=N to get the next piece. Pages are kept
-        in memory for 10 minutes, so the next piece does not load the page again.
+        When you need one part of a long page, such as documentation or a reference article, set
+        section to the heading you expect. If there is none, the reply lists the page's sections
+        or says which of them have the words. With outline=true you see the list first. A
+        section is the page's own text, not a summary. Otherwise long pages come back in
+        pieces: when the text ends with "Continue with start_index=N", call again with that
+        to get the next piece. Pages are kept in memory for 10 minutes, so these calls do not
+        load the page again.
 
         Requests to one site are spaced about a second apart. If the page cannot be read
         (robots.txt, CAPTCHA, HTTP error, over 25 MB), the reply starts with "Could not read"
@@ -96,10 +120,11 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         try:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
                                      start=max(0, int(start_index or 0)), selector=selector or None,
-                                     links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
+                                     links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden,
+                                     section=section.strip() or None, outline=outline)
         except ValueError as e:
             return f"Error: {e}"
-        return _format(page, include_links)
+        return _format(page, include_links and not outline and not page.section)
 
     @server.tool(title="Read several pages", annotations=HINTS)
     async def read_pages(
@@ -182,15 +207,34 @@ def _mode(mode: str) -> str:
     return mode if mode in MODES else "auto"
 
 
+def _sections_reply(page) -> str:
+    """What to say when a section was asked for that the page does not have."""
+    from .sections import MAX_OUTLINE, Section, outline_text
+
+    listed = outline_text([Section(s["number"], s["title"], s["depth"], s["start"], s["start"] + s["chars"])
+                           for s in page.sections])
+    reply = f"The page was read, but {page.error.replace(' at start=', ' at start_index=')}.\nSource: {page.url}\n"
+    if len(page.sections) < 2:
+        return reply + "Call read_page without section to read it."
+    if not page.error.startswith("no section"):  # several fit, and the error names them
+        return reply
+    if len(listed) > MAX_OUTLINE or "; the words are in section" in page.error:
+        return reply + "Call read_page with outline=true for the list of all sections."
+    return reply + f"Its sections (length in characters):\n\n{listed}"
+
+
 def _format(page, include_links: bool = False) -> str:
+    if not page.ok and page.sections is not None and not page.start:
+        return _sections_reply(page)
     if not page.ok and not (page.start and page.hidden):
         from .report import hint
         tip = hint(page.url, page.error or "")
         return f"Could not read {page.url}: {page.error}" + (f"\n(For the user: {tip}.)" if tip else "")
     head = f"Source: {page.url}\n"
+    part = bool(page.section) or page.sections is not None  # the caller knows the page by now
     for label, value in (("Title", page.title), ("Description", page.description),
                          ("Author", page.author), ("Published", page.published)):
-        if value:
+        if value and (label == "Title" or not part):
             head += f"{label}: {value}\n"
     if page.note:
         head += f"Note: {page.note}\n"
@@ -224,15 +268,34 @@ def _format(page, include_links: bool = False) -> str:
                 elif page.next_start is not None and offset >= page.next_start:
                     piece = "a later piece"
                 location += f" Quotes begin in {piece} (start_index={offset})."
+            if page.sections is not None:
+                location = "They are quoted at the end when you read the page's text."
             details.append(location)
         if note:
             details.insert(0, "; ".join(note) + ".")
         head += ("File text: " if is_file else "Hidden text: ") + " ".join(details) + "\n"
     if not page.ok:
         return head + f"Could not read {page.url}: {page.error}"
+    if page.section:
+        head += f"Section: {page.section}\n"
+    if page.sections is not None:
+        if not page.sections or not page.markdown:
+            return head + ("\nThis page has no headings to list. Read it without outline; long pages "
+                           "come in pieces.")
+        head += ("Outline: each heading's number, name and length in characters, subsections included. "
+                 "Call read_page with section set to a number or a name to read that part.\n")
+        if " inside)" in page.markdown:
+            head += "The list is shortened; to see the headings inside one, add outline=true to its section.\n"
+    if page.headings_ahead:
+        head += (f"Long page: {page.total_chars} characters under {page.headings_ahead} headings. "
+                 "To go straight to one part, call read_page with section set to a heading, or outline=true to see them.\n")
     if page.start:
         head += f"Piece starting at character {page.start} of {page.total_chars}\n"
     body = page.markdown or "(no more text on this page)"
+    tail = f"Continue with start={page.next_start}, or --start {page.next_start} on the command line]"
+    if page.next_start is not None and body.endswith(tail):
+        again = " and the same section" if page.section else ""
+        body = body[:-len(tail)] + f"Continue with start_index={page.next_start}{again}]"
     if include_links and page.links:
         body += "\n\nLinks on this site:\n" + "\n".join(f"- {u}" for u in page.links[:200])
     return head + "\n" + body

@@ -111,14 +111,25 @@ class Page:
     next_start: int | None = None  # pass as start= to read the rest of a cut page
     note: str = ""  # something the reader should know although the page was read
 
+    section: str = ""  # the heading this text is under, with its parents, when one was asked for
+    sections: list[dict] | None = None  # the page's headings, when an outline was asked for
+
     # Set while reading a page with little text, see short_page_kind(). Not part of the result.
     short_kind = "unsure"
+
+    # How many headings a page has that was cut before its end. Not part of the result.
+    headings_ahead = 0
 
     # Hidden matches, action, counts and bounded samples. None for unchecked reads.
     hidden: dict | None = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        if self.sections is None:
+            del d["sections"]
+        if not self.section:
+            del d["section"]
+        return d
 
 
 @dataclass
@@ -208,6 +219,20 @@ def _body_chars(page: Page) -> int:
     return end if end >= 0 else len(page.markdown)
 
 
+class _InlineTags(frozenset):
+    """The tags that belong to the sentence around them. Custom elements such as <emu-xref> do
+    too: Crawl4AI does not know them and would cut the words inside out of the sentence."""
+
+    def __contains__(self, tag) -> bool:
+        return super().__contains__(tag) or (isinstance(tag, str) and "-" in tag)
+
+
+def _content_filter() -> PruningContentFilterLXML:
+    f = PruningContentFilterLXML(threshold=0.45, threshold_type="dynamic")
+    f.inline_tags = _InlineTags(f.inline_tags)
+    return f
+
+
 def _run_config(timeout: int, browser: bool, raw: bool = False,
                 base_url: str | None = None, want: Want | None = None) -> CrawlerRunConfig:
     want = want or Want(raw=raw)
@@ -222,7 +247,7 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
     return CrawlerRunConfig(
         cache_mode=CacheMode.BYPASS,
         markdown_generator=DefaultMarkdownGenerator(
-            content_filter=PruningContentFilterLXML(threshold=0.45, threshold_type="dynamic"),
+            content_filter=_content_filter(),
             options={"ignore_images": True, "body_width": 0},
         ),
         # --full-page keeps menus, footers and sidebars
@@ -953,13 +978,17 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
     """A copy of page holding only the piece of Markdown that was asked for."""
     from dataclasses import replace
 
+    if page.sections is not None and not page.ok:
+        return page  # no such section, so nothing to cut
     full = page.markdown
     total = page.total_chars or len(full)
     piece = full[start:] if start else full
     if start and start >= len(full) and page.ok:
         return replace(page, ok=False, markdown="", chars=0, start=start, total_chars=total,
                        truncated=False,
-                       error=f"start={start} is past the end of the page ({len(full)} characters)")
+                       error=f"start={start} is past the end of the "
+                             f"{'outline' if page.sections is not None else 'section' if page.section else 'page'}"
+                             f" ({len(full)} characters)")
     if max_chars is not None and max_chars < 1:
         raise ValueError("max_chars must be 1 or more")
     cut = max_chars is not None and len(piece) > max_chars
@@ -978,6 +1007,66 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
             hidden = dict(hidden, marked_start=offset)
     return replace(page, hidden=hidden, markdown=text, chars=len(text), start=start, total_chars=total,
                    truncated=cut, next_start=nxt)
+
+
+def _by_section(page: Page, section: str | None, outline: bool) -> Page:
+    """A copy of page holding its outline, or only the text under one heading."""
+    from dataclasses import replace
+
+    from . import sections as sec
+
+    if not page.ok:
+        return page
+    text, copies = _without_copies(page)
+    found = _sections_of(page, text)
+    one = None
+    if section:
+        try:
+            one = sec.pick_section(found, section, text)
+        except sec.NoSuchSection as e:
+            return replace(page, ok=False, markdown="", chars=0, total_chars=0, error=str(e),
+                           sections=[_section_dict(s) for s in found])
+    name = sec.path_of(found, one) if one else ""
+    if outline:
+        shown = sec.inside(found, one) if one else found
+        listed = sec.outline_text(shown) if one or any(s.number for s in shown) else ""
+        return replace(page, markdown=listed, chars=len(listed), total_chars=len(listed), section=name,
+                       sections=[_section_dict(s) for s in shown])
+    body = text[one.start:one.end].strip()
+    if copies:
+        body += "\n\n" + copies
+    return replace(page, markdown=body, chars=len(body), total_chars=len(body), section=name)
+
+
+def _without_copies(page: Page) -> tuple[str, str]:
+    """The page's own text, and the copies PageLamp put behind it: they are not part of the
+    page's last section."""
+    if page.hidden and page.hidden.get("id"):
+        at = page.markdown.find(copy_label(page.hidden))
+        if at >= 0:
+            return page.markdown[:at].rstrip(), page.markdown[at:]
+    return page.markdown, ""
+
+
+def _sections_of(page: Page, text: str) -> list:
+    from .sections import find_sections
+
+    # A "# line" in a plain text file, a PDF or data is a comment or a number sign, not a heading.
+    if page.mode in ("pdf", "text", "json", "csv", "tsv"):
+        return []
+    return find_sections(text, underlined=page.mode == "markdown")
+
+
+def _section_dict(s) -> dict:
+    return {"number": s.number, "title": s.title, "depth": s.depth, "start": s.start, "chars": s.chars}
+
+
+def _check_section(section: str | None) -> str | None:
+    if section is None:
+        return None
+    if not isinstance(section, str) or not section.strip() or len(section) > 500:
+        raise ValueError("section must be a heading or its number from the outline, at most 500 characters")
+    return section.strip()
 
 
 class Reader:
@@ -1410,7 +1499,8 @@ class Reader:
     async def read(self, url: str, mode: str = "auto", raw: bool = False,
                    max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
                    selector: str | None = None, wait_for: str | None = None,
-                   fresh: bool = False, links: bool = True, keep_hidden: bool = False, drop_hidden: bool = False) -> Page:
+                   fresh: bool = False, links: bool = True, keep_hidden: bool = False, drop_hidden: bool = False,
+                   section: str | None = None, outline: bool = False) -> Page:
         """Read one page. fresh=True skips the cache (the result still refreshes it).
 
         HTML and file matches stay in place with copies at the end. Set
@@ -1422,7 +1512,13 @@ class Reader:
         is fetched once. selector keeps only the part of the page matching a CSS
         selector; wait_for makes the browser wait for a CSS selector first.
         links=False keeps the text of links and leaves out their addresses.
+
+        outline=True returns the page's headings instead of its text, each with a number and
+        a length. section="Installation" (or that number) returns only the text under one
+        heading, unchanged; with both, the outline of that section. start and max_chars then
+        count within what is returned.
         """
+        section = _check_section(section)
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
         if max_chars is not None and (isinstance(max_chars, bool) or max_chars < 1):
@@ -1450,7 +1546,13 @@ class Reader:
             from dataclasses import replace
             text = await asyncio.to_thread(drop_link_targets, page.markdown)
             page = replace(page, markdown=text, chars=len(text), total_chars=len(text))
-        return _cut(page, start, max_chars)
+        if section or outline:
+            page = await asyncio.to_thread(_by_section, page, section, outline)
+        piece = _cut(page, start, max_chars)
+        if piece.next_start and not start and not section and not outline:
+            found = await asyncio.to_thread(_sections_of, page, _without_copies(page)[0])
+            piece.headings_ahead = len([s for s in found if s.number]) if len(found) > 2 else 0
+        return piece
 
     def _cache_get(self, key) -> Page | None:
         hit = self._cache.get(key)
@@ -1633,9 +1735,11 @@ class Reader:
 
     async def read_bytes(self, data: bytes, name: str, raw: bool = False,
                          max_chars: int | None = None, start: int = 0,
-                         keep_hidden: bool = False, drop_hidden: bool = False) -> Page:
+                         keep_hidden: bool = False, drop_hidden: bool = False,
+                         section: str | None = None, outline: bool = False) -> Page:
         """Read a document you already have (a local file, an upload): HTML, PDF, Office,
         EPUB, JSON, CSV, feeds or text. Nothing is fetched; links in HTML are not followed."""
+        section = _check_section(section)
         want = Want(raw=raw, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
         label = name if "://" in name else "file://" + name
         kind = kind_of(data, "", label)
@@ -1652,6 +1756,8 @@ class Reader:
         else:
             page = await asyncio.to_thread(file_page, label, data, kind)
         await asyncio.to_thread(self._clean_document, page, keep_hidden, drop_hidden)
+        if section or outline:
+            page = await asyncio.to_thread(_by_section, page, section, outline)
         return _cut(page, start, max_chars)
 
     async def read_many(self, urls: list[str], **kw) -> list[Page]:  # noqa: D102
