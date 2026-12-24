@@ -32,6 +32,8 @@ def _int(params: dict, name: str, default: int | None, low: int, high: int) -> i
 def _status_for(page) -> int:
     if page.ok:
         return 200
+    if page.sections is not None and not page.start:
+        return 404  # the page was read, but has no such section
     if page.mode in ("blocked", "robots"):
         return 403
     if page.mode == "invalid":
@@ -86,11 +88,18 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
             selector = params.get("selector")
             if selector is not None and (not isinstance(selector, str) or len(selector) > 500):
                 raise BadRequest("selector must be a CSS selector of at most 500 characters")
+            outline = str(params.get("outline", False)).lower() in ("1", "true", "yes")
+            section = params.get("section")
+            if type(section) is int:
+                section = str(section)
+            if section is not None and (not isinstance(section, str) or len(section) > 500):
+                raise BadRequest("section must be a heading or its number, at most 500 characters")
         except BadRequest as e:
             return web.json_response({"error": str(e)}, status=400)
         try:
             page = await reader.read(url, mode=mode, raw=raw, max_chars=max_chars, timeout=timeout,
                                      start=start, selector=selector or None,
+                                     section=(section or "").strip() or None, outline=outline,
                                      keep_hidden=keep_hidden, drop_hidden=drop_hidden)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)

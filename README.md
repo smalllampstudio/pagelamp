@@ -90,6 +90,8 @@ pagelamp URL --mode browser --wait-for ".prices"  # wait for this element before
 pagelamp URL --mode http                          # never open a browser
 pagelamp URL --selector "#pricing"                # only this part of the page
 pagelamp URL --max-chars 20000 --start 20000      # the second piece of a long page
+pagelamp URL --outline                            # its headings, numbered, with the length of each section
+pagelamp URL --section "Installation"             # only the text under one heading (or --section 12)
 pagelamp site https://docs.example.com/guide/     # a docs section -> llms.txt + llms-full.txt
                                                   #   (--no-sitemap: follow links only)
 pagelamp slides.pptx data.xlsx                    # local files work too
@@ -389,7 +391,7 @@ It adds three tools:
 
 | Tool | What it does |
 |---|---|
-| `read_page(url, mode, full_page, max_chars, start_index, selector, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. The next piece comes from memory, so the page is fetched once. Links are plain text unless `include_links` is true. |
+| `read_page(url, mode, full_page, max_chars, start_index, selector, outline, section, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. `outline` lists the headings of a long page, and `section` returns the text under one of them. The next piece or section comes from memory for 10 minutes, so the page is fetched once. Links are plain text unless `include_links` is true. |
 | `read_pages(urls, mode, max_chars_each, include_links)` | Up to 10 pages in one call, 15,000 characters each by default. |
 | `list_site_pages(url, max_pages)` | The pages of a docs site or section, with titles, so the assistant can pick one to read. |
 
@@ -405,7 +407,7 @@ curl -X POST http://127.0.0.1:8787/read -H 'Content-Type: application/json' \
      -d '{"url": "https://example.com", "max_chars": 20000}'
 ```
 
-`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `timeout` and `format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section (`&file=llms-full.txt` for the full text). It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the private-address rule refused it, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before you expose it anywhere else.
+`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `outline`, `section`, `timeout` and `format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section (`&file=llms-full.txt` for the full text). It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the private-address rule refused it, 404 when the page has no such section, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before you expose it anywhere else.
 
 ## Python
 

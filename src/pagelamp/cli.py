@@ -95,7 +95,7 @@ async def _read(args) -> int:
         fetched = await reader.read_many(web, mode=args.mode, raw=args.full_page,
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
-                                         wait_for=args.wait_for,
+                                         wait_for=args.wait_for, section=args.section, outline=args.outline,
                                          keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
@@ -109,14 +109,19 @@ async def _read(args) -> int:
                 continue
             by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
                                                    raw=args.full_page, max_chars=args.max_chars,
-                                                   start=args.start, keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden)
+                                                   start=args.start, keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
+                                                   section=args.section, outline=args.outline)
         for path in missing:
             by_url[path] = Page(url=path, ok=False, mode="file", error="there is no such file")
         pages = [by_url[u] for u in args.urls]
     failed = 0
     parts = []
     for p in pages:
-        if not p.ok:
+        if not p.ok and p.sections is not None and not p.start:
+            failed += 1
+            tip = ". --outline lists the sections" if p.error.startswith("no section") else ""
+            print(f"pagelamp: {p.url}: {p.error.replace(' at start=', ' at --start ')}{tip}", file=sys.stderr)
+        elif not p.ok:
             failed += 1
             print(f"pagelamp: could not read {p.url}: {p.error}", file=sys.stderr)
             from .report import hint
@@ -137,9 +142,20 @@ async def _read(args) -> int:
                       " under the PageLamp label. --show-hidden lists them"
                       + ("" if "lines" in p.hidden else ", --drop-hidden leaves them out") + ".",
                       file=sys.stderr)
-            head = f"<!-- {p.url} · {p.mode} · {p.total_chars or p.chars} chars{_hidden_note(p)} -->\n"
+            length = f"{p.total_chars or p.chars} chars"
+            if p.sections is not None:
+                count = sum(1 for s in p.sections if s["number"])
+                length = f"outline, {count} heading{'' if count == 1 else 's'}"
+                print(f"pagelamp: {p.url}: " + (
+                    "add --section with a number or a name to read one part. Lengths are in characters."
+                    + (" The list is shortened; --section and --outline together show the headings inside one."
+                       if " inside)" in p.markdown else "")
+                    if count else "this page has no headings to list; read it without --outline"), file=sys.stderr)
+            if p.section:
+                length += " · section: " + p.section.replace("--", "- -")
+            head = f"<!-- {p.url} · {p.mode} · {length}{_hidden_note(p)} -->\n"
             first = p.markdown.lstrip().split("\n", 1)[0]
-            show_title = p.title and not first.startswith("# ")
+            show_title = p.title and not first.startswith("# ") and not p.section
             parts.append(head + (f"# {p.title}\n\n" if show_title else "") + p.markdown)
     text = ("\n" if args.json else "\n\n---\n\n").join(parts)
     if args.output:
@@ -323,6 +339,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--start", type=int, default=0,
                    help="skip this many characters (with --max-chars, read a long page in pieces)")
     r.add_argument("--selector", help="CSS selector: keep only this part of the page")
+    r.add_argument("--outline", action="store_true",
+                   help="print the page's headings, numbered and with the length of each section, instead of its text")
+    r.add_argument("--section", metavar="NAME_OR_NUMBER",
+                   help="only the text under this heading; with --outline, the headings inside it")
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
     hidden = r.add_mutually_exclusive_group()
     hidden.add_argument("--keep-hidden", action="store_true", help="disable hidden text checks and character cleanup")
@@ -415,6 +435,8 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--timeout must be 300 seconds or less")
     if args.command == "read" and args.start < 0:
         parser.error("--start must be 0 or more")
+    if args.command == "read" and args.section is not None and not 0 < len(args.section.strip()) <= 500:
+        parser.error("--section needs a heading or its number, at most 500 characters")
     _be_nice()
     if args.command == "read":
         sys.exit(asyncio.run(_read(args)))

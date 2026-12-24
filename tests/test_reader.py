@@ -411,7 +411,7 @@ async def test_mcp_paging_and_site_tool(site):
         names = {t.name for t in await server.list_tools()}
         assert {"read_page", "read_pages", "list_site_pages"} <= names
         first = str(await server.call_tool("read_page", {"url": f"{site}/article", "max_chars": 1000}))
-        assert "Continue with start=" in first
+        assert "Continue with start_index=" in first and "command line" not in first
         listing = str(await server.call_tool("list_site_pages", {"url": f"{site}/docs/a"}))
         assert "Doc B" in listing
     finally:
@@ -557,3 +557,15 @@ def test_anti_bot_error_is_plain():
     from pagelamp.core import _short_error
     msg = _short_error(Exception("Blocked by anti-bot protection: Structural: tiny page, scripts 12"))
     assert msg.startswith("the site asked for a human check") and "Structural" not in msg
+
+
+async def test_words_in_custom_elements_stay_in_their_sentence():
+    """The JavaScript standard links its terms with <emu-xref>; they used to vanish from pages
+    that are not articles."""
+    steps = "".join(f"<li>Let <var>x{i}</var> be a new empty <emu-xref href='#l'><a href='t.html#l'>List</a></emu-xref>, "
+                    f"or <emu-val>undefined</emu-val> when step {i} has no value to give.</li>" for i in range(30))
+    menu = "".join(f"<li><a href='/{i}'>Chapter {i}</a></li>" for i in range(60))
+    html = f"<html><body><div><ul>{menu}</ul></div><div><h1>Spec</h1><ol>{steps}</ol></div></body></html>"
+    from pagelamp.core import _content_filter
+    kept = " ".join("".join(_content_filter().filter_content(html)).split())
+    assert kept.count(">List</a>") == 30 and kept.count("<emu-val>undefined</emu-val>") == 30

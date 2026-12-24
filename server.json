@@ -7,12 +7,12 @@
     "url": "https://github.com/smalllampstudio/pagelamp",
     "source": "github"
   },
-  "version": "0.1.6",
+  "version": "0.1.7",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "pagelamp",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" },
       "packageArguments": [
