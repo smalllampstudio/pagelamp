@@ -1399,6 +1399,13 @@ class Reader:
 
     def _make_client(self) -> httpx.AsyncClient:
         ctx = ssl.create_default_context(cafile=certifi.where())
+        # The certificates of a company's network, named the way other programs expect it
+        for name, kind, there in (("SSL_CERT_FILE", "cafile", os.path.isfile), ("SSL_CERT_DIR", "capath", os.path.isdir)):
+            if there(place := os.environ.get(name) or ""):
+                try:
+                    ctx.load_verify_locations(**{kind: place})
+                except (ssl.SSLError, OSError):
+                    logging.getLogger("pagelamp").warning("%s names no certificate that can be read; it is not used", name)
         transport = httpx.AsyncHTTPTransport(verify=ctx, retries=0)
         guarded = not self.settings.allow_private_hosts
         if guarded:

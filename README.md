@@ -8,21 +8,19 @@ Read web pages, PDFs and Office files as clean Markdown on your own machine, fro
 
 ````console
 $ pagelamp https://docs.python.org/3/tutorial/controlflow.html --max-chars 450
-<!-- https://docs.python.org/3/tutorial/controlflow.html · http · 39847 chars -->
+<!-- https://docs.python.org/3/tutorial/controlflow.html · http · 41133 chars -->
 # 4. More Control Flow Tools
 
-As well as the [`while`](https://docs.python.org/3/reference/compound_stmts.html#while) statement just introduced, Python uses a few more
-that we will encounter in this chapter.
+As well as the [`while`](https://docs.python.org/3/reference/compound_stmts.html#while) statement just introduced, Python uses a few more that we will encounter in this chapter.
 
 ## 4.1. `if` Statements
 
-Perhaps the most well-known statement type is the [`if`](https://docs.python.org/3/reference/compound_stmts.html#if) statement.  For
-example:
+Perhaps the most well-known statement type is the [`if`](https://docs.python.org/3/reference/compound_stmts.html#if) statement. For example:
 
-```
+```python3
 >>> x = int(input("Please enter an integer: "))
 
-[... cut at 450 characters; 39419 more. Continue with start=428, or --start 428 on the command line]
+[... cut at 450 characters; 40699 more. Continue with start=434, or --start 434 on the command line]
 ````
 
 ## Install

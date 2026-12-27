@@ -546,3 +546,23 @@ async def test_page_without_a_body_tag(head):
         for part in ("main", "article", "div"):
             page = await r.read_bytes(f"{head}<{part}><h1>Lamp</h1>{words}</{part}>".encode(), "page.html")
             assert page.ok and page.title == "T" and page.markdown.startswith("# Lamp") and page.markdown.count("filled with oil") == 6, page
+
+
+def test_the_certificates_of_a_company_network_are_used(tmp_path, monkeypatch):
+    import certifi
+
+    every = open(certifi.where(), encoding="utf-8").read()
+    end = "-----END CERTIFICATE-----"
+    one, broken = tmp_path / "one.pem", tmp_path / "broken.pem"
+    one.write_text(every.split(end)[0] + end + "\n", encoding="utf-8")
+    broken.write_text("nothing", encoding="utf-8")
+
+    def known():
+        return Reader()._make_client()._transport._pool._ssl_context.cert_store_stats()["x509"]
+
+    company = certifi.where()
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setattr("certifi.where", lambda: str(one))
+    for named, count in ((str(broken), 1), (str(tmp_path / "gone.pem"), 1), ("", 1), (company, every.count(end))):
+        monkeypatch.setenv("SSL_CERT_FILE", named)
+        assert known() == count
