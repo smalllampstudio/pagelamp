@@ -52,6 +52,7 @@ def pages():
 
 @pytest.fixture
 def no_browser(monkeypatch):
+    monkeypatch.delenv("PAGELAMP_BROWSER", raising=False)
     """As on a machine where `pagelamp setup` was never run."""
     tried = []
 

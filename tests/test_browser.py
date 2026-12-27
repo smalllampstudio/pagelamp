@@ -175,7 +175,21 @@ def test_nothing_is_left_when_pagelamp_is_killed():
     assert not running and not os.path.isdir(profile)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Chrome makes no such folder there")
+def test_the_folder_that_chrome_keeps_outside_its_profile_goes_too(tmp_path):
+    profile, lock = tmp_path / "profile", tmp_path / "org.chromium.Chromium.x"
+    profile.mkdir()
+    lock.mkdir()
+    for name in ("SingletonSocket", "SingletonCookie"):
+        (lock / name).write_text("")
+        (profile / name).symlink_to(lock / name)
+    keeper = subprocess.Popen([sys.executable, "-c", b._KEEPER, str(profile), sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.PIPE)
+    keeper.communicate(timeout=20)
+    assert not lock.exists() and not profile.exists()
+
+
 async def test_no_browser_on_this_computer(monkeypatch):
+    monkeypatch.delenv("PAGELAMP_BROWSER", raising=False)
     monkeypatch.setattr(b, "find_browser", lambda: None)
     async with Reader(Settings(per_host_delay=0, respect_robots=False, allow_private_hosts=True)) as r:
         page = await r.read("http://127.0.0.1:9/", mode="browser")

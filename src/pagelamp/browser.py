@@ -261,7 +261,7 @@ class PublicProxy:
 
 # Runs beside PageLamp and ends the browser when PageLamp ends, also when it was killed.
 _KEEPER = """
-import shutil, subprocess, sys, threading
+import os, shutil, subprocess, sys, threading
 profile, *command = sys.argv[1:]
 browser = None
 def watch():
@@ -284,6 +284,10 @@ else:
 try:
     sys.stdin.buffer.read()
 finally:
+    try:
+        lock = os.path.dirname(os.readlink(profile + "/SingletonSocket"))  # a folder of Chrome's own, outside the profile
+    except OSError:
+        lock = ""
     if browser:
         browser.terminate()
         try:
@@ -291,6 +295,16 @@ finally:
         except subprocess.TimeoutExpired:
             browser.kill()
             browser.wait()
+    if lock:
+        for name in ("SingletonSocket", "SingletonCookie"):
+            try:
+                os.unlink(os.path.join(lock, name))
+            except OSError:
+                pass
+        try:
+            os.rmdir(lock)  # only when nothing else is in it
+        except OSError:
+            pass
     for _ in range(20):
         shutil.rmtree(profile, ignore_errors=True)
         try:
