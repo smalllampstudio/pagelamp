@@ -56,6 +56,7 @@ _BACK = r"(?:prev(?:ious)?|older|newer|zurück|vorherige[rs]?|précédent|anteri
 _ON = r"(?:next|weiter|nächste[rs]?|suivant|siguiente|próximo|seguinte)"
 # "Previous: Pods Next: Ingress", "Next page", "← Pods"; not "Next steps", a link of the text
 _TURN = re.compile(rf"\s*(?:(?:[‹←]|«(?![^«]*»))\s*\w|{_BACK}\b.*\b{_ON}\b|(?:{_BACK}|{_ON})\s*(?:[:→»›]|(?:page|post|article|chapter|topic)\b))", re.I | re.S)
+_PRICE = re.compile(r"[$€£¥₹₽₩]\s?\d|\d\s?(?:[€₽₩]|kr\b|zł)")
 _TITLE_TOO = ("form", "a control", "named 'feedback'")
 _PRESSED = re.compile(r"btn|button|share|social|copy|toggle|action|trigger|cta|tool", re.I)
 # Words to press that are as often the name of a function, a key or a command.
@@ -772,6 +773,8 @@ def _by_name(page: _Page):
         if found and _POPUP.search(found[0]) and "cart" not in names.lower() and page.link_share(el) < .3 \
                 and len(_MONEY.findall(el.text_content()[:2000])) > 2:
             return None  # the prices for larger amounts
+        if found and "announce" in found[0].lower() and any(True for _ in el.iter("h1", "h2", "h3", "h4")):
+            return None  # the news of a course; a line across the page has no title
         if found and page.front and re.search(r"related|recommend|popular", found[0], re.I):
             return None  # the front page of a site has nothing that it could be related to
         if found and "recommend" in found[0].lower() and page.size[el] < 6000 and (
@@ -898,7 +901,7 @@ def _menus(page: _Page):
             return None  # an index: one list for every letter
         if found and not _tells(el):
             return f"named {found[0].strip(' -_')!r}, only links"
-        if el in page.before and links[el] > 3 and not (el in main and _has_a_title(el, seen)):
+        if el in page.before and links[el] > 3 and not (el in main and _has_a_title(el, seen)) and not _PRICE.search(el.text_content()[:2000]):
             return BEFORE_TITLE
         return None
 

@@ -550,7 +550,7 @@ def test_topics_of_a_wordpress_story():
     assert TOLD in read(story)
 
 
-@pytest.mark.parametrize("name", ["public-announcements", "related-content"])
+@pytest.mark.parametrize("name", ["public-announcements", "announcement", "related-content"])
 def test_news_on_a_front_page(name):
     news = f"<div class='{name}'><h2>News</h2><p>Schools are closed from the first of January.</p></div><div><h2>More from the world</h2>" + "".join(
         f"<h3><a href='/{n}'>Story number {n}</a></h3>" for n in range(5)) + "</div>"
@@ -563,3 +563,10 @@ def test_more_about_the_thing_in_a_box(box):
     text = read(box.format("<button>Close</button><h2>What's included</h2><ul><li>One kit for a sample</li><li>A report on where your family came from</li><li>Access to the site for a month</li></ul>")
                 + box.format("<h2>Stay in touch</h2><p>Leave your address and get ten per cent off your first order with us.</p><input type='email'>"))
     assert "One kit for a sample" in text and "ten per cent" not in text
+
+
+def test_things_with_a_price_above_the_title():
+    cards = "".join(f"<div class='card'><a href='/p{n}'><img src='/{n}.jpg'></a><a href='/p{n}'>Lamp number {n}</a><a href='/c{n}'>Compare it</a>"
+                    f"<a href='/r{n}'>Its reviews</a><span>${n}.00</span></div>" for n in range(12))
+    text = read_page(f"<html><body><main><div class='grid'>{cards}</div><h1>All lamps</h1><p>{TOLD}</p></main></body></html>", "https://shop.test/a").markdown
+    assert "Lamp number 7" in text and "$7.00" in text
