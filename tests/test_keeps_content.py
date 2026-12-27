@@ -771,3 +771,18 @@ async def test_posts_of_a_page_made_for_printing_stay():
     page = await _read(f"<html><head><title>A lamp that smokes</title></head><body><div id='pagetitle'><h1><a href='showthread.php?10'>A lamp that smokes</a></h1>"
                        f"<p class='description'>Printable View</p></div><ul id='postlist'>{posts}</ul></body></html>", "https://forum.example/printthread.php?t=10")
     assert all(f"Answer {n}:" in page.markdown for n in range(1, 9))
+
+
+@pytest.mark.parametrize("address", ["https://lamps.example/2025/11/", "https://lamps.example/2025", "https://lamps.example/blogs/lamp-stories"])
+async def test_all_posts_of_a_month_or_a_blog_keep_their_titles(address):
+    told = "Last winter we carried it up to the tower and wrote down every evening how long the oil lasted and how often the wind put it out. " * 2
+    posts = "".join(f"<div class='post'><h2><a href='/2025/11/{n:02}/lamp-{n}/'>Lamp number {n}</a></h2><p>{told}</p></div>" for n in range(1, 10))
+    page = await _read(f"<html><head><title>November 2025</title></head><body><main>{posts}</main></body></html>", address)
+    assert all(f"[Lamp number {n}](https://lamps.example/2025/11/{n:02}/lamp-{n}/)" in page.markdown for n in range(1, 10))
+
+
+async def test_a_short_page_in_japanese_with_a_line_about_recaptcha():
+    shops = "".join(f"<li>{n}号店 東京都千代田区丸の内一丁目九番{n}号 営業時間は午前十時から午後八時まで</li>" for n in range(1, 9))
+    page = await _read(f"<html><head><title>店舗一覧</title></head><body><main><h1>店舗一覧</h1><ul>{shops}</ul>"
+                       "<p>このサイトはreCAPTCHAによって保護されています。</p></main></body></html>", "https://shop.example/tenpo")
+    assert page.ok and "8号店" in page.markdown

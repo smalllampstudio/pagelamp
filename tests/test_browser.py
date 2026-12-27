@@ -51,6 +51,8 @@ async def pages():
         <script>new IntersectionObserver((seen, watcher) => {{ if (seen[0].isIntersecting) {{
             watcher.disconnect(); list.insertAdjacentHTML('beforeend', '<p>The second part of the list came.</p>') }}
         }}).observe(end)</script>""")
+    add("/scrolls", f"""<h1>Scrolls</h1><div id=list>{WORDS}<p style="margin-top:4000px">The first part ends.</p></div>
+        <script>addEventListener('scroll', () => {{ if (scrollY > 1000) list.insertAdjacentHTML('beforeend', '<p>More came down there.</p>') }})</script>""")
     add("/window", f"<h1>Window</h1>{WORDS}<div style='height:5000px'></div><p id=size></p>"
                    "<script>addEventListener('resize', () => size.textContent = 'resized')</script>")
 
@@ -258,6 +260,12 @@ async def test_text_the_page_only_loads_further_down_is_read(pages):
         page = await r.read(pages + "/grows", mode="browser")
     assert "The first part ends." in page.markdown and "The second part of the list came." in page.markdown
     assert page.url.endswith("/grows")
+
+
+async def test_a_list_that_listens_for_scrolling_goes_on(pages):
+    async with Reader(OPEN) as r:
+        page = await r.read(pages + "/scrolls", mode="browser")
+    assert "The first part ends." in page.markdown and "More came down there." in page.markdown
 
 
 async def test_text_that_failing_scripts_took_away_is_read_as_the_site_sent_it(pages):

@@ -179,10 +179,13 @@ def _normalise(url: str) -> str:
     return url
 
 
+_WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]|[^\W\u3040-\u30ff\u3400-\u9fff]+")  # Chinese and Japanese have no spaces
+
+
 def looks_like_challenge(markdown: str, status: int | None = None) -> bool:
     """A short page that asks the reader to prove they are human."""
     if status is None or status < 400:  # a shop or a blog can have such a question in its form
-        return len(re.findall(r"\w+", markdown)) < 150 and bool(CHALLENGE_HINTS.search(markdown))
+        return len(_WORD.findall(markdown)) < 150 and bool(CHALLENGE_HINTS.search(markdown))
     return len(markdown) < 3000 and bool(CHALLENGE_HINTS.search(markdown))
 
 
@@ -795,7 +798,9 @@ _STORY_ADDRESS = re.compile(
 # The front page of a site, a category, a shop: many stories or things, whatever the page calls itself.
 _INDEX_ADDRESS = re.compile(
     r"https?://[^/?#]+/?(?:[?#]|$)|https?://[^?#]*/(?:categor(?:y|ies)|tags?|genres?|collections?|archives?|search|shop)(?:/[^?#]*)?(?:[?#]|$)"
-    r"|https?://[^?#]*/(?:blogs?|news|articles|stories|posts)/?(?:[?#]|$)", re.I)
+    r"|https?://[^?#]*/(?:blogs?|news|articles|stories|posts)/?(?:[?#]|$)"
+    r"|https?://[^?#]*/(?:19|20)\d\d(?:/(?:0?[1-9]|1[012])(?:/[0-3]?\d)?)?/?(?:[?#]|$)"  # all of a year, a month, a day
+    r"|https?://[^/?#]+/blogs/[^/?#-]+(?:-[^/?#-]+)?/?(?:[?#]|$)", re.I)  # a blog of a Shopify shop
 _PRODUCT = re.compile(r"^https?://[^?#]*/products?/[^/?#]|<meta[^>]{0,80}[\"'](?:product|og):price:amount[\"']", re.I)
 _FORUM_ADDRESS = re.compile(
     r"//[^/]*forum|//(?:[\w-]+\.)?(?:community|discuss|answers|boards?)\.|/(?:forums?|threads?|topics?|t|comments|discussions?|questions?|showthread|viewtopic"

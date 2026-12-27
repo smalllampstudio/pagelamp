@@ -594,8 +594,11 @@ class Tab:
 
     async def _show_all(self) -> bool:
         """Make the window as tall as the page. Lists that go on and parts that wait for the reader to
-        come down to them load, and unlike scrolling it leaves the address and the top of the page alone."""
+        come down to them load. Scrolling alone would leave out what stands in the middle of a long page."""
         try:
+            # Some lists only listen for the scrolling itself
+            await self.run("new Promise(done => { const top = scrollY; scrollTo(0, 1e7);"
+                           " setTimeout(() => { scrollTo(0, top); done() }, 100) })", timeout=5)
             height = (await self.call("Page.getLayoutMetrics"))["cssContentSize"]["height"]
             await self.call("Emulation.setDeviceMetricsOverride", {
                 "width": 0, "height": int(min(height, TALLEST)), "deviceScaleFactor": 0, "mobile": False})
