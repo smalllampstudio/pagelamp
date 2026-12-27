@@ -748,10 +748,12 @@ async def test_a_question_for_humans_in_a_form_does_not_make_a_page_a_barrier(mo
     assert looks_like_challenge(f"{text}\n\n{asks}", 403)
 
 
-def test_a_long_list_of_choices_goes_and_a_list_of_contents_stays():
-    links = "".join(f"<li><a href='/l{n}'>Language {n}</a></li>" for n in range(300))
-    assert "Language 9" not in read(f"<div class='related-menu'><ul>{links}</ul></div>")
-    assert "Language 9" in read(f"<div class='toc'><ul>{links}</ul></div>")
+def test_a_price_in_the_form_to_buy_and_a_list_named_after_its_box():
+    form = "<form action='/cart'><h3>Backpack</h3><p>$80.00 <s>$95.00</s></p><input type='number' value='1'><input type='text' name='note'><button>Add</button></form>"
+    assert "$80.00" in read(form)
+    items = "".join(f"<li><a href='/a{n}'><div>Story number {n} of this part, with a longer title</div></a></li>" for n in range(60))
+    assert "Story number 41" in read(f"<div class='widget-area'><h2>Antarctica</h2><ul>{items}</ul></div>")
+    assert "Your name" not in read("<form><p>Your name and your address</p><input type='text'><input type='email'><button>Send</button></form>")
 
 
 def test_a_form_for_letters_behind_a_button_and_sidebars_with_a_price():

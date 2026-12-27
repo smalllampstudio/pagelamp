@@ -485,8 +485,6 @@ class _Page:
         Links inside the main part are not such a menu."""
         if reason.startswith("titled"):
             return bool(_OTHER_THINGS.match(reason))
-        if reason.startswith("named") and self.link_share(el) > .95 and not _CONTENTS.search(_names(el)):
-            return True
         return (reason in ("menu", "beside the content") or reason.startswith("named") and bool((_MENU if el in self.before else _SIDE).search(_names(el)))) \
             and self.link_share(el) > .7 and next(el.iter("article", "main"), None) is None \
             and (el in self.before or re.search(r"side-?bar", _names(el), re.I) or not any(up.tag in ("main", "article") or up.get("role") == "main" for up in el.iterancestors()))
@@ -642,7 +640,7 @@ def _by_kind(page: _Page, hidden: bool = False):
         if tag == "aside" and not _NOTE.search(_names(el)) and el.find(".//blockquote") is None:
             return "beside the content"
         if tag == "form":
-            if el in page.fields and page.size[el] < 1500 and el.find(".//table") is None and el.find(".//h2") is None:
+            if page.fields.get(el, set()) - {"number"} and page.size[el] < 1500 and not _MONEY.search(el.text_content()) and el.find(".//table") is None and el.find(".//h2") is None:
                 return "form"
         return None
 
