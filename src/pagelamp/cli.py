@@ -100,6 +100,8 @@ def _print_left_out(p: Page) -> None:
     if len(parts) > 30:
         print(f"  and {len(parts) - 30} smaller ones (--json lists them all)", file=sys.stderr)
     print("pagelamp: --keep WORD keeps the parts with that word in their line, e.g. --keep footer", file=sys.stderr)
+    if any(part["reason"] == "hidden" for part in parts):
+        print("pagelamp: --keep-hidden keeps the hidden ones", file=sys.stderr)
 
 
 async def _read(args) -> int:

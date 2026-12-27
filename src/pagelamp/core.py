@@ -873,7 +873,7 @@ def looks_like_article(html: str) -> bool:
 # https://example.com/2026/12/27/name, /blog/name-of-the-story, https://news.example.com/name-of-the-story
 _STORY_ADDRESS = re.compile(
     r"/(?:19|20)\d\d[/-](?:0?[1-9]|1[012])\b|/(?:blogs?|news|articles?|posts?|story|stories|magazine|insights|guides?|opinion|press"
-    r"|recipes?)/[^/?#]{12,}|//(?:blog|news)\.[^/]+/.{12,}", re.I)
+    r"|recipes?)/[^/?#]{12,}|//(?:blog|news)\.[^/]+/[^?#]*\w-\w+-\w", re.I)
 
 
 # The front page of a site, a category, a shop: many stories or things, whatever the page calls itself.
@@ -967,11 +967,19 @@ def read_part(html: str, selector: str, url: str) -> str:
 
 def _left_out(reading, text: str) -> list[dict]:
     """What is on the page and not in the text: the largest parts first."""
-    out = [{"reason": d.reason, "where": d.where, "chars": d.chars, "text": "" if d.reason == "hidden" else d.text}
-           for d in reading.dropped]
+    dropped = reading.dropped
     if text != reading.markdown:  # the article reader chose the text
         have = re.sub(r"\W+", "", text)
-        out = [d for d in out if not d["text"] or re.sub(r"\W+", "", d["text"]) not in have]
+
+        def is_in(sample: str) -> bool:
+            words = re.findall(r"\w+", sample)
+            pieces = ["".join(words[n:n + 5]) for n in range(max(len(words) - 4, 1))]
+            return bool(words) and 2 * sum(piece in have for piece in pieces) > len(pieces)
+
+        dropped = [d for d in dropped if not is_in(d.sample)]
+    out = [{"reason": d.reason, "where": d.where, "chars": d.chars, "text": "" if d.reason == "hidden" else d.text}
+           for d in dropped]
+    if text != reading.markdown:
         rest = [b for b in reading.markdown.split("\n\n") if len(b) > 20 and re.sub(r"\W+", "", b)[:200] not in have]
         if rest:
             out.append({"reason": "outside the article", "where": "", "chars": sum(map(len, rest)),

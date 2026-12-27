@@ -11,12 +11,15 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
-from .tables import square_tables
+from .hidden import looks_like_instruction
+from .tables import code_tables, square_tables
 from .writer import HEADINGS, NEVER, SELF_LINKS, Writer, _MONEY, _READER_ONLY, _classes
 
 LARGE = 0.45  # a part with this share of the text is content, whatever its name
 REGION = .35  # share of the text a <main> or <article> must hold to stand for the page
 CONSENT = "cookie notice"
+OWN_MENU = "a menu with this page in it"
+BEFORE_TITLE = "links before the title"
 LEAST = 250  # characters; with less than this the page is read whole
 
 _WORD = r"(?:^|[-_\s])(?:%s)(?:$|[-_\s])"
@@ -42,6 +45,7 @@ _OPENED = re.compile(r"detail|descri|spec|measure|dimension|ingredient|material|
 _POSTER = re.compile(r"(?:^|\s)(?:signature|message-signature|sig|-flair|postprofile|message-userExtras|message-userTitle|"
                      r"message-avatar|userBanner|cAuthorPane_info|ipsComment_badges|user-?(?:stats|extras|badges?)|author-?stats|"
                      r"poster_info|postbit_?(?:userinfo|postcount|stats)?|user-gravatar\d+|gravatar-wrapper-\d+|post-menu)(?:\s|$)", re.I)
+_POST = re.compile(r"post|message|comment|reply|topic|thread", re.I)
 # What a reader presses. A part that says only this is not content.
 _CONTROL = re.compile(
     r"\W*(?:share|share (?:this|on|via|to|on other sites|this (?:post|answer|question|page)|link)|link to (?:post|comment)|copy(?: link| code| page)?|"
@@ -57,23 +61,42 @@ _ON = r"(?:next|weiter|nächste[rs]?|suivant|siguiente|próximo|seguinte)"
 # "Previous: Pods Next: Ingress", "Next page", "← Pods"; not "Next steps", a link of the text
 _TURN = re.compile(rf"\s*(?:[«‹←]\s*\w|{_BACK}\b.*\b{_ON}\b|(?:{_BACK}|{_ON})\s*(?:[:→»›]|(?:page|post|article|chapter|topic)\b))", re.I | re.S)
 _TITLE_TOO = ("form", "a control", "named 'feedback'")
+_PRESSED = re.compile(r"btn|button|share|social|copy|toggle|action|trigger|cta|tool", re.I)
+# Words to press that are as often the name of a function, a key or a command.
+_ALSO_NAMES = re.compile(r"\W*(?:share|quote|report|like|follow|save|print|edit|flag|top|cite|permalink|parent|compare|expand|collapse|close|open|menu|search|"
+                         r"login|register|previous|prev|next|loading|submit|cancel|apply|clear|clear all|reset|filter|sort|sort by|copy|copy code|reply)\W*", re.I)
+_BLOCKY = frozenset("div p li section article header footer aside nav ul ol table tr td th dt dd dl form body main h1 h2 h3 h4 h5 h6 pre figure".split())
 MENU_WORDS = 25  # letters per link; the links of a menu are shorter than titles
 _NOTE = re.compile(r"note|tip|callout|admonition|warning|caution|danger|important|hint|info|aside", re.I)
 _ROLES = {"navigation": "menu", "dialog": "pop-up", "alertdialog": "pop-up", "banner": "page header",
           "contentinfo": "footer", "search": "search", "complementary": "beside the content", "menu": "menu",
           "menubar": "menu", "toolbar": "menu"}
+# Titles of parts that send a reader on to other things. The first kind says nothing else; the second is
+# also how a section of the text can begin ("Related work"), so there the part must not be sentences.
+_THINGS = r"(?:posts?|articles?|products?|items?|stories|content|topics?|links|news|videos?|searches|questions|threads|pages|books|games|jobs|recipes|resources)"
 _MORE = re.compile(
-    r"\W*(?:related|you (?:may|might)|(?:discover |read |see |view |explore |shop )?more (?:from|in|on|like|posts|articles|products|stories|to )|"
-    r"read (?:more|next)|also in\b|also from|popular|most (?:popular|read|viewed)|trending|recommended|recommendations|customers (?:also|who)|"
-    r"similar|people also|recently viewed|frequently bought|latest (?:news|posts|articles|stories)|recent posts|about the author|leave a |"
-    r"share (?:this|on|via)|sign up|subscribe|newsletter|join (?:our|the)|follow us|stay (?:in touch|connected|up)|need help|"
-    r"was this (?:page|article|helpful)|table of contents|on this page|in this article|quick links|"
-    r"ähnliche|das könnte|weitere (?:artikel|produkte|beiträge)|kunden (?:kauften|die)|zuletzt angesehen|auf dieser seite|"
-    r"articles? (?:similaires|liés|connexes)|vous aimerez|à lire aussi|dans la même|produits (?:similaires|associés)|"
-    r"artículos relacionados|productos relacionados|también te puede|te puede interesar|"
-    r"articoli correlati|potrebbe(?:ro)? interessarti|prodotti correlati|artigos relacionados|você também|produtos relacionados|"
-    r"gerelateerd|anderen bekeken|relaterade|関連|おすすめ|こちらもおすすめ|相关|相關|推荐|推薦|관련|похожие|читайте также|с этим товаром)", re.I)
+    rf"\W*(?:(?:related|similar|recommended|popular|trending|latest|recent|more|other|most (?:popular|read|viewed)) {_THINGS}|"
+    r"you (?:may|might)(?: also)? (?:like|enjoy|be interested|need|want)\b.*|(?:discover |read |see |view |explore |shop )?more (?:from|like|to (?:read|explore|love|discover))\b.*|"
+    r"read (?:more|next)|also (?:in|from)|recommended(?: for you| reading)?|recommendations(?: for you)?|customers (?:also|who)\b.*|people also\b.*|"
+    r"(?:your )?recently viewed\b.*|frequently bought\b.*|trending(?: now)?|popular(?: now)?|most (?:popular|read|viewed)|about the author|leave a (?:comment|reply|review)|"
+    r"was this (?:page|article|helpful)\b.*|(?:ähnliche|weitere|verwandte) (?:artikel|produkte|beiträge|themen)|das könnte (?:sie|dich|ihnen|dir)\b.*|kunden (?:kauften|die)\b.*|"
+    r"zuletzt angesehen\w*|articles? (?:similaires|liés|connexes)|vous aimerez\b.*|à lire aussi|dans la même\b.*|produits (?:similaires|associés)|"
+    r"(?:artículos|productos|noticias) relacionad[oa]s|(?:también )?te puede interesar|también te puede\b.*|articoli correlati|potrebbe(?:ro)? interessarti\b.*|"
+    r"prodotti correlati|(?:artigos|produtos) relacionados|você também\b.*|gerelateerde?\b.*|anderen bekeken\b.*|relaterade\b.*|"
+    r"(?:こちらも)?おすすめ.{0,8}|関連.{0,8}|相关.{0,6}|相關.{0,6}|推荐.{0,6}|推薦.{0,6}|관련.{0,8}|похожие\b.*|читайте также|с этим товаром\b.*)\W*", re.I | re.S)
+_MORE_LIKELY = re.compile(
+    r"\W*(?:related|similar|recommended|recommendations|popular|trending|most (?:popular|read|viewed)|more (?:in|on|posts|articles|products|stories)|also in|"
+    r"latest (?:news|posts|articles|stories)|recent posts|table of contents|on this page|in this article|quick links|auf dieser seite)\b", re.I)
+_SECTIONS = {"recommendations", "recommended", "related", "popular", "trending", "read more", "also in", "further reading"}  # a report has them too
+_ASKS = re.compile(
+    r"\W*(?:share(?: (?:this|on|via|it))?(?: (?:post|article|page|story|product|with friends))?|sign up(?: (?:for|to) (?:our|the|get|receive)\b.*)?|"
+    r"subscribe(?: (?:to (?:our|the)|for|now|today)\b.*)?|(?:our |the )?newsletter\b.*|join (?:our|the) (?:newsletter|community|mailing|list|conversation|discussion)\b.*|"
+    r"follow us\b.*|stay (?:in touch|connected|up)\b.*|need (?:more )?help)\W*", re.I | re.S)
 _PANEL = re.compile(r"tab|panel|accordion|collaps|expand|toggle|details|answer|faq|content|spec|description", re.I)
+_OPENER = re.compile(r"toggle|question|trigger|accordion|read-?more|show-?more|faq|(?:^|[\s_-])(?:q|head(?:er|ing)?|title)(?:$|[\s_-])", re.I)
+_UNFOLD = re.compile(r"\W*(?:(?:read|show|see|view|learn) (?:more|all|full)|more|expand|mehr|weiterlesen|lire la suite|voir plus|leer más|ver más|"
+                     r"leggi (?:di più|tutto)|leia mais|もっと見る|続きを読む|展开|展開|查看更多|더 ?보기)", re.I)
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _CSS_HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
 _UNSEEN_WORDS = ".//*[contains(@class,'only') or contains(@class,'hidden') or contains(@class,'Hidden') or contains(@class,'reader')]"
 _TICK = re.compile(r"(?:^|[-_/#\s])(?:check(?:ed|mark)?|tick|yes|included|available)(?:$|[-_.\s])", re.I)
@@ -87,6 +110,7 @@ class Dropped:
     where: str  # <nav class="main-menu">
     chars: int
     text: str  # how it starts
+    sample: str = ""
 
     def __str__(self) -> str:
         return f"{self.reason}: {self.where} ({self.chars} characters) {self.text}"
@@ -114,6 +138,8 @@ class _Page:
         self.keep = [word.lower() for word in keep]
         self.kept: set = set()  # parts that the caller asked for by name, and all in them
         self.kept_parts: list = []
+        self.code: set = set()  # code, names of functions, and all in them
+        self.all_text: str | None = None
         self._free_what_a_drawing_swallowed()
         self._name_the_marks_in_tables()
         self._put_streamed_parts_in_place()
@@ -232,9 +258,13 @@ class _Page:
             if len(seen.strip()) > sum(len(t.strip()) for t in told):
                 continue
             words = " ".join(" ".join(told).split())
+            if looks_like_instruction(words):
+                words = ""
             for el in cell.iter("svg", "img", "i", "span", "input", "div") if not words else ():
                 title = el.find("title") if el.tag == "svg" else None
                 words = (el.get("aria-label") or el.get("alt") or el.get("title") or (title.text_content() if title is not None else "")).strip()
+                if looks_like_instruction(words):
+                    words = ""  # only a machine would read it
                 if words:
                     break
             if not words:
@@ -287,6 +317,10 @@ class _Page:
                 continue
             for el in list(inner.iter("script", "style")):
                 _remove(el)
+            for el in list(inner.iter()):  # a reader with JavaScript does not see any of this
+                if isinstance(el.tag, str) and el.tag in _BLOCKY and not any(isinstance(k.tag, str) and k.tag in _BLOCKY for k in el) \
+                        and looks_like_instruction(el.text_content()):
+                    _remove(el)
             if _letters(inner.text_content()) > max(500, rest / 2) and place.getparent() is not None:
                 inner.tail = place.tail
                 place.getparent().replace(place, inner)
@@ -294,15 +328,26 @@ class _Page:
     def _measure(self) -> None:
         self.size: dict = {}
         self.linked: dict = {}
+        self.prose: dict = {}  # letters in sentences: running text outside links, longer than a title
+        runs: dict = {}
         self.order = list(self.body.iter())
         for el in reversed(self.order):
-            own = _letters(el.text)
-            inside = 0
+            own = run = _letters(el.text)
+            inside = prose = 0
             for child in el:
-                own += self.size[child] + _letters(child.tail)
+                after = _letters(child.tail)
+                own += self.size[child] + after
                 inside += self.linked[child]
+                prose += self.prose[child]
+                run += after
+                if child.tag not in _BLOCKY:
+                    run += runs[child]
             self.size[el] = own
             self.linked[el] = own if el.tag == "a" else inside
+            runs[el] = 0 if el.tag == "a" else run
+            if el.tag in _BLOCKY and run >= 20 and (run >= 60 or _CJK.search(el.text_content()[:400])):
+                prose += run
+            self.prose[el] = 0 if el.tag == "a" else prose
 
     def _main_heading(self):
         found = [h for h in self.body.iter("h1") if self.size[h]]
@@ -320,14 +365,20 @@ class _Page:
     def drop(self, el, reason: str) -> None:
         size = self.size[el]
         if size:
-            self.dropped.append(Dropped(reason, _tag_of(el), size, " ".join(" ".join(el.itertext("*")).split())[:80]))
-            linked = self.linked[el]
+            text = " ".join(" ".join(el.itertext("*")).split())
+            self.dropped.append(Dropped(reason, _tag_of(el), size, text[:80], text[:400]))
+            linked, prose = self.linked[el], self.prose[el]
             for up in el.iterancestors():
                 if up not in self.size:
                     break
                 self.size[up] -= size
                 self.linked[up] -= linked
+                self.prose[up] -= prose
         _remove(el)
+
+    def _long_menu(self, el, reason: str) -> bool:
+        """A menu can be longer than the text of the page."""
+        return self.link_share(el) > (.95 if reason.startswith("named") else .7) and reason not in (OWN_MENU, BEFORE_TITLE) and next(el.iter("article", "main"), None) is None
 
     def wanted(self, reason: str, el) -> bool:
         return bool(self.keep) and reason != "hidden" and any(word in f"{reason} {_tag_of(el)}".lower() for word in self.keep)
@@ -346,6 +397,11 @@ class _Page:
             if up in self.kept:
                 self.kept.add(el)
                 continue
+            if up in self.code:
+                self.code.add(el)
+                continue  # every word of it counts
+            if el.tag in ("pre", "code", "dt"):
+                self.code.add(el)
             if el in self.above or not isinstance(el.tag, str):
                 continue
             reason = judge(el)
@@ -353,7 +409,8 @@ class _Page:
                 self.kept.add(el)
                 self.kept_parts.append(el)
                 continue
-            if reason and (self.size[el] <= share * self.size[whole] or reason == CONSENT):
+            if reason and (self.size[el] <= share * self.size[whole] or reason == CONSENT
+                           or self._long_menu(el, reason) and self.prose[whole] - self.prose[el] >= LEAST):
                 gone.add(el)
                 above, below = el.getprevious(), el.getnext()
                 size = self.size[el]
@@ -433,7 +490,7 @@ def _by_kind(page: _Page, hidden: bool = False):
                 and not el.get("style"):
             return None
         if not hidden and (el.get("hidden") is not None or _CSS_HIDDEN.search(el.get("style") or "")):
-            if role == "region" or _PANEL.search(_names(el)):
+            if role == "region" or _PANEL.search(_names(el)) or el.getparent() not in crowded and _folded(page, el):
                 return None
             return "hidden"
         if role in _ROLES and not (role == "complementary" and el in inside) and not (role == "banner" and el in inside):
@@ -455,6 +512,25 @@ def _by_kind(page: _Page, hidden: bool = False):
 
 def _covered(el) -> bool:
     return el.get("aria-hidden") == "true" or el.get("hidden") is not None or bool(_CSS_HIDDEN.search(el.get("style") or ""))
+
+
+def _folded(page: _Page, el) -> bool:
+    """An answer under its question, the rest of a text behind "Read more": a reader opens it with a click."""
+    size, names = page.size[el], _names(el)
+    if size < 3 or page.link_share(el) > .5 or _POPUP.search(names) or _BESIDE.search(names) or _MENU.search(names):
+        return False
+    before, after = el.getprevious(), el.getnext()
+    above = " ".join(before.text_content().split()) if before is not None and isinstance(before.tag, str) else ""
+    opener = above and (before.tag in HEADINGS or before.tag in ("button", "summary") or len(above) < 200 and above.endswith(("?", "？", "...", "…"))
+                        or len(above) < 200 and _OPENER.search(_names(before)))
+    if not opener and size > 30:
+        below = " ".join(after.text_content().split()) if after is not None and isinstance(after.tag, str) else ""
+        opener = below and len(below) < 40 and (_UNFOLD.match(below) or after.tag == "button" and not _CONTROL.fullmatch(below))
+    if not opener:
+        return False
+    if page.all_text is None:
+        page.all_text = "".join(page.body.text_content().split())
+    return page.all_text.count("".join(el.text_content().split())[:300]) < 2
 
 
 def _one_of_a_row(el) -> bool:
@@ -495,13 +571,19 @@ def _by_name(page: _Page):
             return None
         if _CONSENT.search(names):
             return CONSENT
-        if _POSTER.search(names) and page.size[el] < 1500:
+        found = _POSTER.search(names)
+        if found and page.size[el] < 1500 and ("sig" not in found[0] or any(_POST.search(_names(up)) for up in el.iterancestors())):
             return "about the poster"
         if _OVERLAY.search(names):
             return "pop-up"
         found = _BESIDE.search(names)
+        if found and next(el.iter("pre"), None) is not None:
+            return None  # an example that can be shared or copied
         if found and "pag" in found[0].lower() and page.size[el] > 400:
             return None
+        up = el.getparent()
+        if found and _POPUP.search(found[0]) and (up.get("role") == "tabpanel" or up in page.opened):
+            return None  # what a tab shows, on a phone in a box of its own
         if found and _POPUP.search(found[0]) and "cart" not in names.lower() and page.link_share(el) < .3 \
                 and len(_MONEY.findall(el.text_content()[:2000])) > 2:
             return None  # the prices for larger amounts
@@ -514,19 +596,62 @@ def _by_name(page: _Page):
 
 def _controls(page: _Page):
     """Words to press, such as "Share" or "Add to cart", that stand alone."""
+    stays = {"td", "th", "dt", "dd", "code", "pre", "strong", "em", "kbd", *HEADINGS}
+    in_text: dict = {}  # parent -> other words stand right in it
+    lists: dict = {}
+
+    def pressed(el, word: str) -> bool:
+        """It is a button, or a link that does something."""
+        for part in [el, *el.iter("a", "button"), *_up_to_block(el)]:
+            if part.tag in ("button", "label", "summary") or (part.get("role") or "") in ("button", "menuitem", "tab", "option") or part.get("onclick"):
+                return True
+            if _PRESSED.search(_names(part)):
+                return True
+            if part.tag == "a":
+                href = (part.get("href") or "#").strip().lower()
+                if href in ("#", "#!") or href.startswith("javascript:") or "?" in href:
+                    return True
+                return word not in href.rpartition("#")[2] if "#" in href else not href.rstrip("/").endswith(word)
+        return False
+
+    def one_of_a_list(el) -> bool:
+        """"open" among the names of other functions"""
+        item = next((up for up in [el, *el.iterancestors()] if up.tag == "li"), None)
+        if item is None or item.getparent() is None:
+            return False
+        up = item.getparent()
+        if up not in lists:
+            words = [k.text_content().strip() for k in list(up)[:60] if isinstance(k.tag, str)]
+            words = [w for w in words if w]
+            lists[up] = sum(not _CONTROL.fullmatch(w) for w in words) > len(words) / 2
+        return lists[up]
 
     def judge(el) -> str | None:
-        if el.tag in ("td", "th", "dt", "dd", "code", "pre") or el.tag in HEADINGS or not 0 < page.size[el] < 24:
+        if el.tag in stays or not 0 < page.size[el] < 24:
             return None
-        if not _CONTROL.fullmatch(el.text_content().strip()):
+        word = el.text_content().strip()
+        if not _CONTROL.fullmatch(word):
             return None
         up = el.getparent()
-        if up.tag in ("td", "th", "dt", "dd", "code", "pre", "strong", "em", "kbd") or up.tag in HEADINGS \
-                or _letters(up.text) or any(_letters(child.tail) for child in up):
-            return None  # a word in a sentence
+        if up not in in_text:
+            in_text[up] = bool(_letters(up.text)) or any(_letters(child.tail) for child in up)
+        if in_text[up] or any(part.tag in stays for part in _up_to_block(el, 6)):
+            return None  # a word in a sentence, a name in a table
+        if _ALSO_NAMES.fullmatch(word) and (one_of_a_list(el) or not pressed(el, word.lower().strip())):
+            return None
         return "a control"
 
     return judge
+
+
+def _up_to_block(el, steps: int = 4) -> list:
+    """The parts around a word, up to the paragraph, the cell or the box it stands in."""
+    out = []
+    for up in el.iterancestors():
+        out.append(up)
+        if up.tag in _BLOCKY or len(out) == steps:
+            break
+    return out
 
 
 def _tells(el) -> bool:
@@ -551,14 +676,14 @@ def _menus(page: _Page):
         if el.tag not in _PARTS or el.tag == "article" or links[el] < 3 or page.link_share(el) < .6:
             return None
         if el in own and links[el] > 7 and page.link_share(el) > .9:
-            return "a menu with this page in it"
+            return OWN_MENU
         if page.linked[el] / links[el] > MENU_WORDS:
             return None
         found = _MENU.search(_names(el))
         if found and not _tells(el):
             return f"named {found[0].strip(' -_')!r}, only links"
         if el in page.before and links[el] > 3:
-            return "links before the title"
+            return BEFORE_TITLE
         return None
 
     return judge
@@ -590,10 +715,17 @@ def _by_title(page: _Page):
             return None  # the title alone in its box
         if page.manual and page.link_share(el) < .5:
             return None
-        text = title.text_content().strip()
+        text = " ".join(title.text_content().split())
         if title.tag not in HEADINGS and len(text.split()) < 2:
             return None  # "Recommended" on a price card
-        return f"titled {' '.join(text.split())[:40]!r}" if _MORE.match(text) else None
+        sentences = page.prose[el] > .4 * (page.size[el] - page.size[title])
+        if _MORE.fullmatch(text):
+            found = not sentences or next(el.iter("a", "form", "button"), None) is not None and text.lower() not in _SECTIONS
+        elif _ASKS.fullmatch(text):
+            found = page.size[el] < 800 and (not sentences or next(el.iter("a", "form", "button", "input"), None) is not None)
+        else:
+            found = bool(_MORE_LIKELY.match(text)) and not sentences
+        return f"titled {text[:40]!r}" if found else None
 
     return judge
 
@@ -609,7 +741,7 @@ def _after_the_story(page: _Page):
             and el.tag in _PARTS and page.size.get(el) and any(_COMMENTS.fullmatch(n) for n in [el.get("id") or "", *_classes(el)])]
     outer = set(said)
     said = {el for el in said if not any(up in outer for up in el.iterancestors())}
-    if page.size[page.body] - sum(page.size[el] for el in said) < 600:
+    if page.prose[page.body] - sum(page.prose[el] for el in said) < 500:
         said = set()  # the page is a discussion
 
     def judge(el) -> str | None:
@@ -636,11 +768,14 @@ def _more_outside(page: _Page, region) -> bool:
 def _region(page: _Page):
     """The one element that a page marks as its content."""
     total = page.size[page.body] or 1
+    said = page.size[page.body] - page.linked[page.body] or 1
     for path in (".//main", ".//*[@role='main']", ".//article"):
         found = page.body.xpath(path)
         found = [el for el in found if not any(a in found for a in el.iterancestors())]
-        if len(found) == 1 and page.size[found[0]] > REGION * total and not _more_outside(page, found[0]) and (page.heading is None or found[0] in page.above
-                                                                        or page.size[found[0]] > .8 * total):
+        el = found[0] if len(found) == 1 else None
+        share = max((page.size[el] - page.linked[el]) / said, page.size[el] / total) if el is not None else 0
+        if share > REGION and not _more_outside(page, found[0]) and (page.heading is None or found[0] in page.above
+                                                                        or share > .8):
             return found[0]
     return page.body
 
@@ -674,6 +809,7 @@ def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...
     inside = set(region.iter())
     beside = [el for el in page.kept_parts if el not in inside]
     for part in (region, *beside):
+        code_tables(part)
         square_tables(part)
     text = Writer(url, base).write(region)
     if region is not page.body and page.heading is not None and page.heading not in set(region.iter()):

@@ -9,6 +9,7 @@ import re
 from urllib.parse import urljoin, urlsplit
 
 from .codeblocks import _code_text, _language
+from .hidden import looks_like_instruction
 from .tables import CELL_LINE
 
 BLOCKS = frozenset(
@@ -70,7 +71,7 @@ def _tex(el) -> str:
     for note in el.iter("annotation"):
         if "tex" in (note.get("encoding") or "").lower() and (note.text or "").strip():
             return " ".join(note.text.split())
-    if el.get("alttext"):
+    if el.get("alttext") and not looks_like_instruction(el.get("alttext")):
         return " ".join(el.get("alttext").split())
     return " ".join(_mathml(el).split())
 
@@ -198,6 +199,8 @@ class Writer:
         if tag == "img":
             alt = " ".join((el.get("alt") or "").split())
             names = (el.get("class") or "").lower()
+            if looks_like_instruction(alt):
+                return ""
             if alt and re.search(r"\b(?:math|tex|latex|mwe-math\S*)\b", names):
                 return f"${alt}$"
             return alt if alt and (len(alt) <= 2 or "emoji" in names) else ""
@@ -229,7 +232,9 @@ class Writer:
         if tag == "q":
             return f"“{text.strip()}”"
         if tag == "time" and not text.strip():
-            return el.get("datetime") or ""
+            return el.get("datetime") if re.fullmatch(r"[\dTZ:.+ -]{4,35}", el.get("datetime") or "") else ""
+        if tag == "rt" and text.strip():  # how the word before it is read
+            return f"（{text.strip()}）" if re.search(r"[^\x00-\u02ff]", text) else f"({text.strip()})"
         if tag == "label" and len(text) > 1 and not text[-1].isspace():
             return text + " "
         return text
@@ -241,7 +246,7 @@ class Writer:
             return ""
         if not words:
             image = el.find(".//img[@alt]")
-            words = " ".join(image.get("alt").split()) if image is not None else ""
+            words = " ".join(image.get("alt").split()) if image is not None and not looks_like_instruction(image.get("alt")) else ""
             if not words or href in self.named:
                 return ""
         if (href or "").startswith("#") and any(up.tag in HEADINGS for up in el.iterancestors()):

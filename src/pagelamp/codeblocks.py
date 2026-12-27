@@ -92,7 +92,10 @@ def _code_text(pre) -> str:
             if len(parts) == starts.pop() or not ends:
                 add("\n")
         elif el.tag == "br":
-            add("\n")
+            before = el.getprevious()  # the element of a line already ends it
+            if before is None or (before.tail or "").strip() or before.tag not in _LINES \
+                    and not _LINE_CLASSES & set((before.get("class") or "").split()):
+                add("\n")
         elif isinstance(el.tag, str) and el.tag not in _NOT_CODE and (
                 el is pre or not _not_shown(el) and not _is_line_number(el)):
             if line:
