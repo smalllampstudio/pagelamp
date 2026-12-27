@@ -44,6 +44,7 @@ from crawl4ai import (  # noqa: E402
 from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
 
 from . import __version__  # noqa: E402
+from . import regions  # noqa: E402
 from .codeblocks import mark_code, unmark_code  # noqa: E402
 from .formats import convert, decode, kind_of  # noqa: E402
 from .headings import restore_headings  # noqa: E402
@@ -1072,6 +1073,25 @@ def long_document_share(html: str, article_md: str) -> bool:
     return False
 
 
+def read_page(html: str, url: str):
+    """The content of the page as regions.py finds it; None when too little is left."""
+    import lxml.html
+
+    try:
+        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url)
+    except (Exception, RecursionError):
+        return None
+    return reading if len(reading.markdown) >= regions.LEAST else None
+
+
+def _prose(md: str) -> int:
+    """Words outside links."""
+    return len(re.findall(r"\w+", _LINKS.sub(" ", md)))
+
+
+_XML_DECL = re.compile(r"^\s*<\?xml[^>]*\?>", re.I)
+
+
 def choose_content(article_md: str, pruned_md: str, raw_md: str, is_article: bool,
                    long_doc: bool = False) -> str:
     """Pick the best Markdown for the page.
@@ -1473,11 +1493,12 @@ class Reader:
         if selector and not _selector_matches(html, selector):
             return Page(url=page_url, ok=False, mode=mode, status=res.status_code,
                         error=f"nothing on the page matches the selector {selector!r}")
-        document = "" if raw or selector else docs_markdown(html, page_url, known=docs)
-        if document:
-            text = document
+        reading = None if raw or selector else read_page(html, page_url)
+        document = bool(reading and reading.marked and (docs or reading.manual))
+        if reading and (document or reading.listing or not looks_like_article(html)):
+            text = reading.markdown
         elif raw or selector:
-            text = raw_md.strip()
+            text = tidy_markdown(raw_md)
         else:
             article = extract_main(html, page_url)
             text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
@@ -1488,8 +1509,9 @@ class Reader:
                     text = restore_headings(text, html)
                 except Exception:
                     pass  # the text without its headings is still right
-        if not document:
             text = tidy_markdown(text)
+            if reading and _prose(reading.markdown) > 2 * _prose(text):  # the article reader lost most of it
+                text = reading.markdown
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
         hidden = None
