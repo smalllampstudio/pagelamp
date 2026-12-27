@@ -37,6 +37,10 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: uv venv && uv pip install -e ".[test]"
-      - run: uv run python -m playwright install --with-deps chromium-headless-shell
+      - run: uv venv && uv pip install -e .
+      # The packages, before the test tools: at most 300 MB, and 500 MB with the browser.
+      - run: uv run python scripts/check_size.py
+      - run: uv pip install -e ".[test]"
+      - run: uv run pagelamp setup --download
+      - run: uv run python scripts/check_size.py --with-browser
       - run: uv run pytest -q

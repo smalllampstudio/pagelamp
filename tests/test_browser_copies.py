@@ -5,11 +5,6 @@ from pagelamp import core, hidden
 from pagelamp.mcp_server import _format
 
 
-def test_browser_config_preserves_selector_and_overlay():
-    config = core._run_config(15, True, want=core.Want(selector="article"))
-    assert config.css_selector == "article" and config.remove_overlay_elements
-
-
 @pytest.mark.browser
 async def test_browser_copy_from_modal_does_not_change_article(site):
     async with core.Reader(core.Settings(allow_private_hosts=True, per_host_delay=0)) as r:

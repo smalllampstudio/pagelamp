@@ -4,8 +4,7 @@
     python benchmarks/run.py article-extraction-benchmark
     cd article-extraction-benchmark && python evaluate.py
 
-Writes output/pagelamp.json and output/crawl4ai_pruning.json (and output/markitdown.json
-if MarkItDown is installed) next to the benchmark's own results for 30+ other tools.
+Writes output/pagelamp.json (and output/markitdown.json if MarkItDown is installed) next to the benchmark's own results for 30+ other tools.
 No network is used: every page is read from the saved HTML.
 """
 import asyncio
@@ -16,7 +15,7 @@ import re
 import sys
 from pathlib import Path
 
-from pagelamp.core import Reader, _run_config
+from pagelamp.core import Reader, Want
 
 
 def md_to_text(md: str) -> str:
@@ -30,21 +29,22 @@ def md_to_text(md: str) -> str:
     return re.sub(r"[ \t]+", " ", md.replace("|", " ")).strip()
 
 
+async def read(reader: Reader, html: str, url: str | None):
+    """Read saved HTML the way `pagelamp URL` reads the same page from the network."""
+    return await reader._read_html(html, url or "https://example.com/", "http", Want())
+
+
 async def main(bench: Path) -> None:
     truth = json.loads((bench / "ground-truth.json").read_text())
     pages = {f.name.split(".")[0]: gzip.decompress(f.read_bytes()).decode("utf-8", "replace")
              for f in sorted((bench / "html").glob("*.html.gz"))}
     reader = Reader()
-    crawler = await reader._get_http()
-    ours, pruning = {}, {}
+    ours = {}
     for key, html in pages.items():
-        res = await crawler.arun("raw:" + html, config=_run_config(30, browser=False, base_url=truth[key].get("url")))
-        ours[key] = {"articleBody": md_to_text(Reader._to_page(res, "http", False, url=truth[key].get("url"), html=html).markdown)}
-        pruning[key] = {"articleBody": md_to_text(res.markdown.fit_markdown or "")}
+        ours[key] = {"articleBody": md_to_text((await read(reader, html, truth[key].get("url"))).markdown)}
     await reader.close()
     out = bench / "output"
     (out / "pagelamp.json").write_text(json.dumps(ours, ensure_ascii=False))
-    (out / "crawl4ai_pruning.json").write_text(json.dumps(pruning, ensure_ascii=False))
     try:
         from markitdown import MarkItDown
     except ImportError:

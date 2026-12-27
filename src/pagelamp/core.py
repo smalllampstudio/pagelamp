@@ -12,6 +12,7 @@ The plan for every page:
 from __future__ import annotations
 
 import asyncio
+import functools
 import ipaddress
 import logging
 import os
@@ -21,41 +22,26 @@ import ssl
 import time
 import urllib.robotparser
 from collections import Counter, OrderedDict
-from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
+from html import unescape as html_unescape
 from urllib.parse import urlsplit
 
 import certifi
 import httpcore
 import httpx
 
-# Crawl4AI prints a banner about its cloud service on import unless this is set.
-os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
-
-from crawl4ai import (  # noqa: E402
-    AsyncWebCrawler,
-    BrowserConfig,
-    CacheMode,
-    CrawlerRunConfig,
-    DefaultMarkdownGenerator,
-    HTTPCrawlerConfig,
-    NoTableExtraction,
-    PruningContentFilterLXML,
-)
-from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
-
-from . import __version__  # noqa: E402
-from . import regions  # noqa: E402
-from .codeblocks import mark_code, unmark_code  # noqa: E402
-from .formats import convert, decode, kind_of  # noqa: E402
-from .headings import restore_headings  # noqa: E402
-from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
+from . import __version__
+from . import regions
+from .browser import Browser, BrowserError, NoBrowser, PrivateAddress, PublicProxy
+from .codeblocks import mark_code, unmark_code
+from .formats import convert, decode, kind_of
+from .headings import restore_headings
+from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
-from .rescue import lost_main, missing_blocks  # noqa: E402
-from .tables import square_tables  # noqa: E402
+from .overlays import drop_overlays, forget_looks
+from .tables import square_tables
 
-logging.getLogger("crawl4ai").setLevel(logging.ERROR)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 MODES = ("auto", "http", "browser")
@@ -71,7 +57,8 @@ ROBOTS_TTL = 3600  # seconds a robots.txt answer is kept
 MAX_CACHED_SITES = 2048
 CACHE_PAGES = 128
 MIN_CHARS = 400  # below this, auto mode tries the browser unless the page looks complete
-NO_BROWSER = "this page needs the headless browser; run `pagelamp setup` once"
+NO_BROWSER = "this page needs a browser and no Chrome was found; run `pagelamp setup` once"
+NO_TEXT = "the page has no readable text"
 MAX_ROBOTS_BYTES = 512_000
 MAX_LINKS = 500
 CHALLENGE_HINTS = re.compile(
@@ -122,6 +109,9 @@ class Page:
 
     # Set while reading a page with little text, see short_page_kind(). Not part of the result.
     short_kind = "unsure"
+
+    # No content was found, so the text is all there is: usually the menus around it. Not part of the result.
+    only_frame = False
 
     # The site made this Markdown from the whole page, see converted_with_menus(). Not part of the result.
     with_menus = False
@@ -211,14 +201,6 @@ class Want:
             raise ValueError("keep_hidden and drop_hidden cannot both be true")
 
 
-class _PlainMarkdown(DefaultMarkdownGenerator):
-    """Crawl4AI also writes every page with numbered links. Nobody reads that copy here, and on
-    a page with 20,000 links it took 4 GB of memory."""
-
-    def convert_links_to_citations(self, markdown: str, base_url: str = "") -> tuple[str, str]:
-        return "", ""
-
-
 def _keep_words(keep) -> tuple[str, ...]:
     words = [keep] if isinstance(keep, str) else list(keep or ())
     if len(words) > 20 or any(not isinstance(w, str) or len(w) > 100 for w in words):
@@ -226,89 +208,12 @@ def _keep_words(keep) -> tuple[str, ...]:
     return tuple(w.strip() for w in words if w.strip())
 
 
-# Crawl4AI shares its hooks between concurrent reads. Only explicit removal
-# needs a measurement after the browser has removed overlays.
-_drop_snapshot: ContextVar[list[str] | None] = ContextVar("drop_snapshot", default=None)
-
-
-async def _capture_clean_page(page, **kwargs):
-    target = _drop_snapshot.get()
-    if target is not None:
-        try:
-            target.append(await page.evaluate("() => {" + VISIBILITY_JS + "}"))
-        except Exception:
-            pass  # The reader reports a skipped check and uses the original result.
-
-
-SHORT_AFTER_CLEANUP = 1500  # characters; longer browser results are never read again
-
-
-def _body_chars(page: Page) -> int:
-    """Length of the Markdown without the appended hidden-text copies."""
-    end = page.markdown.find(copy_label(page.hidden)) if (page.hidden or {}).get("id") else -1
-    return end if end >= 0 else len(page.markdown)
-
-
-class _InlineTags(frozenset):
-    """The tags that belong to the sentence around them. Custom elements such as <emu-xref> do
-    too: Crawl4AI does not know them and would cut the words inside out of the sentence."""
-
-    def __contains__(self, tag) -> bool:
-        return super().__contains__(tag) or (isinstance(tag, str) and "-" in tag)
-
-
-def _content_filter() -> PruningContentFilterLXML:
-    f = PruningContentFilterLXML(threshold=0.45, threshold_type="dynamic")
-    f.inline_tags = _InlineTags(f.inline_tags)
-    return f
-
-
-def _run_config(timeout: int, browser: bool, raw: bool = False,
-                base_url: str | None = None, want: Want | None = None) -> CrawlerRunConfig:
-    want = want or Want(raw=raw)
-    raw = want.raw or bool(want.selector)
-    extra = {"wait_until": "load", "delay_before_return_html": 2.0} if browser else {}
-    if browser and want.wait_for:
-        extra["wait_for"] = "css:" + want.wait_for
-    if want.selector:
-        extra["css_selector"] = want.selector
-    if browser and (not raw or not (want.keep_hidden or want.drop_hidden)):
-        extra["js_code"] = VISIBILITY_JS  # also the page as it was before overlay cleanup
-    return CrawlerRunConfig(
-        cache_mode=CacheMode.BYPASS,
-        markdown_generator=_PlainMarkdown(
-            content_filter=_content_filter(),
-            options={"ignore_images": True, "body_width": 0},
-        ),
-        table_extraction=NoTableExtraction(),  # a second copy of every table, slow for tables in tables
-        # --full-page keeps menus, footers and sidebars
-        excluded_tags=(["script", "style", "noscript"] if raw else
-                       ["nav", "footer", "aside", "form", "script", "style", "noscript"]),
-        remove_overlay_elements=True,
-        page_timeout=timeout * 1000,
-        base_url=base_url,  # links in HTML we fetched ourselves resolve against the page URL
-        verbose=False,
-        **extra,
-    )
-
-
 _STATUS_IN_ERROR = re.compile(r"HTTP (\d{3})")
 
 
 def _short_error(e: Exception) -> str:
-    """Crawl4AI errors carry a code listing; keep the line that says what happened."""
-    text = str(e)
-    if "anti-bot" in text.lower():  # Crawl4AI's own wording, plus internal detection details
-        return ("the site asked for a human check (CAPTCHA or bot challenge); "
-                "PageLamp does not get around these")
-    m = _STATUS_IN_ERROR.search(text)
-    if m:
-        return f"HTTP {m.group(1)}"
-    for line in text.splitlines():
-        line = line.strip()
-        if line.startswith("Error:"):
-            return line[6:].strip()[:300]
-    return text.strip().splitlines()[0][:300] if text.strip() else type(e).__name__
+    text = str(e).strip()
+    return text.splitlines()[0][:300] if text else type(e).__name__
 
 
 def error_status(error: str | None) -> int | None:
@@ -521,22 +426,6 @@ class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
-async def request_allowed(url: str, fake_ip_ok: bool = False) -> bool:
-    """For the browser: may a page load this URL (itself, a redirect or a subresource)?"""
-    parts = urlsplit(url)
-    if parts.scheme in ("data", "blob", "about"):
-        return True
-    if parts.scheme not in ("http", "https", "ws", "wss"):
-        return False
-    host = parts.hostname or ""
-    try:
-        ipaddress.ip_address(host)
-        return not is_private_ip(host, fake_ip_ok)
-    except ValueError:
-        pass
-    return not await is_private_host(url, fake_ip_ok)
-
-
 class _Blocked(Exception):
     pass
 
@@ -610,20 +499,30 @@ _CONSENT_MARKER = re.compile(
     r"(?:$|[\s_-])|onetrust|cookiebot|cc-window|cookieconsent", re.I)
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\ufffe\uffff]|&#(?:0*(?:[0-8]|1[14-9]|2\d|3[01])|[xX]0*(?:[0-8bBeEfF]|1[0-9a-fA-F]));")  # not allowed in a page; XML tools refuse them
+
+
 def _prepare_html(html: str, keep_all: bool, keep_hidden: bool = False, *, browser: bool = False,
-                  selector=None, drop_hidden: bool = False) -> tuple[str, str, list[dict] | None, list[str]]:
-    """Collect matches and prepare separate article and Markdown inputs."""
+                  selector=None, drop_hidden: bool = False) -> tuple[str, list[dict] | None, list[str]]:
+    """The page without banners and, when asked, without hidden text that reads like instructions; and what was found of it.
+
+    browser: html is what hidden.VISIBILITY_JS returned, with notes about how each element looks."""
     found = None
     notes = []
+    html = _CONTROL.sub("", html.replace("\f", " "))
+    if browser and drop_hidden:
+        html = drop_overlays(html)  # what is left decides how much of the page the hidden text is
     if not keep_hidden:
         try:
             html, found = drop_hidden_html(html, browser=browser, notes=notes, selector=selector,
                                            remove=drop_hidden, protect_content=True)
         except Exception:
             found, notes = [], [SKIPPED]
+    if browser:
+        html = forget_looks(html if drop_hidden else drop_overlays(html))
     if not keep_all:
         html = drop_consent_banners(html)
-    return html, _fix_code_lines(html), found, notes
+    return html, found, notes
 
 
 def drop_consent_banners(html: str) -> str:
@@ -987,6 +886,28 @@ def _left_out(reading, text: str) -> list[dict]:
     return sorted(out, key=lambda d: -d["chars"])
 
 
+def whole_page(html: str, url: str, menus: bool = True) -> str:
+    """Everything on the page as Markdown, with menus and footers or without."""
+    import lxml.html
+
+    return regions.read_all(lxml.html.fromstring(_XML_DECL.sub("", html)), url, menus)
+
+
+def page_title(html: str) -> str:
+    import lxml.html
+
+    try:
+        doc = lxml.html.fromstring(_XML_DECL.sub("", html))
+    except Exception:
+        return ""
+    for path in ("//head/title | //title[not(ancestor::svg)]", "//meta[@property='og:title']/@content"):
+        for found in doc.xpath(path):
+            words = " ".join((found if isinstance(found, str) else found.text_content()).split())
+            if words:
+                return words
+    return ""
+
+
 def _prose(md: str) -> int:
     """Words outside links."""
     return len(re.findall(r"\w+", _LINKS.sub(" ", md)))
@@ -995,32 +916,24 @@ def _prose(md: str) -> int:
 _XML_DECL = re.compile(r"^\s*<\?xml[^>]*\?>", re.I)
 
 
-def choose_content(article_md: str, pruned_md: str, raw_md: str, is_article: bool,
-                   long_doc: bool = False) -> str:
+_ENOUGH = 250  # characters; an extract below this has lost most of the page
+
+
+def choose_content(article_md: str, reading_md: str, whole, is_article: bool, long_doc: bool = False) -> str:
     """Pick the best Markdown for the page.
 
     Articles: the article extractor wins (it is far more precise).
     Other pages (docs indexes, app listings, product pages): the extractor tends
-    to drop link lists and side facts, so the pruned page wins when it holds
-    clearly more text.
+    to drop link lists and side facts, so the page as regions.py reads it wins when it
+    holds clearly more text. whole() gives everything on the page.
     """
-    article_md, pruned_md, raw_md = article_md.strip(), pruned_md.strip(), raw_md.strip()
+    article_md, reading_md = article_md.strip(), reading_md.strip()
     if long_doc:
-        return pruned_md if len(pruned_md) > 0.5 * len(raw_md) else raw_md
-    if not is_article and len(pruned_md) > 1.6 * len(article_md) and len(pruned_md) >= 250:
-        return pruned_md
-    return pick_markdown(raw_md, article_md, raw=False)
-
-
-def pick_markdown(raw_md: str, fit_md: str, raw: bool) -> str:
-    """Use the main content unless the extractor threw most of the page away
-    (list pages, app stores and docs indexes often have little 'article')."""
-    raw_md, fit_md = raw_md.strip(), fit_md.strip()
-    # A whole-page Markdown dump is often 10-100x the article (menus, link lists),
-    # so judge the extract by its own length, not by the ratio.
-    if raw or len(fit_md) < 250:
-        return raw_md
-    return fit_md
+        raw_md = whole().strip()
+        return reading_md if len(reading_md) > 0.5 * len(raw_md) else raw_md
+    if not is_article and len(reading_md) > 1.6 * len(article_md) and len(reading_md) >= _ENOUGH:
+        return reading_md
+    return article_md if len(article_md) >= _ENOUGH else whole().strip()
 
 
 # The empty element a JavaScript app fills: <div id="root"></div>, <app-root></app-root>.
@@ -1033,16 +946,21 @@ _DATA_SCRIPT = re.compile(r"""type\s*=\s*["']?(application/(ld\+)?json|speculati
 _PARAGRAPH = re.compile(r"<p\b[^<>]*>([^<]{80,})", re.I)
 
 
-def short_page_kind(html: str, text: str) -> str:
+def short_page_kind(html: str, text: str, only_frame: bool = False) -> str:
     """What a page with little text is: "complete" (nothing suggests that more is coming),
-    "shell" (an app that draws its content with JavaScript) or "unsure"."""
+    "shell" (an app that draws its content with JavaScript) or "unsure".
+    only_frame: no content was found, so a paragraph in the page is one of the menus or the footer."""
     if not any(not _DATA_SCRIPT.search(m.group(1)) for m in _SCRIPT.finditer(html)):
         return "complete"
     mount = any(m.group(1).lower() == "app-root" or _MOUNT_ID.search(m.group(2)[:500])
                 for m in _EMPTY_ELEMENT.finditer(html))
     if mount or JS_SHELL_HINTS.search(html) or JS_SHELL_HINTS.search(text):
         return "shell"
-    return "complete" if _PARAGRAPH.search(html) else "unsure"
+    if only_frame:
+        return "unsure"
+    words = " ".join(re.findall(r"\w+", text))  # the footer may hold the only paragraph of the page
+    told = (" ".join(re.findall(r"\w+", html_unescape(m.group(1)))[:8]) for m in _PARAGRAPH.finditer(html))
+    return "complete" if any(start and start in words for start in told) else "unsure"
 
 
 def drop_link_targets(md: str) -> str:
@@ -1247,9 +1165,8 @@ class Reader:
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or Settings()
-        self._http: AsyncWebCrawler | None = None
         self._client = None  # httpx.AsyncClient, created on first use
-        self._browser: AsyncWebCrawler | None = None
+        self._browser: Browser | None = None
         self._browser_lock = asyncio.Lock()
         self._browser_slots = asyncio.Semaphore(self.settings.max_browser_pages)
         self._read_slots = asyncio.Semaphore(self.settings.max_concurrent)
@@ -1282,50 +1199,30 @@ class Reader:
             except (asyncio.CancelledError, Exception):
                 pass
             self._reaper = None
-        for crawler in (self._http, self._browser):
-            if crawler is not None:
-                await crawler.close()
+        if self._browser is not None:
+            await self._browser.close()
         if self._client is not None:
             await self._client.aclose()
-        self._http = self._browser = self._client = None
+        self._browser = self._client = None
 
     @property
     def browser_open(self) -> bool:
-        return self._browser is not None
+        return self._browser is not None and self._browser.alive
 
-    async def _get_http(self) -> AsyncWebCrawler:
-        if self._http is None:
-            strategy = AsyncHTTPCrawlerStrategy(
-                browser_config=HTTPCrawlerConfig(
-                    headers={"User-Agent": self.settings.user_agent}, follow_redirects=True
-                ),
-                max_connections=8,
-            )
-            self._http = AsyncWebCrawler(crawler_strategy=strategy, config=BrowserConfig(verbose=False))
-            await self._http.start()
-        return self._http
+    def _new_browser(self, pictures: bool = False) -> Browser:
+        proxy = None
+        if not self.settings.allow_private_hosts:
+            fake_ok = self.settings.allow_fake_ip
+            proxy = PublicProxy(_resolve, lambda address: is_private_ip(address, fake_ok))
+        return Browser(self.settings.user_agent, pictures=pictures, proxy=proxy)
 
-    async def _get_browser(self) -> AsyncWebCrawler:
+    async def _get_browser(self) -> Browser:
         async with self._browser_lock:
+            if self._browser is not None and not self._browser.alive:
+                await self._browser.close()  # it crashed or somebody ended it
+                self._browser = None
             if self._browser is None:
-                cfg = BrowserConfig(
-                    headless=True,
-                    text_mode=True,
-                    light_mode=True,
-                    user_agent=self.settings.user_agent,
-                    verbose=False,
-                    extra_args=["--renderer-process-limit=2"],
-                )
-                self._browser = AsyncWebCrawler(config=cfg)
-                if not self.settings.allow_private_hosts:
-                    fake_ok = self.settings.allow_fake_ip
-
-                    async def guard(page, context=None, **kw):
-                        return await _guard_context(page, context, fake_ip_ok=fake_ok, **kw)
-
-                    self._browser.crawler_strategy.set_hook("on_page_context_created", guard)
-                self._browser.crawler_strategy.set_hook("before_return_html", _capture_clean_page)
-                await self._browser.start()
+                self._browser = await self._new_browser().start()
                 if self._reaper is None or self._reaper.done():
                     self._reaper = asyncio.create_task(self._close_when_idle())
             self._last_browser_use = time.monotonic()
@@ -1386,19 +1283,19 @@ class Reader:
     # ---- reading ----
 
     @staticmethod
-    def _to_page(res, mode: str, raw: bool, url: str | None = None,
-                 html: str | None = None, selector: str | None = None,
-                 found: list[dict] | None = None, keep_hidden: bool = False,
-                 notes: list[str] | None = None, drop_hidden: bool = False,
-                 docs: bool = False, keep: tuple[str, ...] = (), why: bool = False) -> Page:  # noqa: D401
-        md = res.markdown
-        page_url = url or res.url
-        html = html if html is not None else (res.html or "")
+    def _to_page(html: str, page_url: str, mode: str, want: Want, *, status: int | None = None,
+                 found: list[dict] | None = None, notes: list[str] | None = None, docs: bool = False) -> Page:
+        raw, selector, keep = want.raw, want.selector, want.keep
+        keep_hidden, drop_hidden = want.keep_hidden, want.drop_hidden
         base = page_url if page_url.startswith(("http://", "https://")) else ""  # links in a file stay as they are
-        raw_md = getattr(md, "raw_markdown", None) or str(md or "")
         if selector and not _selector_matches(html, selector):
-            return Page(url=page_url, ok=False, mode=mode, status=res.status_code,
+            return Page(url=page_url, ok=False, mode=mode, status=status,
                         error=f"nothing on the page matches the selector {selector!r}")
+
+        @functools.cache
+        def whole() -> str:
+            return whole_page(html, base, menus=raw)
+
         meta = page_metadata(html, page_url)
         # Several stories, a discussion or a thing for sale: the article reader would drop most of it.
         many = looks_like_forum(html, base) or bool(base and _INDEX_ADDRESS.match(base))
@@ -1407,21 +1304,19 @@ class Reader:
         story = marked_story or not many and bool(_STORY_ADDRESS.search(base))
         reading = None if raw or selector else read_page(
             html, base, hidden=keep_hidden or any(note.startswith("Kept") for note in notes or []), keep=keep, story=story)
-        if reading and not keep and len(reading.markdown) < regions.LEAST and _prose(raw_md) > 1.5 * _prose(reading.markdown):
+        if reading and not keep and len(reading.markdown) < regions.LEAST and _prose(whole()) > 1.5 * _prose(reading.markdown):
             reading = None  # a short page, or the wrong part of a long one: show all of it
+        only_frame = not (raw or selector) and reading is None
         document = bool(reading and reading.marked and (docs or reading.manual))
         if reading and (keep or document or many or not story):
             text = reading.markdown
         elif selector:
-            try:
-                text = read_part(html, selector, base)
-            except Exception:
-                text = tidy_markdown(raw_md)
-        elif raw or selector:
-            text = tidy_markdown(raw_md)
+            text = tidy_markdown(read_part(html, selector, base))
+        elif raw:
+            text = tidy_markdown(whole())
         else:
             article = extract_main(html, base)
-            text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
+            text = choose_content(article, reading.markdown if reading else "", whole,
                                   marked_story or reading is not None, long_document_share(html, article))
             if text == article.strip():
                 text = fuller_reading(text, extract_main(html, base, wide=True).strip())
@@ -1432,8 +1327,8 @@ class Reader:
             text = tidy_markdown(text)
             if reading and _article_lost(reading, text, marked_story):
                 text = reading.markdown
-        left_out = _left_out(reading, text) if why and reading else [] if why else None
-        title = ((res.metadata or {}).get("title") or "").strip()
+        left_out = _left_out(reading, text) if want.why and reading else [] if want.why else None
+        title = page_title(html)
         hidden = None
         if notes and SKIPPED in notes:
             hidden = {"notes": notes}
@@ -1471,13 +1366,11 @@ class Reader:
         links = same_site_links(html, page_url)
         page = Page(
             links=links, **meta, hidden=hidden, left_out=left_out,
-            url=page_url, ok=bool(res.success and text), markdown=text, title=title, mode=mode,
-            status=res.status_code, chars=len(text),
-            error=None if res.success and text else
-            "the page has no readable text" if res.success else
-            _short_error(Exception(res.error_message or "fetch failed")),
+            url=page_url, ok=bool(text), markdown=text, title=title, mode=mode,
+            status=status, chars=len(text), error=None if text else NO_TEXT,
         )
         page.whole_document = bool(document)
+        page.only_frame = only_frame
         if keep and reading and not reading.kept and reading.markdown and page.ok:
             page.note = "no part that was left out has one of the words given with keep; ask why=True for the list"
         return page
@@ -1565,7 +1458,6 @@ class Reader:
 
     async def _fetch_http_once(self, url: str, want: Want, timeout: int, html_only: bool = False,
                                docs: bool = False) -> Page:
-        raw = want.raw
         try:
             r, body = await self._download(url, timeout, html_only=html_only or docs)
         except _Blocked:
@@ -1595,128 +1487,48 @@ class Reader:
                 page.with_menus = converted_with_menus(r.headers, page.markdown)
             return page
         html = decode(body, _declared_charset(ctype))
-        keep_all = want.raw or bool(want.selector)
-        html, fixed, found, notes = await asyncio.to_thread(
-            _prepare_html, html, keep_all, want.keep_hidden, selector=want.selector, drop_hidden=want.drop_hidden)
-        try:
-            res = await (await self._get_http()).arun("raw:" + fixed, config=_run_config(timeout, browser=False, base_url=final,
-                                                                  want=want))
-        except Exception as e:
-            return Page(url=final, ok=False, mode="http", error=_short_error(e))
-        page = await asyncio.to_thread(self._to_page, res, "http", raw, final, html, want.selector,
-                                       found, want.keep_hidden, notes, want.drop_hidden, docs, want.keep, want.why)
-
-        page.status = r.status_code
-        if not page.ok and page.status == 200 and "minimal_text" not in (page.error or ""):
-            page.ok, page.error = bool(page.markdown), page.error if not page.markdown else None
-        if page.status == 200 and len(page.markdown) < 3000 and not keep_all:
-            page.short_kind = short_page_kind(html, page.markdown)
-            if page.short_kind == "complete" and page.markdown:
-                page.ok, page.error = True, None  # Crawl4AI calls any tiny page "blocked"
+        page = await self._read_html(html, final, "http", want, r.status_code, docs)
+        if page.status == 200 and (len(page.markdown) < 3000 or page.only_frame) and not (want.raw or want.selector):
+            page.short_kind = short_page_kind(html, page.markdown, page.only_frame)
         return page
 
+    async def _read_html(self, html: str, url: str, mode: str, want: Want, status: int | None = None, docs: bool = False) -> Page:
+        html, found, notes = await asyncio.to_thread(
+            _prepare_html, html, want.raw or bool(want.selector), want.keep_hidden, browser=mode == "browser",
+            selector=want.selector, drop_hidden=want.drop_hidden)
+        return await asyncio.to_thread(self._to_page, html, url, mode, want, status=status, found=found, notes=notes, docs=docs)
+
     async def _fetch_browser(self, url: str, want: Want, timeout: int) -> Page:
-        raw = want.raw
+        def failed(error: str, status: int | None = None, text: str = "") -> Page:
+            return Page(url=url, ok=False, mode="browser", error=error, status=status, markdown=text)
+
         async with self._browser_slots:
             self._busy += 1
             try:
-                crawler = await self._get_browser()
-                cleaned = []
-                token = _drop_snapshot.set(cleaned if want.drop_hidden else None)
-                try:
-                    res = await crawler.arun(url, config=_run_config(timeout, browser=True, want=want))
-                finally:
-                    _drop_snapshot.reset(token)
-                html, found, notes = res.html or "", [], []
-                fixed = None
-                js = getattr(res, "js_execution_result", None) or {}
-                before = next((r for r in js.get("results") or [] if isinstance(r, str)), None)
-                if res.success and html and not want.keep_hidden:
-                    # Measurements are separate from the HTML Crawl4AI used for
-                    # the article, selector, Markdown and links.
-                    results = cleaned if want.drop_hidden else js.get("results") or []
-                    snapshot = results[0] if results else None
-                    if not isinstance(snapshot, str):
-                        notes.append(SKIPPED)
-                    elif want.drop_hidden:
-                        filtered, found = await asyncio.to_thread(
-                            drop_hidden_html, snapshot, browser=True, selector=want.selector,
-                            notes=notes, remove=True, protect_content=True)
-                        if found:
-                            html = filtered
-                            fixed = await asyncio.to_thread(_fix_code_lines, html)
-                    else:
-                        _, found = await asyncio.to_thread(
-                            drop_hidden_html, snapshot, browser=True, selector=want.selector,
-                            notes=notes, remove=False)
-                if res.success and html and (fixed is not None or "<pre" in html):
-                    # As for an unchecked read, only code lines need a second
-                    # conversion unless removal explicitly changed the input.
-                    if fixed is None:
-                        fixed = await asyncio.to_thread(_fix_code_lines, html)
-                    again = await (await self._get_http()).arun(
-                        "raw:" + fixed,
-                        config=_run_config(timeout, browser=False, base_url=res.url, want=want))
-                    if again.success:
-                        res.markdown = again.markdown
-                    elif want.drop_hidden:
-                        return Page(url=url, mode="browser", ok=False,
-                                    error="could not convert filtered HTML to Markdown")
-                page = await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
-                                               want.selector, found, want.keep_hidden, notes, want.drop_hidden,
-                                               False, want.keep, want.why)
-                if before and not raw and not want.selector and _body_chars(page) < SHORT_AFTER_CLEANUP:
-                    page = await self._restore_main(res, before, page, want, timeout)
-                return page
+                browser = await self._get_browser()
+                async with browser.tab() as tab:
+                    answer = await tab.open(url, timeout)
+                    if answer.kind and "html" not in answer.kind and not answer.kind.startswith("text/"):
+                        return await self._fetch_http(url, want, timeout)  # a PDF or another file
+                    if (answer.status or 200) >= 400:
+                        words = await tab.run("document.title + '\\n\\n' + (document.body ? document.body.innerText : '')")
+                        return failed(f"HTTP {answer.status}", answer.status, str(words or "")[:20_000])
+                    if want.wait_for and not await tab.wait_for(want.wait_for, timeout):
+                        return failed(f"nothing on the page matched {want.wait_for!r} within {timeout} seconds")
+                    html = await tab.run("(() => {" + VISIBILITY_JS + "})()", timeout=60)
+                    final = await tab.run("location.href")
+                if not html:
+                    return failed(NO_TEXT, answer.status)
+                return await self._read_html(html, final or url, "browser", want, answer.status or 200)
+            except NoBrowser:
+                return failed(NO_BROWSER)
+            except PrivateAddress:
+                return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
             except Exception as e:
-                if "Executable doesn't exist" in str(e) or "playwright install" in str(e):
-                    msg = NO_BROWSER
-                else:
-                    msg = _short_error(e)
-                return Page(url=url, ok=False, mode="browser", error=msg)
+                return failed(_short_error(e))
             finally:
                 self._busy -= 1
                 self._last_browser_use = time.monotonic()
-
-    async def _restore_main(self, res, before: str, page: Page, want: Want, timeout: int) -> Page:
-        """Crawl4AI's overlay cleanup can take the article with it. When little text is left
-        and the page's main region was lost, read that region as it was before."""
-        if (res.status_code or 200) >= 400:
-            return page
-        try:
-            html = await asyncio.to_thread(lost_main, before, res.html or "")
-            if html is None:
-                return page
-            notes, found = [], []
-            if not want.keep_hidden:
-                _, found = await asyncio.to_thread(drop_hidden_html, before, browser=True, notes=notes,
-                                                   remove=want.drop_hidden, protect_content=want.drop_hidden)
-            if want.drop_hidden:
-                html, _ = await asyncio.to_thread(drop_hidden_html, html, browser=True, protect_content=True)
-            fixed = await asyncio.to_thread(_fix_code_lines, html)
-            again = await (await self._get_http()).arun(
-                "raw:" + fixed, config=_run_config(timeout, browser=False, base_url=res.url, want=want))
-            if not again.success:
-                return page
-            again.status_code = res.status_code
-            full = await asyncio.to_thread(self._to_page, again, "browser", False, res.url, html, None,
-                                           found, want.keep_hidden, notes, want.drop_hidden, False, want.keep, want.why)
-            if not full.ok or _body_chars(full) <= _body_chars(page):
-                return page
-            short = page.markdown[:_body_chars(page)]
-            extra = await asyncio.to_thread(missing_blocks, short, full.markdown, before,
-                                            [f["passage"] for f in found] if want.drop_hidden else [])
-            full.links = await asyncio.to_thread(same_site_links, before, full.url)
-            for name in page_metadata("", full.url):  # a byline can sit outside the main region
-                setattr(full, name, getattr(full, name) or getattr(page, name))
-        except Exception:
-            return page  # the first result stands
-        if extra:
-            end = _body_chars(full)
-            parts = (full.markdown[:end], extra, full.markdown[end:])
-            full.markdown = "\n\n".join(part.strip() for part in parts if part.strip())
-            full.chars = len(full.markdown)
-        return full
 
     async def read(self, url: str, mode: str = "auto", raw: bool = False,
                    max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
@@ -1834,18 +1646,14 @@ class Reader:
                 page.status = error_status(page.error)
             # Only a page that loaded but came back nearly empty (a JavaScript app)
             # is worth a browser. Errors, refusals and rate limits are not.
-            # Crawl4AI labels a near-empty page "blocked (minimal_text)"; with a 200
-            # status that is just a page whose content is drawn by JavaScript.
-            empty_shell = (not page.ok and page.status == 200
-                           and ("minimal_text" in (page.error or "")
-                                or page.error == "the page has no readable text"))
+            empty_shell = not page.ok and page.status == 200 and page.error == NO_TEXT
             thin = empty_shell or (page.ok and (
-                (page.chars < MIN_CHARS and page.short_kind != "complete")
+                ((page.chars < MIN_CHARS or page.only_frame) and page.short_kind != "complete")
                 or (page.chars < 3000 and JS_SHELL_HINTS.search(page.markdown))))
             if mode == "auto" and thin and page.mode == "http" \
                     and not looks_like_challenge(page.markdown, page.status):
                 plain, page = page, await self._fetch_browser(url, want, timeout)
-                if page.error == NO_BROWSER and plain.ok and plain.short_kind == "unsure":
+                if page.error == NO_BROWSER and plain.ok and (plain.short_kind == "unsure" or plain.only_frame and plain.chars >= MIN_CHARS):
                     # Better a short text with a note than nothing at all.
                     page = plain
                     page.note = ("this short page was read without the headless browser; if something "
@@ -1856,8 +1664,6 @@ class Reader:
         if page.status == 429:
             return Page(url=url, ok=False, mode=page.mode, status=429,
                         error="the site says too many requests; wait before trying again")
-        if not page.ok and page.mode == "browser" and "ERR_BLOCKED_BY_CLIENT" in (page.error or ""):
-            return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
         if len(page.markdown) < 3000 and DECLARE_HINTS.search(page.markdown):
             return Page(url=url, ok=False, mode=page.mode, status=page.status,
                         error="the site asks automated readers to say who they are; "
@@ -1908,8 +1714,6 @@ class Reader:
 
     async def screenshot(self, url: str, timeout: int = 30) -> tuple[bytes | None, str | None]:
         """A PNG of the whole page, rendered in the headless browser: (png, error)."""
-        import base64
-
         try:
             url = _normalise(url)
         except ValueError as e:
@@ -1922,43 +1726,28 @@ class Reader:
         await self._wait_turn(url)
         if url.lower().split("?")[0].endswith(".pdf"):
             return None, "this address is a file, not a web page; screenshots work only on pages"
-        from playwright.async_api import async_playwright
-
+        a_file = "this address is a file, not a web page; screenshots work only on pages"
         async with self._browser_slots:
+            browser = self._new_browser(pictures=True)
             try:
-                async with async_playwright() as pw:
-                    browser = await pw.chromium.launch(headless=True)
-                    try:
-                        context = await browser.new_context(
-                            viewport={"width": 1280, "height": 900},
-                            user_agent=self.settings.user_agent)
-                        if not self.settings.allow_private_hosts:
-                            await _guard_context(None, context, self.settings.allow_fake_ip)
-                        page = await context.new_page()
-                        resp = await page.goto(url, wait_until="load", timeout=timeout * 1000)
-                        if resp is None:
-                            return None, "this address is a file, not a web page; screenshots work only on pages"
-                        ctype = (resp.headers.get("content-type") or "").lower()
-                        if ctype and "html" not in ctype:
-                            return None, "this address is a file, not a web page; screenshots work only on pages"
-                        if resp.status >= 400:
-                            return None, f"the site answered HTTP {resp.status}"
-                        try:
-                            await page.wait_for_load_state("networkidle", timeout=5000)
-                        except Exception:
-                            pass
-                        text = await page.inner_text("body")
-                        if looks_like_challenge(text, resp.status):
-                            return None, "the site asked for a human check; PageLamp does not get around these"
-                        return await page.screenshot(full_page=True, type="png"), None
-                    finally:
-                        await browser.close()
-            except Exception as e:
-                if "ERR_BLOCKED_BY_CLIENT" in str(e):
-                    return None, PRIVATE_ERROR
-                if "Download is starting" in str(e):
-                    return None, "this address is a file, not a web page; screenshots work only on pages"
-                return None, _short_error(e)
+                await browser.start()
+                async with browser.tab() as tab:
+                    answer = await tab.open(url, timeout)
+                    if answer.kind and "html" not in answer.kind:
+                        return None, a_file
+                    if (answer.status or 200) >= 400:
+                        return None, f"the site answered HTTP {answer.status}"
+                    if looks_like_challenge(await tab.run("document.body.innerText") or "", answer.status):
+                        return None, "the site asked for a human check; PageLamp does not get around these"
+                    return await tab.picture(), None
+            except NoBrowser:
+                return None, NO_BROWSER
+            except PrivateAddress:
+                return None, PRIVATE_ERROR
+            except BrowserError as e:
+                return None, a_file if str(e) == "this address is a file" else _short_error(e)
+            finally:
+                await browser.close()
 
     async def read_bytes(self, data: bytes, name: str, raw: bool = False,
                          max_chars: int | None = None, start: int = 0,
@@ -1973,15 +1762,9 @@ class Reader:
         label = name if "://" in name else "file://" + name
         kind = kind_of(data, "", label)
         if kind == "html":
-            html, fixed, found, notes = await asyncio.to_thread(
-                _prepare_html, decode(data), raw, keep_hidden, drop_hidden=drop_hidden)
-            res = await (await self._get_http()).arun(
-                "raw:" + fixed, config=_run_config(30, browser=False, want=want, base_url="about:blank"))
-            page = await asyncio.to_thread(self._to_page, res, "html", raw, label, html, selector,
-                                           found, keep_hidden, notes, drop_hidden, False, want.keep, want.why)
+            html = decode(data)
+            page = await self._read_html(html, label, "html", want)
             page.links = []
-            if "about:blank" not in html:  # a link without an address
-                page.markdown = re.sub(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(about:blank(?: \"[^\"]*\")?\)", r"\1", page.markdown)
             page.ok = bool(page.markdown)
             page.error = None if page.ok else page.error if selector else "the file has no readable text"
         else:
@@ -1997,23 +1780,3 @@ class Reader:
         pages = await asyncio.gather(*(self.read(u, **kw) for u in unique))
         by_url = dict(zip(unique, pages))
         return [by_url[u] for u in urls]
-
-
-async def _guard_context(page, context=None, fake_ip_ok: bool = False, **_kw):
-    """Browser hook: abort any request (page, redirect, frame, script, fetch) to a private address.
-
-    Chromium does its own DNS lookup after this check, so a name whose answer changes
-    in between is not caught here. Hosted setups should also run without network
-    access to private ranges (a container does this).
-    """
-    if context is not None and not getattr(context, "_pagelamp_guarded", False):
-        context._pagelamp_guarded = True
-
-        async def handle(route):
-            if await request_allowed(route.request.url, fake_ip_ok):
-                await route.continue_()
-            else:
-                await route.abort("blockedbyclient")
-
-        await context.route("**/*", handle)
-    return page

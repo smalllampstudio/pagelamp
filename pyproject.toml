@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Small Lamp Studio" }]
-keywords = ["markdown", "web-scraping", "mcp", "mcp-server", "llm", "crawl4ai", "ai-agents", "html-to-markdown", "web-to-markdown", "pdf-to-markdown", "llms-txt", "firecrawl-alternative"]
+keywords = ["markdown", "web-scraping", "mcp", "mcp-server", "llm", "ai-agents", "html-to-markdown", "web-to-markdown", "pdf-to-markdown", "llms-txt", "firecrawl-alternative"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
@@ -22,13 +22,13 @@ classifiers = [
   "Topic :: Text Processing :: Markup :: Markdown",
 ]
 dependencies = [
-  "crawl4ai>=0.9.6,<0.10",
   "mcp>=2.4,<3",
   "pydantic>=2.12,<3",
   "aiohttp>=3.9",
   "httpx>=0.27,<0.30",
   "certifi",
   "lxml>=5",
+  "cssselect>=1.2",
   "trafilatura>=2.0,<3",
   "pypdf>=5",
   "mammoth>=1.6",

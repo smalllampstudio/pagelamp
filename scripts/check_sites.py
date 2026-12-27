@@ -1,6 +1,6 @@
 """Read a fixed list of real pages and check each still comes out whole.
 
-Run daily by .github/workflows/sites.yml, so a change in PageLamp, Crawl4AI or a common
+Run daily by .github/workflows/sites.yml, so a change in PageLamp, Chrome or a common
 site layout shows up before users report it. A page fails when it cannot be read, is
 shorter than its min_chars, or lacks its contains text. Usage:
     python scripts/check_sites.py [scripts/sites.json]

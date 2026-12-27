@@ -1143,6 +1143,19 @@ def _lists_pages(region) -> bool:
     return linked >= 5 and linked > .6 * len(titles)
 
 
+def read_all(doc, url: str | None = None, menus: bool = True) -> str:
+    """Everything on a parsed page as Markdown. menus=False leaves menus, footers and forms out. Changes the document."""
+    base = doc.find(".//base[@href]")
+    base = base.get("href") if base is not None else None
+    page = _Page(doc, url or "", ())
+    if not menus:
+        for el in list(page.body.iter("nav", "footer", "aside", "form")):
+            _remove(el)
+    code_tables(page.body)
+    square_tables(page.body)
+    return Writer(url, base).write(page.body)
+
+
 def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...] = (), story: bool = False) -> Reading:
     """The content of a parsed page as Markdown. Changes the document.
 

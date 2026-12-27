@@ -5,15 +5,10 @@ import argparse
 import asyncio
 import json
 import os
-import subprocess
 import sys
 
 from . import __version__
 from .core import MODES, Page, Reader, Settings, _normalise
-
-
-CREDIT = ("This product includes software developed by UncleCode (https://x.com/unclecode) "
-          "as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).")
 
 
 def _utf8_output() -> None:
@@ -341,10 +336,22 @@ async def _shot(args) -> int:
     return 0
 
 
-def _setup() -> int:
-    """Download the small headless Chromium that browser mode needs (about 100 MB, once)."""
-    print("Downloading headless Chromium for pages that need JavaScript…")
-    return subprocess.call([sys.executable, "-m", "playwright", "install", "chromium-headless-shell"])
+def _setup(always: bool = False) -> int:
+    """Make sure there is a browser for pages that need JavaScript: the Chrome on this computer, or a small one to download."""
+    from .browser import download, find_browser
+
+    found = find_browser()
+    if found and not always:
+        print(f"PageLamp uses this browser for pages that need JavaScript:\n  {found}\n"
+              "It runs without a window and with an empty profile of its own. Nothing to download.")
+        return 0
+    print("Downloading Google's headless Chrome for pages that need JavaScript (about 110 MB, once)…")
+    try:
+        print(f"Saved {download(print)}")
+    except Exception as e:
+        print(f"pagelamp: the download failed: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -352,7 +359,6 @@ def build_parser() -> argparse.ArgumentParser:
         prog="pagelamp",
         description="Read web pages as clean Markdown, locally. "
                     "Shortcut: `pagelamp URL [URL ...]` is the same as `pagelamp read URL ...`.",
-        epilog=CREDIT,
     )
     p.add_argument("--version", action="version", version=f"pagelamp {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
@@ -425,7 +431,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=_port, default=8787)
 
-    sub.add_parser("setup", help="download the headless browser (once)")
+    st = sub.add_parser("setup", help="check for a browser, and download a small one if there is none")
+    st.add_argument("--download", action="store_true", help="download it even when Chrome is installed")
 
     rp = sub.add_parser("report", parents=[common],
                         help="report a page PageLamp read badly: opens a filled-in GitHub issue")
@@ -500,4 +507,4 @@ def main(argv: list[str] | None = None) -> None:
         from .http_server import serve
         serve(args.host, args.port, _settings(args))
     elif args.command == "setup":
-        sys.exit(_setup())
+        sys.exit(_setup(args.download))

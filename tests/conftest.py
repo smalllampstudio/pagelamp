@@ -1,5 +1,4 @@
 """A tiny local website so the tests never touch the internet."""
-import shutil
 from pathlib import Path
 
 import pytest
@@ -261,10 +260,9 @@ async def site():
 
 
 def _browser_installed() -> bool:
-    cache = Path.home() / "Library/Caches/ms-playwright"
-    alt = Path.home() / ".cache/ms-playwright"
-    return any(p.exists() and any(p.glob("chromium_headless_shell-*")) for p in (cache, alt)) \
-        or shutil.which("chromium") is not None
+    from pagelamp.browser import find_browser
+
+    return find_browser() is not None
 
 
 def pytest_collection_modifyitems(config, items):

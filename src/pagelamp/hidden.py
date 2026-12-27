@@ -662,7 +662,7 @@ def _visibility(el, parent, css, measured, unknown_size, root_size, controls):
     return _Style(box, invisible, size, fg, bg, parent.protected or sr or el.tag in {"a", "button"})
 
 
-# Crawl4AI runs this before overlay removal. Annotate an inert copy so
+# The browser runs this in the loaded page. Annotate an inert copy so
 # selectors, mutation observers and article extraction see the original DOM.
 VISIBILITY_JS = r"""
 return (() => {

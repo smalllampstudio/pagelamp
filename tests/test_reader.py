@@ -4,26 +4,11 @@ import pytest
 
 import pytest
 
-from pagelamp.core import Reader, Settings, looks_like_challenge, pick_markdown, truncate
+from pagelamp.core import Reader, Settings, looks_like_challenge, truncate
 from pagelamp.mcp_server import build_server
 
 
 # ---- pure helpers ----
-
-def test_pick_markdown_prefers_pruned_text():
-    raw = "menu\n" * 50 + "body " * 200
-    fit = "body " * 200
-    assert pick_markdown(raw, fit, raw=False) == fit.strip()
-    assert pick_markdown(raw, fit, raw=True) == raw.strip()
-
-
-def test_pick_markdown_falls_back_when_extract_is_tiny():
-    raw = "x" * 50000
-    assert pick_markdown(raw, "short", raw=False) == raw
-    assert pick_markdown(raw, "", raw=False) == raw
-    # a real article inside a huge page of menus is kept, whatever the ratio
-    assert pick_markdown(raw, "y" * 400, raw=False) == "y" * 400
-
 
 def test_truncate_cuts_on_a_line_and_says_so():
     text = "\n".join(f"line {i}" for i in range(1000))
@@ -272,18 +257,6 @@ async def test_dns_failure_is_refused_when_private_blocked():
     assert await is_private_host("https://no-such-host.invalid/")
 
 
-async def test_browser_guard_rules(monkeypatch):
-    from pagelamp.core import request_allowed
-    assert not await request_allowed("http://127.0.0.1:8787/health")
-    assert not await request_allowed("http://169.254.169.254/latest/meta-data/")
-    assert not await request_allowed("http://[::ffff:127.0.0.1]/")
-    assert not await request_allowed("file:///etc/passwd")
-    assert await request_allowed("data:text/plain,hi")
-    assert await request_allowed("https://93.184.215.14/")
-    assert not await request_allowed("https://198.18.2.21/")  # proxy "fake IP" range: opt-in only
-    assert await request_allowed("https://198.18.2.21/", fake_ip_ok=True)
-
-
 async def test_bad_addresses_and_limits(site):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read("file:///etc/passwd")
@@ -446,7 +419,7 @@ def test_long_single_page_document_is_kept_whole():
     news = (f"<html><body><article><p>{'Story text. ' * 300}</p></article>"
             f"<div id='comments'>{'<p>' + 'A reader comment here. ' * 50 + '</p>' * 1}" * 40 + "</div></body></html>")
     assert not long_document_share(news, "Story text. " * 300)
-    assert choose_content("tiny", "pruned " * 10, "raw " * 100, True, long_doc=True).startswith("raw")
+    assert choose_content("tiny", "pruned " * 10, lambda: "raw " * 100, True, long_doc=True).startswith("raw")
 
 
 def test_cut_marker_inside_the_page_does_not_confuse_paging():
@@ -553,12 +526,6 @@ def test_wiki_section_headings_are_kept():
     assert "## Section 1" in md and "## Section 4" in md and "edit" not in md
 
 
-def test_anti_bot_error_is_plain():
-    from pagelamp.core import _short_error
-    msg = _short_error(Exception("Blocked by anti-bot protection: Structural: tiny page, scripts 12"))
-    assert msg.startswith("the site asked for a human check") and "Structural" not in msg
-
-
 async def test_words_in_custom_elements_stay_in_their_sentence():
     """The JavaScript standard links its terms with <emu-xref>; they used to vanish from pages
     that are not articles."""
@@ -566,6 +533,6 @@ async def test_words_in_custom_elements_stay_in_their_sentence():
                     f"or <emu-val>undefined</emu-val> when step {i} has no value to give.</li>" for i in range(30))
     menu = "".join(f"<li><a href='/{i}'>Chapter {i}</a></li>" for i in range(60))
     html = f"<html><body><div><ul>{menu}</ul></div><div><h1>Spec</h1><ol>{steps}</ol></div></body></html>"
-    from pagelamp.core import _content_filter
-    kept = " ".join("".join(_content_filter().filter_content(html)).split())
-    assert kept.count(">List</a>") == 30 and kept.count("<emu-val>undefined</emu-val>") == 30
+    async with Reader(Settings()) as r:
+        text = (await r.read_bytes(html.encode(), "spec.html")).markdown
+    assert text.count("[List](t.html#l)") == 30 and text.count("or undefined when step") == 30
