@@ -55,8 +55,8 @@ _POST = re.compile(r"post|message|comment|reply|topic|thread", re.I)
 _BACK = r"(?:prev(?:ious)?|older|newer|zurück|vorherige[rs]?|précédent|anterior)"
 _ON = r"(?:next|weiter|nächste[rs]?|suivant|siguiente|próximo|seguinte)"
 # "Previous: Pods Next: Ingress", "Next page", "← Pods"; not "Next steps", a link of the text
-_TURN = re.compile(rf"\s*(?:(?:[‹←]|«(?![^«]*»))\s*\w|{_BACK}\b.*\b{_ON}\b|(?:{_BACK}|{_ON})\s*(?:[:→»›]|(?:page|post|article|chapter|topic)\b))", re.I | re.S)
-_PRICE = re.compile(r"[$€£¥₹₽₩]\s?\d|\d\s?(?:[€₽₩]|kr\b|zł)")
+_TURN = re.compile(rf"\s*(?:(?:[‹←]|«(?![^«]*»))\s*\w|«\s*(?:\w+\s+)?{_BACK}\b[^«]*»\s*$|{_BACK}\b.*\b{_ON}\b|(?:{_BACK}|{_ON})\s*(?:[:→»›]|(?:page|post|article|chapter|topic)\b))", re.I | re.S)
+_PRICE = re.compile(r"[$€£¥₹₽₩]\s?(?!0[.,]00)\d|\d\s?(?:[€₽₩]|kr\b|zł)")
 _TITLE_TOO = ("form", "a control", "named 'feedback'")
 _PRESSED = re.compile(r"btn|button|share|social|copy|toggle|action|trigger|cta|tool", re.I)
 # Words to press that are as often the name of a function, a key or a command.
@@ -149,7 +149,8 @@ class _Page:
         self.kept: set = set()  # parts that the caller asked for by name, and all in them
         self.kept_parts: list = []
         self.code: set = set()  # code, names of functions, and all in them
-        self.front = bool(re.fullmatch(r"https?://[^/?#]+/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?){0,2}", self.url, re.I))
+        self.front = bool(re.fullmatch(r"https?://[^/?#]+/?(?:[a-z]{2}(?:[-_][a-z]{2})?(?:/|$)){0,2}(?:(?:shop|store|blog|news|home|magazine|index|help|support)(?:\.\w+)?/?)?", self.url, re.I)
+                          or re.fullmatch(r"https?://[^/?#]+/[a-z]{3,15}/?", self.url, re.I) and _lists_pages(self.body))  # or of a part of it
         self.index: set = set()  # lists of links that are the page, and all in them
         self.clean: set = set()  # covered parts that were looked through and stay
         self.open_text: dict = {}  # part -> its words that are not covered
@@ -181,6 +182,7 @@ class _Page:
                 _remove(el)
         self._measure()
         self.heading = self._main_heading()
+        self.about: set = set()  # boxes that open over the page and tell more about the thing
         self.before = set()  # what stands before the title
         self.manual = 1 < sum(1 for h in self.body.iter(*HEADINGS) for a in h.iter("a") if _classes(a) & SELF_LINKS)
         self.opened = self._opened() | self.panels
@@ -584,7 +586,7 @@ def _by_kind(page: _Page, hidden: bool = False):
             return "form"
         if tag == "nav":
             return "menu"
-        if tag == "dialog" and not _holds_a_table(el) and not _about_the_thing(page, el):
+        if tag == "dialog" and not _holds_a_table(el) and el not in page.about:
             return "pop-up"
         if role == "tabpanel" or el in page.opened:
             return None  # a reader opens it
@@ -597,7 +599,7 @@ def _by_kind(page: _Page, hidden: bool = False):
             return None
         if not hidden and (el.get("hidden") is not None or _CSS_HIDDEN.search(el.get("style") or "")):
             return None if _to_open(page, el, el.getparent() not in crowded) else "hidden"
-        if role == "dialog" and (_holds_a_table(el) or _about_the_thing(page, el)):
+        if role == "dialog" and (_holds_a_table(el) or el in page.about):
             return None
         if role in _ROLES and not (role == "complementary" and el in inside) and not (role == "banner" and el in inside):
             return _ROLES[role]
@@ -643,10 +645,13 @@ def _worth_a_click(page: _Page, el, alone: bool, size: int, names: str, up) -> b
         return False  # the name of another plan, there to keep a space
     if _holds_a_table(el) or el.get("aria-hidden") == "true" and not _unseen(el) and (el.tag == "pre" or el.find(".//pre") is not None):
         return True
-    if (_POPUP.search(names) or el.get("role") == "dialog") and _about_the_thing(page, el):
+    if el in page.about:
         return True
     if (el.get("role") or "").lower() in _ROLES or not size or _POPUP.search(names) or _BESIDE.search(names) or _MENU.search(names):
         return False
+    item = next((a for a in islice(el.iterancestors(), 4) if a.tag in ("li", "article")), None)
+    if item is not None and any(True for _ in el.iter(*HEADINGS)) and page.link_share(el) < .3 and not _open_words(item):
+        return True  # an item without any other words: a script puts them in their place
     before, after = (el.getprevious(), el.getnext()) if alone else (None, None)
     above = " ".join(before.text_content().split()) if before is not None and isinstance(before.tag, str) else ""
     below = " ".join(after.text_content().split()) if after is not None and isinstance(after.tag, str) else ""
@@ -688,13 +693,17 @@ def _unseen(el) -> bool:
 
 _ABOUT = re.compile(r"\W*(?:(?:close|schließen|fermer|cerrar|chiudi|sluiten)\b\W*)?(?:(?:product|technical|more|full|key|all) )?(?:information|details|specifications?|specs|materials?|features|description|"
                     r"what.s (?:included|in the box)|(?:results )?includes?|how (?:it|your|this|we|does|to (?!find us|contact))|ingredients|composition|care\b|fit (?:guide|&|and)|siz(?:e|ing) (?:guide|chart)|dimensions|"
-                    r"measurements|warranty|(?:shipping|delivery) (?:&|and|information|options|times|costs)|returns?(?: policy| &| and)|produkt(?:details|information)|größentabelle|material|versand|lieferung|"
+                    r"measurements|warranty|(?:shipping|delivery) (?:&|and|information|options|times|costs)|returns?(?: policy| &| and)|produkt(?:details|information)|größentabelle|material|versand(?! nach)|lieferung|"
                     r"caractéristiques|composition|livraison|guide des tailles|detalles|características|envío|guía de tallas|dettagli|materiali|spedizione)", re.I)
+
+
+_YOURS = re.compile(r"cookie|\b(?:cart|basket|bag|account|log ?in|sign ?in|warenkorb|konto|panier|compte|carrito|cuenta|carrello)\b", re.I)
 
 
 def _about_the_thing(page: _Page, el) -> bool:
     """A box that opens over a page and tells more about what the page is about: "What's included", "Materials and care"."""
-    if not 60 < page.size.get(el, 0) < 8000 or page.link_share(el) > .3 or not _ABOUT.match(" ".join(" ".join(islice(el.itertext(), 40)).split())):
+    if not 60 < page.size.get(el, 0) < 8000 or page.link_share(el) > .3 or not _ABOUT.match(words := " ".join(" ".join(islice(el.itertext(), 40)).split())) \
+            or _YOURS.search(words[:200]):
         return False
     return not any((f.get("type") or "text").lower() in _FIELDS for f in el.iter("input")) and _CONSENT.search(_names(el)) is None
 
@@ -704,7 +713,8 @@ def _holds_a_table(el) -> bool:
     for table in [*el.iter("table"), *([el] if el.find(".//div[@role='row']") is not None else [])]:
         rows = [row for row in table.iter("tr", "div") if (row.tag == "tr" or row.get("role") == "row") and len(row) > 1 and _letters(row.text_content())]
         days = [int(text) for row in rows if len(row) == 7 for cell in row for text in [cell.text_content().strip()] if re.fullmatch(r"[0-9]{1,2}", text)]
-        if len(days) > 14 and sum(b - a == 1 for a, b in zip(days, days[1:])) > .8 * len(days):
+        steps = list(zip(days, days[1:]))  # in a month the numbers run on from one week to the next
+        if len(days) > 14 and max(days) < 32 and sum(b - a == 1 for a, b in steps) > .6 * len(days) and all(b > a or b < 3 for a, b in steps):
             continue  # a calendar to pick a date from
         if len(rows) > 2:
             return not re.search(r"cookie|consent|trackers|subtotal", el.text_content(), re.I) \
@@ -765,17 +775,18 @@ def _by_name(page: _Page):
         found = _BESIDE.search(names)
         if found and next(el.iter("pre"), None) is not None:
             return None  # an example that can be shared or copied
-        if found and "pag" in found[0].lower() and page.size[el] > 400:
+        if found and "pag" in found[0].lower() and (page.size[el] > 400 or any(True for _ in el.iter("h2", "h3", "h4"))):
             return None
         up = el.getparent()
-        if found and _POPUP.search(found[0]) and (up.get("role") == "tabpanel" or up in page.opened or _holds_a_table(el) or _about_the_thing(page, el)):
+        if found and _POPUP.search(found[0]) and (up.get("role") == "tabpanel" or up in page.opened or _holds_a_table(el) or el in page.about):
             return None  # what a tab shows, on a phone in a box of its own
         if found and _POPUP.search(found[0]) and "cart" not in names.lower() and page.link_share(el) < .3 \
                 and len(_MONEY.findall(el.text_content()[:2000])) > 2:
             return None  # the prices for larger amounts
-        if found and "announce" in found[0].lower() and any(True for _ in el.iter("h1", "h2", "h3", "h4")):
+        if found and "announce" in found[0].lower() and not re.search(r"slid|swiper|ticker|marquee|bar\b", names, re.I) and any(
+                True for part in (el, up) if part is not page.body for _ in part.iter("h1", "h2", "h3", "h4")):
             return None  # the news of a course; a line across the page has no title
-        if found and page.front and re.search(r"related|recommend|popular", found[0], re.I):
+        if found and page.front and (re.search(r"related|recommend|popular", found[0], re.I) or "advert" in found[0].lower() and page.size[el] > 200):
             return None  # the front page of a site has nothing that it could be related to
         if found and "recommend" in found[0].lower() and page.size[el] < 6000 and (
                 _is_a_plan(page, el) or _no_things(el) and len(re.findall(r"[^\W\d_]{3,}", el.text_content())) > 3):
@@ -899,9 +910,12 @@ def _menus(page: _Page):
         if found and found[0].strip(" -_").lower() in ("links", "categories") and el not in page.before \
                 and alike.get(el.get("class"), 0) > .35 * page.size[page.body]:
             return None  # an index: one list for every letter
+        if found and page.front and sum(1 for h in el.iter("h2", "h3", "h4") if h.find(".//a") is not None or h.getparent().tag == "a") > 2:
+            return None  # the picks of the editors
         if found and not _tells(el):
             return f"named {found[0].strip(' -_')!r}, only links"
-        if el in page.before and links[el] > 3 and not (el in main and _has_a_title(el, seen)) and not _PRICE.search(el.text_content()[:2000]):
+        if el in page.before and links[el] > 3 and not (el in main and _has_a_title(el, seen)) \
+                and len(_PRICE.findall(el.text_content()[:2000])) * 8 < min(links[el], 100):
             return BEFORE_TITLE
         return None
 
@@ -1015,6 +1029,21 @@ def _more_outside(page: _Page, region) -> bool:
     return len(titles) > 2 and text > 1500
 
 
+def _more_of_the_front(page: _Page, region) -> list:
+    """The parts of a front page that stand beside its <main>: dates of a tour, columns. The lists at the foot have short links."""
+    found = []
+    for el in [region, *region.iterancestors()]:
+        if el is page.body:
+            break
+        for part in [*el.itersiblings("div", "section", preceding=True), *el.itersiblings("div", "section")]:
+            links = sum(1 for _ in part.iter("a")) or 1
+            titles = sum(1 for h in part.iter("h2", "h3", "h4") if page.size.get(h))
+            if page.size.get(part, 0) > 200 and titles > 3 and (page.link_share(part) < .6 or part not in page.before and (
+                    page.linked[part] / links > MENU_WORDS or titles > .4 * links)):
+                found.append(part)
+    return found
+
+
 def _region(page: _Page):
     """The one element that a page marks as its content."""
     total = page.size[page.body] or 1
@@ -1045,15 +1074,21 @@ def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...
     base = doc.find(".//base[@href]")
     base = base.get("href") if base is not None else None
     page = _Page(doc, url or "", keep)
+    for el in page.order:  # with all that is in them
+        if el not in page.about and (el.tag == "dialog" or el.get("role") == "dialog" or _POPUP.search(f"{el.tag} {_names(el)}")) and _about_the_thing(page, el):
+            page.about.update(el.iter())
     for judge in (_by_kind(page, hidden), _by_name(page), _by_title(page, story)):
         page.sweep(judge)
     if story:
         page.sweep(_after_the_story(page), share=1)
     region = page.body if any(word in "outside the main part" for word in page.keep) else _region(page)
-    page.sweep(_menus(page), region, share=.35)
-    page.sweep(_controls(page), region, share=.05)
+    parts = [region, *(_more_of_the_front(page, region) if page.front and region is not page.body else [])]
+    for part in parts:
+        page.sweep(_menus(page), part, share=.35)
+        page.sweep(_controls(page), part, share=.05)
+    page.kept_parts += parts[1:]
     if region is not page.body:
-        rest = page.size[page.body] - page.size[region]
+        rest = page.size[page.body] - sum(page.size[part] for part in parts)
         if rest:
             page.dropped.append(Dropped("outside the main part", f"not in <{region.tag}>", rest, ""))
     inside = set(region.iter())

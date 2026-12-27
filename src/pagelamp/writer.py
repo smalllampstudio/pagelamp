@@ -40,7 +40,7 @@ CONTROL = re.compile(
     r"sign up|register|previous|prev|next|loading|submit|cancel|apply|clear(?: all)?|reset|filter|sort(?: by)?|advertisement|anzeige|werbung|publicité|publicidad|pubblicità|advertentie|"
     r"in den warenkorb|merken|teilen|drucken|antworten|zitieren|ajouter au panier|partager|imprimer|répondre|añadir al carrito|"
     r"compartir|responder|aggiungi al carrello|condividi|adicionar ao carrinho|compartilhar)\W*", re.I)
-_MORE_HELP = re.compile(r"(?:was|is|did) this (?:\w+ )?(?:help\w*|useful)\W*(?:yes|no)?|need (?:more |some )?help\W*|(?:forgot|lost)\b.{0,20}password\W*|"
+_MORE_HELP = re.compile(r"(?:was|is|did) (?:you find )?this (?:\w+ )?(?:help\w*|useful)(?: to you)?\W*(?:yes|no)?|need (?:more |some )?help\W*|(?:forgot|lost)\b.{0,20}password\W*|"
                         r"have a (?:coupon|promo|discount|gift|voucher).{0,20}|(?:still )?have (?:a |any |more )?questions?\W*|not a member\b.{0,20}|new here\W*", re.I)
 _ROW_NAMES = frozenset(("td", "th", "dt"))
 _MONEY_ONLY = re.compile(r"~*(?:[$€£¥₹₽₩]|[A-Z]{3}\b)?\s?\d[\d.,' ^~]*[-–]*\s?(?:[$€£¥₹₽₩]|[A-Z]{3}\b|kr\b)?\s?\*?")

@@ -570,3 +570,48 @@ def test_things_with_a_price_above_the_title():
                     f"<a href='/r{n}'>Its reviews</a><span>${n}.00</span></div>" for n in range(12))
     text = read_page(f"<html><body><main><div class='grid'>{cards}</div><h1>All lamps</h1><p>{TOLD}</p></main></body></html>", "https://shop.test/a").markdown
     assert "Lamp number 7" in text and "$7.00" in text
+
+
+@pytest.mark.parametrize("box", [
+    "<div class='modal' role='dialog' hidden><div class='modal-content'><div class='modal-header'><h2>{}</h2></div><div class='modal-body'><p>{}</p></div></div></div>",
+    "<dialog><div class='modal__header'>{}</div><div class='modal__body'><p>{}</p></div></dialog>",
+    "<drawer-content><header class='drawer__header'>{}</header><div class='drawer__content'><p>{}</p></div></drawer-content>"])
+def test_a_box_with_a_box_for_its_text(box):
+    told = "Wool from a mill in Prato, lined with cotton. Wash it by hand and dry it flat."
+    assert told in read(box.format("Materials and care", told))
+    assert told not in read(box.format("Your account", told)) and told not in read(box.format("How we use cookies", told))
+
+
+def test_a_short_address_is_not_a_front_page():
+    more = "<div class='related'><h3>Related posts</h3>" + "".join(f"<a href='/{n}'>Story number {n}</a>" for n in range(5)) + "</div>"
+    page = f"<html><body><main><h1>Sour</h1>{P * 3}{more}</main></body></html>"
+    assert "Story number 3" not in read_page(page, "https://blog.test/sour").markdown and "Story number 3" in read_page(page, "https://blog.test/en").markdown
+
+
+@pytest.mark.parametrize("turn", ["« Previous exercise | Next exercise »", "« Article précédent / Article suivant »", "« Older Entries Newer Entries »"])
+def test_links_to_the_pages_before_and_after(turn):
+    assert "»" not in read(f"<div><a href='/b'>{turn}</a></div>")
+
+
+def test_shoe_sizes_are_no_calendar():
+    rows = "".join(f"<tr><td>{name}</td>" + "".join(f"<td>{at + n}</td>" for n in range(6)) + "</tr>" for name, at in (("US", 8), ("UK", 7), ("EU", 25), ("cm", 14)))
+    days = "".join("<tr>" + "".join(f"<td>{week * 7 + day}</td>" for day in range(1, 8)) + "</tr>" for week in range(4))
+    assert "| UK | 7 | 8 |" in read(f"<div class='modal'><table>{rows}</table></div>") and "| 8 | 9 |" not in read(f"<div class='modal'><table>{days}</table></div>")
+
+
+def test_the_top_menu_with_a_cart():
+    menu = "".join(f"<li><a href='/m{n}'>Lamps {n}</a></li>" for n in range(9)) + "<li><a href='/cart'>Cart $0.00</a></li>"
+    assert "Lamps 3" not in read_page(f"<html><body><div class='top'><ul>{menu}</ul></div><h1>Lamp</h1>{P * 4}</body></html>", "https://shop.test/lamp").markdown
+
+
+def test_a_front_page_that_goes_on_after_its_main_part():
+    dates = "".join(f"<div><h3>Town number {n}</h3><p>May {n}, doors open at seven</p><a href='/t{n}'>Tickets</a></div>" for n in range(1, 9))
+    foot = "".join(f"<div><h4>Column {n}</h4><a href='/c{n}'>About</a><a href='/d{n}'>Jobs</a><a href='/e{n}'>Press</a></div>" for n in range(5))
+    page = f"<html><body><main><h1>The band</h1>{P * 4}</main><div class='x'><h2>On tour</h2>{dates}</div><div class='y'>{foot}</div></body></html>"
+    text = read_page(page, "https://band.test/").markdown
+    assert "Town number 5" in text and "Column 3" not in text and "Town number 5" not in read_page(page, "https://band.test/band").markdown
+
+
+def test_words_that_a_script_puts_in_their_place():
+    items = "".join(f"<li><img src='/{n}.jpg'><div><span></span></div><div class='hidden' hidden><h4>Part {n}</h4><p>It keeps drinks cold for {n} hours.</p></div></li>" for n in range(3))
+    assert "drinks cold for 2 hours" in read(f"<ul>{items}</ul>")
