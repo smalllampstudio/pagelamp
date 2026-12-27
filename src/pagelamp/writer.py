@@ -339,6 +339,7 @@ class Writer:
         at = next((n for n in plain if blocks[n].startswith("#")), plain[0] if plain else None)
         if at is not None:
             marks, _, text = blocks[at].partition(" ") if blocks[at].startswith("#") else ("", "", blocks[at])
+            text = _SPACE.sub(" ", text.replace(_LINE, " ").replace("\n", " ")).strip()
             blocks[at] = f"{marks} [{text}]({address})".strip()
         return blocks
 

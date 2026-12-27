@@ -11,10 +11,10 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
-from .writer import HEADINGS, NEVER, SELF_LINKS, Writer, _READER_ONLY, _classes
+from .writer import HEADINGS, NEVER, SELF_LINKS, Writer, _MONEY, _READER_ONLY, _classes
 
 LARGE = 0.45  # a part with this share of the text is content, whatever its name
-REGION = 0.35  # share of the text a <main> or <article> must hold to stand for the page
+REGION = .35  # share of the text a <main> or <article> must hold to stand for the page
 CONSENT = "cookie notice"
 LEAST = 250  # characters; with less than this the page is read whole
 
@@ -70,6 +70,9 @@ _MORE = re.compile(
     r"gerelateerd|anderen bekeken|relaterade|関連|おすすめ|こちらもおすすめ|相关|相關|推荐|推薦|관련|похожие|читайте также|с этим товаром)", re.I)
 _PANEL = re.compile(r"tab|panel|accordion|collaps|expand|toggle|details|answer|faq|content|spec|description", re.I)
 _CSS_HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+_UNSEEN_WORDS = ".//*[contains(@class,'only') or contains(@class,'hidden') or contains(@class,'Hidden') or contains(@class,'reader')]"
+_TICK = re.compile(r"(?:^|[-_/#\s])(?:check(?:ed|mark)?|tick|yes|included|available)(?:$|[-_.\s])", re.I)
+_CROSS = re.compile(r"(?:^|[-_/#\s])(?:x-?mark|cross|times|close|no|not-?(?:included|available)|unavailable|minus|dash)(?:$|[-_.\s])", re.I)
 _FIELDS = {"text", "email", "tel", "password", "search", "url", "date", "number"}
 
 
@@ -102,6 +105,8 @@ class _Page:
         self.body = body if body is not None else doc
         self.title = _plain((doc.findtext(".//title") or ""))
         self.dropped: list[Dropped] = []
+        self._free_what_a_drawing_swallowed()
+        self._name_the_marks_in_tables()
         self._put_streamed_parts_in_place()
         self._texts_from_noscript()
         for el in list(self.body.iter()):
@@ -130,6 +135,44 @@ class _Page:
                 names.add(el.get("href")[1:])
         return {el for el in self.body.xpath(".//*[@id]") if el.get("id") in names and el.get("role") not in _ROLES
                 and el.tag not in ("nav", "dialog", "aside", "ul") and not _BESIDE.search(_names(el)) and not _MENU.search(_names(el))}
+
+    def _free_what_a_drawing_swallowed(self) -> None:
+        """A browser ends an <svg> that was not closed at the next <div>; this parser does not."""
+        for svg in list(self.body.iter("svg", "select", "button", "iframe")):
+            for at, child in enumerate(svg):
+                if child.tag in ("div", "p", "section", "main", "article", "ul", "table", *HEADINGS):
+                    if svg.tag == "button" and len(svg.text_content()) < 1000 or svg.getparent() is None:
+                        break
+                    moved = list(svg)[at:]
+                    after = svg
+                    for part in moved:
+                        after.addnext(part)
+                        after = part
+                    break
+
+    def _name_the_marks_in_tables(self) -> None:
+        """A cell with only a picture of a tick says whether a plan has a feature; give it words."""
+        for cell in self.body.iter("td"):
+            if len(cell) == 0 or len(cell.text_content()) > 200:
+                continue
+            seen = "".join(cell.xpath(".//text()[not(ancestor::svg)]"))
+            told = [t for e in cell.xpath(_UNSEEN_WORDS) for t in [e.text_content()] if _READER_ONLY.search(e.get("class") or "")]
+            if len(seen.strip()) > sum(len(t.strip()) for t in told):
+                continue
+            words = " ".join(" ".join(told).split())
+            for el in cell.iter("svg", "img", "i", "span", "input", "div") if not words else ():
+                title = el.find("title") if el.tag == "svg" else None
+                words = (el.get("aria-label") or el.get("alt") or el.get("title") or (title.text_content() if title is not None else "")).strip()
+                if words:
+                    break
+            if not words:
+                marks = " ".join(str(v) for el in cell.iter("svg", "use", "i", "span", "img") for k, v in el.items()
+                                 if k in ("class", "id", "href", "src", "data-icon", "name", "{http://www.w3.org/1999/xlink}href", "xlink:href"))
+                words = "✓" if _TICK.search(marks) else "✗" if _CROSS.search(marks) else ""
+            if words and len(words) < 80:
+                for el in list(cell):
+                    cell.remove(el)
+                cell.text = words
 
     def _put_streamed_parts_in_place(self) -> None:
         """React sends slow parts of a page at its end, as <div hidden id="S:1">, and a script
@@ -295,6 +338,8 @@ def _by_kind(page: _Page, hidden: bool = False):
             return "pop-up"
         if role == "tabpanel" or el in page.opened:
             return None  # a reader opens it
+        if not hidden and (_one_of_a_row(el) or _price_to_come(el)):
+            return None
         if not hidden and el.get("aria-hidden") == "true" and tag not in ("span", "a", "i", "b", "sup", "math", "code"):
             return "hidden"
         if tag in ("span", "a", "b", "i", "em", "strong", "code", "td", "tr", "p", "li") and el.get("hidden") is None \
@@ -321,6 +366,32 @@ def _by_kind(page: _Page, hidden: bool = False):
     return judge
 
 
+def _covered(el) -> bool:
+    return el.get("aria-hidden") == "true" or el.get("hidden") is not None or bool(_CSS_HIDDEN.search(el.get("style") or ""))
+
+
+def _one_of_a_row(el) -> bool:
+    """A slide or a tab: it is hidden while another one like it is shown. A copy of a shown one is not needed."""
+    if not _covered(el) or el.getparent() is None or el.tag not in ("li", "tr", "a", "div", "section", "article"):
+        return False
+    name = (el.get("class") or "").split()[:1]
+    others = [k for k in el.getparent() if k.tag == el.tag and k is not el and (k.get("class") or "").split()[:1] == name]
+    if not name and el.tag not in ("li", "tr") or len(others) > 200:
+        return False
+    shown = [k for k in others if not _covered(k)]
+    text = el.text_content()
+    return bool(shown) and all(k.text_content() != text for k in shown)
+
+
+def _price_to_come(el) -> bool:
+    """A price that the page covers until a script has checked it. No other price stands beside it."""
+    if page_price := el.get("aria-hidden") == "true" and _MONEY.search(el.text_content()[:120]):
+        up = el.getparent()
+        page_price = len(el.text_content()) < 120 and up is not None and len(_MONEY.findall(up.text_content())) \
+            <= len(_MONEY.findall(el.text_content()))
+    return bool(page_price)
+
+
 _PARTS = frozenset("div section ul ol form p table dl details center fieldset li article header".split())
 
 
@@ -344,6 +415,9 @@ def _by_name(page: _Page):
         found = _BESIDE.search(names)
         if found and "pag" in found[0].lower() and page.size[el] > 400:
             return None
+        if found and _POPUP.search(found[0]) and "cart" not in names.lower() and page.link_share(el) < .3 \
+                and len(_MONEY.findall(el.text_content()[:2000])) > 2:
+            return None  # the prices for larger amounts
         if found and not (_POPUP.search(found[0]) and _OPENED.search(names)):
             return f"named {found[0].strip(' -_')!r}"
         return None
@@ -368,6 +442,12 @@ def _controls(page: _Page):
     return judge
 
 
+def _tells(el) -> bool:
+    """Links that say something: "Genre: Action, Adventure", or a price."""
+    labels = [b for b in el.iter("b", "strong", "dt", "th", "span", "div") if len(b) == 0 and (b.text or "").strip().endswith(":")]
+    return len(labels) > 1 or bool(_MONEY.search(el.text_content()))
+
+
 def _menus(page: _Page):
     """Lists of short links: named as a menu, or standing before the title of the page."""
     links: dict = {}
@@ -385,7 +465,7 @@ def _menus(page: _Page):
         if page.linked[el] / links[el] > MENU_WORDS:
             return None
         found = _MENU.search(_names(el))
-        if found:
+        if found and not _tells(el):
             return f"named {found[0].strip(' -_')!r}, only links"
         if el in page.before and links[el] > 3:
             return "links before the title"
@@ -421,9 +501,22 @@ def _by_title(page: _Page):
         if page.manual and page.link_share(el) < .5:
             return None
         text = title.text_content().strip()
+        if title.tag not in HEADINGS and len(text.split()) < 2:
+            return None  # "Recommended" on a price card
         return f"titled {' '.join(text.split())[:40]!r}" if _MORE.match(text) else None
 
     return judge
+
+
+def _more_outside(page: _Page, region) -> bool:
+    """True when the page goes on after the part it marks, with titles and text of its own."""
+    if page.size[region] > .6 * page.size[page.body]:
+        return False
+    inside = set(region.iter())
+    titles = [h for h in page.body.iter(*HEADINGS[1:4]) if h not in inside and h not in page.before and page.size.get(h)]
+    text = sum(page.size[p] - page.linked[p] for p in page.body.iter("p", "li", "td", "dd") if p not in inside and p in page.size
+               and not any(up.tag in ("li", "td", "dd") for up in p.iterancestors()))
+    return len(titles) > 2 and text > 1500
 
 
 def _region(page: _Page):
@@ -432,7 +525,7 @@ def _region(page: _Page):
     for path in (".//main", ".//*[@role='main']", ".//article"):
         found = page.body.xpath(path)
         found = [el for el in found if not any(a in found for a in el.iterancestors())]
-        if len(found) == 1 and page.size[found[0]] > REGION * total and (page.heading is None or found[0] in page.above
+        if len(found) == 1 and page.size[found[0]] > REGION * total and not _more_outside(page, found[0]) and (page.heading is None or found[0] in page.above
                                                                         or page.size[found[0]] > .8 * total):
             return found[0]
     return page.body
