@@ -73,7 +73,7 @@ def run(capsys, *args):
 
 def test_a_file_does_not_tell_its_folder(tmp_path, capsys):
     path = tmp_path / "lamp.html"
-    path.write_text(PAGE.replace("Red", "<a href='red.html'>Red</a>"))
+    path.write_text(PAGE.replace("Red", "<a href='red.html'>Red</a>"), encoding="utf-8")
     code, out, err = run(capsys, "read", path, "--why")
     assert code == 0 and out.startswith("<!-- lamp.html · ") and str(tmp_path) not in out and "[Red](red.html)" in out
     assert "footer <footer>: Opening hours: 9 to 5 Imprint" in err and "--keep footer" in err

@@ -397,7 +397,7 @@ async def test_http_outline_and_section(pages):
 
 def test_command_line(tmp_path, capsys):
     path = tmp_path / "manual.html"
-    path.write_text(PAGES["/manual"])
+    path.write_text(PAGES["/manual"], encoding="utf-8")
     with pytest.raises(SystemExit) as e:
         main(["read", str(path), "--outline"])
     out = capsys.readouterr()

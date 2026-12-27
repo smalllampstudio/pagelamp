@@ -98,7 +98,7 @@ async def test_sample_cli(tmp_path):
     import sys
 
     path = tmp_path / "guide.md"
-    path.write_text(MD)
+    path.write_text(MD, encoding="utf-8")
     proc = await asyncio.create_subprocess_exec(
         sys.executable, "-m", "pagelamp", str(path), "--show-hidden", "--drop-hidden",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)

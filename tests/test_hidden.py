@@ -110,13 +110,13 @@ async def test_mcp_tells_the_assistant(site):
 
 def test_cli_header_and_json(tmp_path):
     f = tmp_path / "page.html"
-    f.write_text(HIDDEN_PAGE.replace("</article>", PARA + "</article>"))
+    f.write_text(HIDDEN_PAGE.replace("</article>", PARA + "</article>"), encoding="utf-8")
     out = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--show-hidden", "--drop-hidden"],
-                         capture_output=True, text=True, timeout=120)
+                         capture_output=True, encoding="utf-8", timeout=120)
     assert "left out 1 hidden passage" in out.stdout and "matched instruction patterns" not in out.stdout
     assert "HiddenOne" not in out.stdout and "HiddenOne" in out.stderr
     js = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--json"],
-                        capture_output=True, text=True, timeout=120)
+                        capture_output=True, encoding="utf-8", timeout=120)
     data = json.loads(js.stdout)
     assert data["hidden"]["passages"] == 1 and all(m in data["markdown"] for m in INJECTED)
 

@@ -367,7 +367,8 @@ class Writer:
         return [f"{'#' * level} {text}"] if re.search(r"\w", text) or len(text) > 1 else []
 
     def _code(self, el) -> list[str]:
-        if len(el.findall(".//a[@href]")) > 60:  # a document set in <pre>, such as a listing of files
+        whole = len(el) == 1 and el[0].tag == "code" and not (el.text or "").strip() and not (el[0].tail or "").strip()
+        if not whole and len(el.findall(".//a[@href]")) > 60:  # a document set in <pre>, such as a listing of files
             text = "".join([el.text or "", *(self._inline(k) + (k.tail or "") for k in el)]).replace(_LINE, "\n")
             return ["\n".join(line.rstrip() for line in text.strip("\n").split("\n"))]
         code = _code_text(el)

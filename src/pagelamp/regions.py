@@ -65,6 +65,7 @@ _ALSO_NAMES = re.compile(r"\W*(?:share|quote|report|like|follow|save|print|edit|
 _BLOCKY = frozenset("div p li section article header footer aside nav ul ol table tr td th dt dd dl form body main h1 h2 h3 h4 h5 h6 pre figure".split())
 MENU_WORDS = 25  # letters per link; the links of a menu are shorter than titles
 _NOTE = re.compile(r"note|tip|callout|admonition|warning|caution|danger|important|hint|info|aside", re.I)
+_CELLS = ("cell", "gridcell", "rowheader", "columnheader")
 _ROLES = {"navigation": "menu", "dialog": "pop-up", "alertdialog": "pop-up", "banner": "page header",
           "contentinfo": "footer", "search": "search", "complementary": "beside the content", "menu": "menu",
           "menubar": "menu", "toolbar": "menu"}
@@ -157,6 +158,7 @@ class _Page:
         self.items: dict = {}  # item of a list -> it has words that are not covered
         self._open_templates()
         self._free_what_a_drawing_swallowed()
+        self._one_width()
         self._tables_of_boxes()
         self._name_the_marks_in_tables()
         self._put_streamed_parts_in_place()
@@ -302,8 +304,29 @@ class _Page:
             self.panels.add(panel)
             _remove(tab)
 
+    def _one_width(self) -> None:
+        """Framer prints a part once for every width of the screen; keep the width that shows most."""
+        for up in dict.fromkeys(el.getparent() for el in self.body.xpath(".//*[contains(@class, 'ssr-variant')]")):
+            shut = {el: {name for name in _classes(el) if name.startswith("hidden-")} for el in up if isinstance(el.tag, str) and "ssr-variant" in _classes(el)}
+            widths = dict.fromkeys(name for el, names in shut.items() for name in sorted(names))
+            if widths:
+                shown = max(widths, key=lambda width: sum(len(el.text_content()) for el, names in shut.items() if width not in names))
+                told = {_plain(text) for el, names in shut.items() if shown not in names for text in el.itertext()}
+                for el in [el for el, names in shut.items() if shown in names]:
+                    _drop_what_is_told(el, told)
+
     def _tables_of_boxes(self) -> None:
         """A table made of <div role="row">, as price lists often are."""
+        titles: dict = {}  # number of cells -> the names of the columns, which can stand in a part of their own
+        for row in self.body.xpath(".//div[@role='row']"):
+            cells = [el for el in row.iter("div", "span") if (el.get("role") or "") in _CELLS]
+            if len(cells) > 1 and any(cell.getparent() is not row for cell in cells) and not any(set(cell.iterancestors()) & set(cells) for cell in cells) \
+                    and sum(_letters(cell.text_content()) for cell in cells) == _letters(row.text_content()):
+                row[:] = cells
+                row.text = None
+        for row in self.body.xpath(".//div[@role='row']"):
+            if len(row) > 1 and all(cell.get("role") == "columnheader" for cell in row):
+                titles[len(row)] = [" ".join(cell.text_content().split()) for cell in row]
         for box in list(self.body.iter("div", "section")):
             run: list = []
             for row in [*box, None]:
@@ -313,6 +336,12 @@ class _Page:
                 if len(run) > 2 and all(cell.tag in ("div", "span") for r in run for cell in r):
                     table = box.makeelement("table")
                     run[0].addprevious(table)
+                    if run[0][0].get("role") == "rowheader" and titles.get(len(run[0])):
+                        head = table.makeelement("tr")
+                        for name in titles[len(run[0])]:
+                            head.append(head.makeelement("th"))
+                            head[-1].text = name
+                        table.append(head)
                     for r in run:
                         r.tag = "tr"
                         r.attrib.pop("class", None)
@@ -602,6 +631,8 @@ def _by_kind(page: _Page, hidden: bool = False):
             return None if _to_open(page, el, el.getparent() not in crowded) else "hidden"
         if role == "dialog" and (_holds_a_table(el) or el in page.about):
             return None
+        if role == "contentinfo" and tag != "footer" and page.link_share(el) < .5 and page.body.xpath("count(.//*[@role='contentinfo'])") > 2:
+            return None  # said of every part of a page
         if role in _ROLES and not (role == "complementary" and el in inside) and not (role == "banner" and el in inside):
             return _ROLES[role]
         if tag == "footer" and not any(a.tag == "blockquote" for a in el.iterancestors()):
@@ -671,9 +702,17 @@ def _worth_a_click(page: _Page, el, alone: bool, size: int, names: str, up) -> b
         opener = before.tag in (*HEADINGS, "summary") or before.get("aria-expanded") or before.get("aria-controls") \
             or len(above) < 200 and _OPENER.search(_names(before)) \
             or len(above) < 60 and (_UNFOLD.match(above) or el.get("id") and el.get("id") in (before.get("onclick") or ""))
+    if not opener and alone:
+        opener = any(_a_button_opens(part) for part in (before, up.getprevious()))
     if below and not opener and size > 30 and len(below) < 40:
         opener = _UNFOLD.match(below) or after.tag == "button" and not _CONTROL.fullmatch(below)
     return bool(opener) and (asked or page.link_share(el) < .5 or bool(_UNFOLD.match(above) or _UNFOLD.match(below)))
+
+
+def _a_button_opens(part) -> bool:
+    """A line with a button to unfold what comes below: the name of a field, whose parts follow."""
+    return part is not None and part.tag in ("div", "p", "span", *HEADINGS) and len(part.text_content()) < 300 \
+        and sum(b.get("aria-expanded") == "false" for b in part.iter("button")) == 1
 
 
 def _open_words(whole) -> str:
@@ -729,11 +768,12 @@ def _holds_a_table(el) -> bool:
 
 def _one_of_a_row(el) -> bool:
     """A slide or a tab: it is hidden while another one like it is shown. A copy of a shown one is not needed."""
-    if not _covered(el) or el.getparent() is None or el.tag not in ("li", "tr", "a", "div", "section", "article"):
+    if not _covered(el) or el.getparent() is None or el.tag not in ("li", "tr", "a", "div", "section", "article") \
+            and not (el.tag == "button" and _MONEY.search(el.text_content())):
         return False
     name = (el.get("class") or "").split()[:1]
     others = [k for k in el.getparent() if k.tag == el.tag and k is not el and (k.get("class") or "").split()[:1] == name]
-    if not name and el.tag not in ("li", "tr") or len(others) > 200:
+    if not name and el.tag not in ("li", "tr") and next(el.iter("pre"), None) is None or len(others) > 200:
         return False
     shown = [k for k in others if not _covered(k)]
     text = el.text_content()
@@ -747,6 +787,22 @@ def _price_to_come(el) -> bool:
         page_price = len(el.text_content()) < 120 and up is not None and len(_MONEY.findall(up.text_content())) \
             <= len(_MONEY.findall(el.text_content()))
     return bool(page_price)
+
+
+def _drop_what_is_told(el, told: set) -> None:
+    """Leave of a copy only the sentences that the other one has not."""
+    if not any(len(text) > 15 and text not in told for text in map(_plain, el.itertext())):
+        _remove(el)
+    elif el.tag in ("div", "section", "ul", "ol", "nav") and not _letters(el.text):
+        for child in list(el):
+            if isinstance(child.tag, str):
+                _drop_what_is_told(child, told)
+
+
+def _announced(el) -> bool:
+    """A list with a sentence above it that leads to it: "All parts of this series:"."""
+    before = el.getprevious()
+    return before is not None and before.tag == "p" and len(before.text_content()) > 25 and before.text_content().strip().endswith((":", "："))
 
 
 def _between_paragraphs(el) -> bool:
@@ -794,7 +850,7 @@ def _by_name(page: _Page):
         if found and page.front and (re.search(r"related|recommend|popular|sell", found[0], re.I) or "advert" in found[0].lower() and page.size[el] > 200):
             return None  # the front page of a site has nothing that it could be related to
         if found and re.match(r"[-_\s]*(?:advert|ads?\b|ad[-_])", found[0], re.I) and page.size[el] > 1000 and (
-                page.link_share(el) < .3 or sum(1 for _ in el.iter("h1", "h2", "h3")) > 5):
+                page.link_share(el) < .3 or sum(1 for _ in el.iter("h1", "h2", "h3", "h4")) > 5 or page.size[el] > page.size[page.body] / 2):
             return None  # an essay, or the whole page, in a box with that name
         if found and "recommend" in found[0].lower() and page.size[el] < 6000 and (
                 _is_a_plan(page, el) or _no_things(el) and len(re.findall(r"[^\W\d_]{3,}", el.text_content())) > 3):
@@ -910,7 +966,8 @@ def _menus(page: _Page):
             return "links to the pages before and after"
         if el.tag not in _PARTS or el.tag == "article" or links[el] < 3 or page.link_share(el) < .6:
             return None
-        if el in own and links[el] > 7 and page.link_share(el) > .9 and page.linked[el] / links[el] <= MENU_WORDS:
+        if el in own and links[el] > 7 and page.link_share(el) > .9 and page.linked[el] / links[el] <= MENU_WORDS \
+                and not _announced(el):
             return OWN_MENU
         if page.linked[el] / links[el] > MENU_WORDS:
             return None

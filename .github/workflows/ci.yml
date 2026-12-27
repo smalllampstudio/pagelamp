@@ -30,6 +30,8 @@ jobs:
           # The weekly run and runs started by hand use the oldest supported Python instead.
           - os: macos-latest
             python: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '3.11' || '3.13' }}
+          - os: windows-latest
+            python: "3.12"
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7

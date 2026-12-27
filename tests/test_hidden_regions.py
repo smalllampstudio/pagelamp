@@ -166,9 +166,9 @@ def test_cli_title_and_opt_out(tmp_path):
 
     page = tmp_path / "title.html"
     page.write_text("<html><head><title>Start\U000e0061End</title></head>"
-                    "<body><p>Daylight hours and local opening times for the new shop.</p></body></html>")
+                    "<body><p>Daylight hours and local opening times for the new shop.</p></body></html>", encoding="utf-8")
     command = [sys.executable, "-m", "pagelamp", str(page)]
-    clean = subprocess.run(command, capture_output=True, text=True, check=True, timeout=60)
-    original = subprocess.run(command + ["--keep-hidden"], capture_output=True, text=True, check=True, timeout=60)
+    clean = subprocess.run(command, capture_output=True, encoding="utf-8", check=True, timeout=60)
+    original = subprocess.run(command + ["--keep-hidden"], capture_output=True, encoding="utf-8", check=True, timeout=60)
     assert "# StartEnd" in clean.stdout and "\U000e0061" not in clean.stdout
     assert "# Start\U000e0061End" in original.stdout

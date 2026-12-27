@@ -674,3 +674,56 @@ def test_headlines_with_the_name_of_the_section():
     stories = "".join(f"<li><a href='/economia'>Economia</a><a href='/s{n}'>A long headline for the story number {n} of the day, with what came of it</a></li>" for n in range(10))
     text = read_page(f"<html><body><main><h1>Economia</h1><p>{TOLD}</p><ul class='x'>{stories}</ul></main></body></html>", "https://paper.test/economia").markdown
     assert "story number 7" in text
+
+
+def test_a_price_table_of_boxes_in_boxes():
+    def row(name, *cells):
+        inner = "".join(f"<div role='cell'>{c}</div>" for c in cells)
+        return f"<div role='row'><div class='flex'><div role='rowheader'><p>{name}</p></div><div class='grid'>{inner}</div></div></div>"
+    yes, no = "<span class='sr-only'>Included</span>", "<span class='sr-only'>Not included</span>"
+    head = "<div role='row'>" + "".join(f"<div role='columnheader'>{n}</div>" for n in ("Feature", "Free", "Plus")) + "</div>"
+    page = f"<main><h1>Prices</h1><p>{TOLD}</p><div>{head}</div><div>{row('Charts', yes, yes)}{row('Alerts', no, yes)}{row('Support', no, '<p>By mail</p>')}</div></main>"
+    text = read_page(f"<html><body>{page}</body></html>", "https://plans.test/pricing").markdown
+    assert "| Feature | Free | Plus |" in text and "| Alerts | Not included | Included |" in text and "| Support | Not included | By mail |" in text
+
+
+def test_the_parts_of_a_series():
+    parts = "".join(f"<li><a href='/post/part-{n}'>Chapter {n}: Forms</a></li>" for n in range(12))
+    page = f"<html><body><article><h1>Part 1</h1><p>{TOLD * 4}</p><p>Here is the complete list of articles in this series:</p><ul>{parts}</ul><p>{TOLD * 4}</p></article></body></html>"
+    assert "Chapter 7: Forms" in read_page(page, "https://blog.test/post/part-1").markdown
+
+
+def test_a_tab_without_a_name():
+    page = f"<h1>Start</h1><p>{TOLD * 4}</p><div class='select'><div><p>In a notebook:</p><pre>login()</pre></div> <div hidden=''><p>In a shell:</p><pre>hf auth login</pre></div></div>"
+    assert "hf auth login" in read(page)
+
+
+def test_a_part_printed_for_every_width():
+    parts = "".join(f"<div class='ssr-variant {' '.join('hidden-' + w for w in 'abc' if w != own)}'><p>Ten thousand events a month are free.</p></div>" for own in "abc")
+    phone = "<div class='ssr-variant hidden-a hidden-b'><p>Ten thousand events are free</p></div>"
+    text = read(f"<h1>Prices</h1><p>{TOLD * 4}</p><div>{parts}{phone}</div><div><div class='ssr-variant hidden-a'><p>Once for b and c.</p></div></div>")
+    assert text.count("events a month are free") == 1 and "Once for b and c." in text
+
+
+def test_larger_plans_behind_a_button():
+    plans = "".join(f"<button role='radio' class='price{' selected' if not n else ''}' {'hidden' if n > 2 else ''}><span>${n * 10 + 15}/month</span> <span>Up to {n + 1}00,000 views</span></button>" for n in range(6))
+    text = read(f"<h1>Pricing</h1><p>{TOLD * 4}</p><div role='radiogroup'>{plans}</div>")
+    assert "$15/month" in text and "$65/month" in text
+
+
+def test_the_fields_of_an_object():
+    fields = "".join(f"<li><div><div>field_{n} integer</div><p>What the field number {n} is for.</p></div></li>" for n in range(4))
+    page = f"<h1>Get album</h1><p>{TOLD * 4}</p><ul><li><div><button aria-expanded='false'></button>tracks object</div><div><div style='display:none'><ul>{fields}</ul></div></div></li></ul>"
+    assert "field_3" in read(page)
+
+
+def test_every_section_says_it_is_a_footer():
+    parts = "".join(f"<section role='contentinfo'><h2>Part {n}</h2><p>{TOLD}</p></section>" for n in range(4))
+    text = read(f"<h1>Pants</h1>{parts}<div role='contentinfo'>{'<a href=/x>Imprint</a> ' * 6}</div>")
+    assert "## Part 2" in text and "Imprint" not in text
+
+
+def test_code_in_which_every_name_is_a_link():
+    lines = "".join(f"    fn <a href='#m{n}'>method_{n}</a>(&amp;self) -&gt; <a href='/usize'>usize</a>;\n" for n in range(40))
+    text = read(f"<h1>Trait Iterator</h1><pre class='rust'><code>pub trait Iterator {{\n{lines}}}</code></pre>")
+    assert "```" in text and "\n    fn method_7(&self) -> usize;\n" in text
