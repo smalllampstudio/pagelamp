@@ -1,6 +1,7 @@
 """MCP server: lets Claude, Cursor and other MCP clients read web pages through PageLamp."""
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -85,6 +86,10 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         outline: Annotated[bool, Field(description="Return the page's headings, numbered and with the "
                                        "length of each section in characters, instead of its text.")] = False,
         section: Section = "",
+        left_out: Annotated[bool, Field(description="List at the end which parts of the page are not in the "
+                                        "text, with the reason. Use it when something you expected is missing.")] = False,
+        keep: Annotated[str, Field(description="Keep the parts that left_out lists with this word, e.g. "
+                                   '"footer" or "related". Separate several words with commas.')] = "",
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
@@ -121,7 +126,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
                                      start=max(0, int(start_index or 0)), selector=selector or None,
                                      links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden,
-                                     section=section.strip() or None, outline=outline)
+                                     section=section.strip() or None, outline=outline,
+                                     why=left_out, keep=keep.split(","))
         except ValueError as e:
             return f"Error: {e}"
         return _format(page, include_links and not outline and not page.section)
@@ -224,6 +230,17 @@ def _sections_reply(page) -> str:
     return reply + f"Its sections (length in characters):\n\n{listed}"
 
 
+def _left_out(parts: list[dict]) -> str:
+    """The parts of a page that are not in its text. The quotes are words of the page."""
+    if not parts:
+        return "Left out of the text: nothing."
+    lines = [f"- {p['reason']}, {p['chars']} characters" + (f": {json.dumps(p['text'], ensure_ascii=False)}" if p["text"] else "")
+             for p in parts[:20]]
+    more = f"\n- {len(parts) - 20} smaller parts" if len(parts) > 20 else ""
+    return ("Left out of the text (call read_page with keep set to a word of a line to get that part):\n"
+            + "\n".join(lines) + more)
+
+
 def _format(page, include_links: bool = False) -> str:
     if not page.ok and page.sections is not None and not page.start:
         return _sections_reply(page)
@@ -239,7 +256,7 @@ def _format(page, include_links: bool = False) -> str:
         if value and (label == "Title" or not part):
             head += f"{label}: {value}\n"
     if page.note:
-        head += f"Note: {page.note}\n"
+        head += f"Note: {page.note.replace('ask why=True', 'set left_out=true')}\n"
     h = page.hidden or {}
     if h.get("passages") or h.get("invisible_chars") or h.get("notes"):
         note = []
@@ -298,6 +315,8 @@ def _format(page, include_links: bool = False) -> str:
     if page.next_start is not None and body.endswith(tail):
         again = " and the same section" if page.section else ""
         body = body[:-len(tail)] + f"Continue with start_index={page.next_start}{again}]"
+    if page.left_out is not None:
+        body += "\n\n" + _left_out(page.left_out)
     if include_links and page.links:
         body += "\n\nLinks on this site:\n" + "\n".join(f"- {u}" for u in page.links[:200])
     return head + "\n" + body

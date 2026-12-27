@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
+from .tables import square_tables
 from .writer import HEADINGS, NEVER, SELF_LINKS, Writer, _MONEY, _READER_ONLY, _classes
 
 LARGE = 0.45  # a part with this share of the text is content, whatever its name
@@ -51,6 +52,10 @@ _CONTROL = re.compile(
     r"sign up|register|previous|prev|next|loading|submit|cancel|apply|clear(?: all)?|reset|filter|sort(?: by)?|advertisement|"
     r"in den warenkorb|merken|teilen|drucken|antworten|zitieren|ajouter au panier|partager|imprimer|répondre|añadir al carrito|"
     r"compartir|responder|aggiungi al carrello|condividi|adicionar ao carrinho|compartilhar)\W*", re.I)
+_BACK = r"(?:prev(?:ious)?|older|newer|zurück|vorherige[rs]?|précédent|anterior)"
+_ON = r"(?:next|weiter|nächste[rs]?|suivant|siguiente|próximo|seguinte)"
+# "Previous: Pods Next: Ingress", "Next page", "← Pods"; not "Next steps", a link of the text
+_TURN = re.compile(rf"\s*(?:[«‹←]\s*\w|{_BACK}\b.*\b{_ON}\b|(?:{_BACK}|{_ON})\s*(?:[:→»›]|(?:page|post|article|chapter|topic)\b))", re.I | re.S)
 _TITLE_TOO = ("form", "a control", "named 'feedback'")
 MENU_WORDS = 25  # letters per link; the links of a menu are shorter than titles
 _NOTE = re.compile(r"note|tip|callout|admonition|warning|caution|danger|important|hint|info|aside", re.I)
@@ -94,21 +99,32 @@ class Reading:
     manual: bool = False  # its titles link to themselves, as in the manual of a program
     listing: bool = False  # most titles lead to other pages: a blog's front page, a shop's category
     marked: bool = False  # the page says which part is its content
+    kept: int = 0  # parts that are only here because the caller asked for them
 
 
 class _Page:
     """The body of a page with the size of every part."""
 
-    def __init__(self, doc, url: str = ""):
+    def __init__(self, doc, url: str = "", keep: tuple[str, ...] = ()):
         self.url = url.split("#")[0].rstrip("/")
         body = doc.find(".//body")
         self.body = body if body is not None else doc
         self.title = _plain((doc.findtext(".//title") or ""))
         self.dropped: list[Dropped] = []
+        self.keep = [word.lower() for word in keep]
+        self.kept: set = set()  # parts that the caller asked for by name, and all in them
+        self.kept_parts: list = []
         self._free_what_a_drawing_swallowed()
         self._name_the_marks_in_tables()
         self._put_streamed_parts_in_place()
         self._texts_from_noscript()
+        self.panels: set = set()  # what a tab shows
+        self._name_the_panels()
+        self._texts_of_drawings()
+        for box in self.body.xpath(".//div[contains(@class, 'language-')][pre or div/pre]"):  # "sh" above the code
+            for el in list(box):
+                if el.tag in ("span", "div") and len(el) == 0 and f"language-{(el.text or '').strip().lower()}" in _classes(box):
+                    _remove(el)
         for el in list(self.body.iter()):
             if el is not self.body and (not isinstance(el.tag, str) or el.tag in NEVER and el.tag not in ("select", "textarea")):
                 _remove(el)
@@ -116,7 +132,7 @@ class _Page:
         self.heading = self._main_heading()
         self.before = set()  # what stands before the title
         self.manual = 1 < sum(1 for h in self.body.iter(*HEADINGS) for a in h.iter("a") if _classes(a) & SELF_LINKS)
-        self.opened = self._opened()
+        self.opened = self._opened() | self.panels
         self.above = set(self.heading.iterancestors()) | {self.heading} if self.heading is not None else set()
         if self.heading is not None:
             for el in self.order:
@@ -149,6 +165,62 @@ class _Page:
                         after.addnext(part)
                         after = part
                     break
+
+    def _texts_of_drawings(self) -> None:
+        """The sentences in a chart. Its numbers and the labels of its axes say nothing without the drawing."""
+        for svg in list(self.body.iter("svg")):
+            texts = [" ".join(t.text_content().split()) for t in svg.iter("text")]
+            texts = [t for t in dict.fromkeys(texts) if len(re.findall(r"[^\W\d_]{2,}", t)) > 2]
+            if texts and svg.getparent() is not None and svg.getparent().tag not in ("a", "button"):
+                for t in reversed(texts):
+                    p = svg.makeelement("p")
+                    p.text = t
+                    svg.addnext(p)
+
+    def _name_the_panels(self) -> None:
+        """Put the label of a tab above the text it opens, in place of a row of labels above all of them."""
+        pairs = []
+        tabs = self.body.xpath(".//*[@role='tab']")
+        if tabs:
+            by_id = {el.get("id"): el for el in self.body.xpath(".//*[@id]")}
+            labelled = {el.get("aria-labelledby"): el for el in self.body.xpath(".//*[@role='tabpanel'][@aria-labelledby]")}
+            for tab in tabs:
+                href = tab.get("href") or ""
+                panel = by_id.get(tab.get("aria-controls")) if tab.get("aria-controls") else None
+                if panel is None and href.startswith("#") and len(href) > 1:
+                    panel = by_id.get(href[1:])
+                if panel is None and tab.get("id"):
+                    panel = labelled.get(tab.get("id"))
+                pairs.append((tab, panel))
+            if all(panel is None for _, panel in pairs):
+                pairs = []
+                for row in self.body.xpath(".//*[@role='tablist']")[:200]:
+                    own = row.xpath(".//*[@role='tab']")
+                    if row.getparent() is not None:
+                        panels = row.getparent().xpath(".//*[@role='tabpanel']")
+                        if len(panels) == len(own):
+                            pairs.extend(zip(own, panels))
+        for row in {label.getparent() for label in self.body.iter("label")}:
+            labels = [el for el in row if el.tag != "input"]
+            blocks = row.getnext()
+            if len(labels) > 1 and all(el.tag == "label" for el in labels) and blocks is not None and len(blocks) == len(labels):
+                pairs.extend(zip(labels, blocks))
+        for tab, panel in pairs:
+            label = " ".join(" ".join(tab.itertext("*")).split())
+            if panel is None or not label or len(label) > 80 or not isinstance(panel.tag, str) or panel.tag not in _PARTS \
+                    or not _letters(panel.text_content()) or any(up is panel for up in tab.iterancestors()):
+                continue
+            first = next((el for el in panel.iter() if isinstance(el.tag, str) and (el.text or "").strip()), panel)
+            coded = any(up.tag in ("pre", "code") for up in [first, *first.iterancestors()])
+            if coded or " ".join(first.text_content().split()).lower() != label.lower():
+                name = panel.makeelement("p")
+                strong = name.makeelement("strong")
+                strong.text = label
+                name.append(strong)
+                name.tail, panel.text = panel.text, None
+                panel.insert(0, name)
+            self.panels.add(panel)
+            _remove(tab)
 
     def _name_the_marks_in_tables(self) -> None:
         """A cell with only a picture of a tick says whether a plan has a feature; give it words."""
@@ -248,8 +320,7 @@ class _Page:
     def drop(self, el, reason: str) -> None:
         size = self.size[el]
         if size:
-            names = "".join(f' {k}="{" ".join(el.get(k).split())[:60]}"' for k in ("id", "class", "role") if (el.get(k) or "").strip())
-            self.dropped.append(Dropped(reason, f"<{el.tag}{names}>", size, " ".join(el.text_content().split())[:80]))
+            self.dropped.append(Dropped(reason, _tag_of(el), size, " ".join(" ".join(el.itertext("*")).split())[:80]))
             linked = self.linked[el]
             for up in el.iterancestors():
                 if up not in self.size:
@@ -257,6 +328,9 @@ class _Page:
                 self.size[up] -= size
                 self.linked[up] -= linked
         _remove(el)
+
+    def wanted(self, reason: str, el) -> bool:
+        return bool(self.keep) and reason != "hidden" and any(word in f"{reason} {_tag_of(el)}".lower() for word in self.keep)
 
     def sweep(self, judge, within=None, share: float = LARGE) -> None:
         """Ask for every part, from the outside in, and leave out the ones with a reason."""
@@ -269,9 +343,16 @@ class _Page:
             if up is None or up in gone:
                 gone.add(el)
                 continue
+            if up in self.kept:
+                self.kept.add(el)
+                continue
             if el in self.above or not isinstance(el.tag, str):
                 continue
             reason = judge(el)
+            if reason and self.wanted(reason, el):
+                self.kept.add(el)
+                self.kept_parts.append(el)
+                continue
             if reason and (self.size[el] <= share * self.size[whole] or reason == CONSENT):
                 gone.add(el)
                 above, below = el.getprevious(), el.getnext()
@@ -283,6 +364,11 @@ class _Page:
                     gone.add(above)
                     self.drop(above, reason)
         self.order = [el for el in self.body.iter()]
+
+
+def _tag_of(el) -> str:
+    names = "".join(f' {k}="{" ".join(el.get(k).split())[:60]}"' for k in ("id", "class", "role") if (el.get(k) or "").strip())
+    return f"<{el.tag}{names}>"
 
 
 def _joined(url: str, href: str) -> str:
@@ -325,6 +411,7 @@ def _by_kind(page: _Page, hidden: bool = False):
         inside.update(el.iter())
     for el in page.body.xpath(".//*[@role='main']"):
         inside.update(el.iter())
+    crowded = {el for el in page.body.iter() if len(el) > 400}  # each part in it would look at all others
     first = next(page.body.iter("header"), None)
     last = next(reversed([el for el in page.body.iter("footer") if page.size[el]]), None)
 
@@ -338,7 +425,7 @@ def _by_kind(page: _Page, hidden: bool = False):
             return "pop-up"
         if role == "tabpanel" or el in page.opened:
             return None  # a reader opens it
-        if not hidden and (_one_of_a_row(el) or _price_to_come(el)):
+        if not hidden and el.getparent() not in crowded and (_one_of_a_row(el) or _price_to_come(el)):
             return None
         if not hidden and el.get("aria-hidden") == "true" and tag not in ("span", "a", "i", "b", "sup", "math", "code"):
             return "hidden"
@@ -458,6 +545,9 @@ def _menus(page: _Page):
                 and _joined(page.url, el.get("href")) == page.url:
             own.update((el, el.getparent()))
     def judge(el) -> str | None:
+        if 0 < links[el] < 4 and el.tag in _PARTS and page.size[el] < 200 and page.link_share(el) > .95 \
+                and _TURN.match(el.text_content()):
+            return "links to the pages before and after"
         if el.tag not in _PARTS or el.tag == "article" or links[el] < 3 or page.link_share(el) < .6:
             return None
         if el in own and links[el] > 7 and page.link_share(el) > .9:
@@ -538,26 +628,30 @@ def _lists_pages(region) -> bool:
     return linked >= 5 and linked > .6 * len(titles)
 
 
-def read(doc, url: str | None = None, hidden: bool = False) -> Reading:
+def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...] = ()) -> Reading:
     """The content of a parsed page as Markdown. Changes the document.
 
-    hidden=True keeps the parts that the page itself does not show."""
+    hidden=True keeps the parts that the page itself does not show. keep=("footer",) keeps the
+    parts that would be left out with that word in the reason or in the tag, see Reading.dropped."""
     base = doc.find(".//base[@href]")
     base = base.get("href") if base is not None else None
-    page = _Page(doc, url or "")
+    page = _Page(doc, url or "", keep)
     for judge in (_by_kind(page, hidden), _by_name(page), _by_title(page)):
         page.sweep(judge)
-    region = _region(page)
+    region = page.body if any(word in "outside the main part" for word in page.keep) else _region(page)
     page.sweep(_menus(page), region, share=.35)
     page.sweep(_controls(page), region, share=.05)
     if region is not page.body:
         rest = page.size[page.body] - page.size[region]
         if rest:
-            page.dropped.append(Dropped("outside the main part", f"<{region.tag}>", rest, ""))
-    from .core import square_tables  # it has the rules for merged cells
-
-    square_tables(region)
+            page.dropped.append(Dropped("outside the main part", f"not in <{region.tag}>", rest, ""))
+    inside = set(region.iter())
+    beside = [el for el in page.kept_parts if el not in inside]
+    for part in (region, *beside):
+        square_tables(part)
     text = Writer(url, base).write(region)
     if region is not page.body and page.heading is not None and page.heading not in set(region.iter()):
         text = f"# {' '.join(page.heading.text_content().split())}\n\n{text}"
-    return Reading(text, page.dropped, page.manual, _lists_pages(region), region is not page.body and page.heading is not None)
+    text = "\n\n".join(filter(None, [text, *(Writer(url, base).write(el) for el in beside)]))
+    return Reading(text, page.dropped, page.manual, _lists_pages(region), region is not page.body and page.heading is not None,
+                   len(page.kept_parts))

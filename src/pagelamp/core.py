@@ -39,6 +39,7 @@ from crawl4ai import (  # noqa: E402
     CrawlerRunConfig,
     DefaultMarkdownGenerator,
     HTTPCrawlerConfig,
+    NoTableExtraction,
     PruningContentFilterLXML,
 )
 from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy  # noqa: E402
@@ -52,6 +53,7 @@ from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
 from .rescue import lost_main, missing_blocks  # noqa: E402
+from .tables import square_tables  # noqa: E402
 
 logging.getLogger("crawl4ai").setLevel(logging.ERROR)
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -116,12 +118,14 @@ class Page:
     section: str = ""  # the heading this text is under, with its parents, when one was asked for
     sections: list[dict] | None = None  # the page's headings, when an outline was asked for
 
+    left_out: list[dict] | None = None  # the parts of the page that are not in the text, when asked for
+
     # Set while reading a page with little text, see short_page_kind(). Not part of the result.
     short_kind = "unsure"
 
     # The site made this Markdown from the whole page, see converted_with_menus(). Not part of the result.
     with_menus = False
-    # The text is the document a docs site marks in its HTML, see docs_markdown(). Not part of the result.
+    # The text is the document a docs site marks in its HTML. Not part of the result.
     whole_document = False
 
     # How many headings a page has that was cut before its end. Not part of the result.
@@ -136,6 +140,8 @@ class Page:
             del d["sections"]
         if not self.section:
             del d["section"]
+        if self.left_out is None:
+            del d["left_out"]
         return d
 
 
@@ -197,10 +203,27 @@ class Want:
     wait_for: str | None = None  # browser: CSS selector to wait for before reading
     keep_hidden: bool = False  # bypass checks
     drop_hidden: bool = False  # omit matches instead of quoting them
+    why: bool = False  # list the parts that were left out, with the reason
+    keep: tuple[str, ...] = ()  # keep the parts with one of these words in the reason or tag
 
     def __post_init__(self):
         if self.keep_hidden and self.drop_hidden:
             raise ValueError("keep_hidden and drop_hidden cannot both be true")
+
+
+class _PlainMarkdown(DefaultMarkdownGenerator):
+    """Crawl4AI also writes every page with numbered links. Nobody reads that copy here, and on
+    a page with 20,000 links it took 4 GB of memory."""
+
+    def convert_links_to_citations(self, markdown: str, base_url: str = "") -> tuple[str, str]:
+        return "", ""
+
+
+def _keep_words(keep) -> tuple[str, ...]:
+    words = [keep] if isinstance(keep, str) else list(keep or ())
+    if len(words) > 20 or any(not isinstance(w, str) or len(w) > 100 for w in words):
+        raise ValueError("keep must be at most 20 words of at most 100 characters")
+    return tuple(w.strip() for w in words if w.strip())
 
 
 # Crawl4AI shares its hooks between concurrent reads. Only explicit removal
@@ -253,10 +276,11 @@ def _run_config(timeout: int, browser: bool, raw: bool = False,
         extra["js_code"] = VISIBILITY_JS  # also the page as it was before overlay cleanup
     return CrawlerRunConfig(
         cache_mode=CacheMode.BYPASS,
-        markdown_generator=DefaultMarkdownGenerator(
+        markdown_generator=_PlainMarkdown(
             content_filter=_content_filter(),
             options={"ignore_images": True, "body_width": 0},
         ),
+        table_extraction=NoTableExtraction(),  # a second copy of every table, slow for tables in tables
         # --full-page keeps menus, footers and sidebars
         excluded_tags=(["script", "style", "noscript"] if raw else
                        ["nav", "footer", "aside", "form", "script", "style", "noscript"]),
@@ -303,7 +327,7 @@ def file_page(url: str, body: bytes, kind: str, charset: str | None = None) -> P
         return _pdf_page(url, body, 200)
     if kind.startswith("unsupported:"):
         return Page(url=url, ok=False, mode="file",
-                    error=f"{kind.split(':', 1)[1]} files are not supported; save as the newer format")
+                    error=f"{kind.split(':', 1)[1]} files are not supported; save it as .docx, .pptx or .xlsx")
     if kind == "binary":
         return Page(url=url, ok=False, mode="file", error="this is not a page or a document PageLamp can read")
     try:
@@ -401,95 +425,9 @@ def converted_with_menus(headers, text: str) -> bool:
     """Markdown the host made from the whole web page, menus included.
 
     Read the Docs does this for every project it hosts. In the HTML of the same page the
-    menus can be told from the text, see docs_markdown().
+    menus can be told from the text.
     """
     return "x-rtd-project" in headers or text.lstrip().startswith("[Skip to ")
-
-
-# Sphinx themes mark the document with role="main"; MkDocs has one <article>.
-_DOCS_REGIONS = ('[role="main"] article', '[role="main"]', "main article", "article", "main")
-# The link to itself that a docs generator puts on every heading: Sphinx and MkDocs, Docusaurus, VitePress, Starlight, Docsy.
-_HEADING_LINKS = ("headerlink", "hash-link", "header-anchor", "sl-anchor-link", "td-heading-self-link")
-_HEADING_LINK = re.compile(rf"""<a [^>]*class=["']?(?:[^"'>]*\s)?(?:{"|".join(_HEADING_LINKS)})(?=["'\s>])""")
-_NOT_DOCUMENT = ("nav,footer,form,button,script,style,noscript,template,.viewcode-link,"
-                 ".theme-doc-toc-mobile,.theme-doc-footer,.theme-doc-breadcrumbs,.md-source-file,.md-content__button,"
-                 + ",".join("." + name for name in _HEADING_LINKS))
-
-
-def docs_markdown(html: str, url: str, known: bool = True) -> str:
-    """The whole document of a docs page, without the menus around it; "" when it is not marked.
-
-    With known=False it is not sure that this is a docs page: then its headings must say so.
-
-    The article extractor is made for news pages and leaves out sections of a manual."""
-    import lxml.html
-
-    if not known and len(_HEADING_LINK.findall(html)) < 2:
-        return ""
-    try:
-        doc = lxml.html.fromstring(_fix_code_lines(mark_code(html)))
-        for selector in _DOCS_REGIONS:
-            hits = doc.cssselect(selector)
-            if len(hits) == 1 and hits[0].xpath(".//h1"):
-                break
-        else:
-            return ""
-        region = hits[0]
-        _name_tabs(region)
-        for el in region.cssselect(_NOT_DOCUMENT):
-            if el.getparent() is not None:
-                el.drop_tree()
-        region.make_links_absolute(url, handle_failures="ignore")
-        for link in region.iter("a"):
-            link.attrib.pop("title", None)  # it says what the link text says
-        for el in region.cssselect("abbr, dt em, em.sig-param"):  # a footnote for every "UI"; f(_name=None_ , _size=1_)
-            el.drop_tag()
-        for formula in region.cssselect("img.math"):
-            formula.tag, formula.text = "span", formula.get("alt")
-        square_tables(region)
-        blocks = []
-        for pre in list(region.iter("pre")):
-            if any(el.tag in ("pre", "table") for el in pre.iterancestors()):
-                continue
-            code, tail = pre.find("code"), pre.tail
-            name = re.fullmatch(r"language-(\S+)", (code.get("class") if code is not None else "") or "")
-            blocks.append((name[1] if name else "", unmark_code(pre.text_content()).strip("\n")))
-            pre.clear()
-            pre.tag, pre.tail, pre.text = "p", tail, f"\U00010103{len(blocks) - 1}\U00010103"
-        text = html_to_markdown(lxml.html.tostring(region, encoding="unicode", with_tail=False))
-        text = tidy_markdown(_CODE_MARKS.sub("", text))  # before the code comes back: that stays exact
-        return _CODE_PLACE.sub(lambda m: _fenced(m[1], *blocks[int(m[2])]), text)
-    except Exception:
-        return ""
-
-
-def _name_tabs(region) -> None:
-    """Put the label of a tab above the text it opens."""
-    panels = {el.get("id"): el for el in region.xpath(".//*[@id]")}
-    for tab in region.xpath(".//button[@role='tab']"):
-        label = " ".join(tab.text_content().split())
-        panel = panels.get(tab.get("aria-controls"))
-        if panel is None or not label:
-            tab.tag = "p"
-            continue
-        name = panel.makeelement("p")
-        strong = name.makeelement("strong")
-        strong.text = label
-        name.append(strong)
-        name.tail, panel.text = panel.text, None
-        panel.insert(0, name)
-
-
-_CODE_MARKS = re.compile("[\U00010100-\U00010102\U00010104-\U0001013f]")  # what mark_code() left in the text
-_CODE_PLACE = re.compile("^([^\n\U00010103]*)\U00010103(\\d+)\U00010103", re.M)
-
-
-def _fenced(lead: str, language: str, code: str) -> str:
-    """A code block at its place in the text: under a list item it is indented like the item."""
-    fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`{3,}", code)), default=0))
-    indent = re.sub(r"[^\s>]", " ", lead)
-    lines = [fence + language, *code.split("\n"), fence]
-    return lead + "\n".join([lines[0], *((indent + line).rstrip() for line in lines[1:])])
 
 
 def is_private_ip(addr: str, fake_ip_ok: bool = False) -> bool:
@@ -635,135 +573,21 @@ def _fix_code_lines(html: str) -> str:
     return lxml.html.tostring(doc, encoding="unicode")
 
 
-def html_to_markdown(html: str) -> str:
-    """Plain HTML-to-Markdown, for HTML that is all content (Word files, EPUB chapters)."""
-    from crawl4ai.html2text import HTML2Text
+def content_markdown(source, url: str = "") -> str:
+    """Markdown of HTML that is all content: a Word file, a chapter of an EPUB, one part of a page."""
+    import lxml.html
 
-    h = HTML2Text()
-    h.body_width = 0
-    h.ignore_images = True
-    text = h.handle(html)
-    text = text.replace(_TABLE_START, "")
-    if _CELL_LINE in text:  # one <br> between two lines of a cell, none at its ends
-        text = re.sub(rf"(?<!\\)\|[ {_CELL_LINE}]*{_CELL_LINE}[ {_CELL_LINE}]*", "| ", text)
-        text = re.sub(rf"[ {_CELL_LINE}]*{_CELL_LINE}[ {_CELL_LINE}]*\|", " |", text)
-        text = re.sub(rf"[ {_CELL_LINE}]*{_CELL_LINE}[ {_CELL_LINE}]*", "<br>", text)
-    text = re.sub(r"[ \t]+\n", "\n", text)
-    return re.sub(r"\n{3,}", "\n\n", text).strip()
+    from .writer import Writer
 
-
-_CELL_LINE, _TABLE_START = "\U0001013e", "\U0001013f"  # written as <br> and as nothing by html_to_markdown()
-_LINES = ("p", "div", "li", "ul", "ol", "dl", "dt", "dd", "blockquote", "section", "figure", "figcaption",
-          "h1", "h2", "h3", "h4", "h5", "h6")
-
-
-def square_tables(root) -> None:
-    """Prepare tables for Markdown, where a row is one line and every row has the same columns.
-
-    A merged cell keeps its text in its first column, the columns it covers stay empty.
-    Lines, lists and code inside a cell are kept apart with <br>."""
-    for table in list(root.iter("table")):
-        if table.getparent() is None:
-            continue
-        if table.find(".//table") is not None and not _unpack(table):
-            continue  # it only placed other things
-        rows = []
-        for row in _rows(table):
-            cells = [c for c in row if c.tag in ("td", "th")]
-            if cells:
-                rows.append((row, cells))
-            else:
-                row.drop_tree()
-        spans = [[(_span(c, "colspan"), _span(c, "rowspan")) for c in cells] for _, cells in rows]
-        # colspan="99" means "the whole row"
-        width = max((sum(wide if wide <= 20 else 1 for wide, _ in row) for row in spans), default=0)
-        below: dict[int, int] = {}  # column -> rows still covered by a cell above
-        for (row, cells), sizes in zip(rows, spans):
-            column = 0
-            for cell, (wide, high) in zip(cells, sizes):
-                while below.get(column):
-                    below[column] -= 1
-                    cell.addprevious(cell.makeelement(cell.tag))
-                    column += 1
-                for n in range(min(wide, width)):
-                    if high > 1:
-                        below[column] = high - 1
-                    if n:
-                        cell.addnext(cell.makeelement(cell.tag))
-                    column += 1
-                _on_one_row(cell)
-            while below.get(column):
-                below[column] -= 1
-                row.append(row.makeelement("td"))
-                column += 1
-        start = table.makeelement("p")  # keeps it apart from a table right above it
-        start.text = _TABLE_START
-        table.addprevious(start)
-
-
-def _rows(table) -> list:
-    return table.xpath("./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr")
-
-
-def _unpack(table) -> bool:
-    """Handle a table with tables in its cells. False: it had one row or one column and only
-    placed its contents, which now stand below each other. True: it is still a table, and the
-    tables inside are lines in their cells, with " · " between the columns."""
-    rows = [[c for c in row if c.tag in ("td", "th")] for row in _rows(table)]
-    rows = [cells for cells in rows if cells]
-    if len(rows) < 2 or all(len(cells) == 1 for cells in rows):
-        for el in [table, *table.xpath("./thead | ./tbody | ./tfoot"), *_rows(table)]:
-            el.tag = "div"
-        for cells in rows:
-            for cell in cells:
-                cell.tag = "div"
-        return False
-    for inner in table.findall(".//table"):
-        for row in _rows(inner):
-            cells = [c for c in row if c.tag in ("td", "th")]
-            for n, cell in enumerate(cells):
-                cell.tag = "span"
-                if n and cell.text_content().strip():
-                    cell.text = " · " + (cell.text or "")
-                for el in cell.iter("p", "div"):
-                    el.tag = "span"
-                    el.tail = " " + (el.tail or "")
-            row.tag = "div"
-        for el in [inner, *inner.xpath("./thead | ./tbody | ./tfoot")]:
-            el.tag = "div"
-    return True
-
-
-def _span(cell, name: str) -> int:
-    value = cell.attrib.pop(name, "1").strip()
-    return max(int(value[:5]), 1) if value.isdecimal() else 1
-
-
-def _on_one_row(cell) -> None:
-    for pre in cell.findall(".//pre"):
-        lines = [line for line in pre.text_content().split("\n") if line.strip()]
-        tail = pre.tail
-        pre.clear()
-        pre.tag, pre.tail = "div", tail
-        for line in lines:
-            code = pre.makeelement("code")
-            code.text, code.tail = line, _CELL_LINE
-            pre.append(code)
-    for el in list(cell.iter()):
-        if el.tag == "br":
-            el.tag, el.text = "span", _CELL_LINE
-        elif el.tag in _LINES:
-            el.tag = "span"
-            el.text = _CELL_LINE + (el.text or "")
-            el.tail = _CELL_LINE + (el.tail or "")
-    for link in cell.iter("a"):
-        if "|" in (link.get("href") or ""):
-            link.set("href", link.get("href").replace("|", "%7C"))
-    for el in cell.iter():  # a bar in the text does not end the column
-        if isinstance(el.tag, str):
-            el.text = el.text and el.text.replace("|", "\\|")
-        if el is not cell:
-            el.tail = el.tail and el.tail.replace("|", "\\|")
+    root = source
+    if isinstance(source, str):
+        if not source.strip():
+            return ""
+        doc = lxml.html.fromstring(_XML_DECL.sub("", source))
+        body = doc.find(".//body")
+        root = doc if body is None else body
+    square_tables(root)
+    return Writer(url).write(root)
 
 
 _SKIP_LINK = re.compile(r"^\s*\[\s*_?skip (?:to|navigation)[^\]]*\]\([^)]*\)\s*\n?", re.I | re.M)
@@ -1073,15 +897,40 @@ def long_document_share(html: str, article_md: str) -> bool:
     return False
 
 
-def read_page(html: str, url: str, hidden: bool = False):
-    """The content of the page as regions.py finds it; None when too little is left."""
+def read_page(html: str, url: str, hidden: bool = False, keep: tuple[str, ...] = ()):
+    """The content of the page as regions.py finds it; None when the page cannot be read that way."""
     import lxml.html
 
     try:
-        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url, hidden)
+        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url, hidden, keep)
     except (Exception, RecursionError):
         return None
-    return reading if len(reading.markdown) >= regions.LEAST else None
+    return reading if reading.markdown else None
+
+
+def read_part(html: str, selector: str, url: str) -> str:
+    """Markdown of the parts of a page that a CSS selector finds."""
+    import lxml.html
+
+    doc = lxml.html.fromstring(_XML_DECL.sub("", html))
+    hits = doc.cssselect(selector)
+    chosen = set(hits)
+    return "\n\n".join(filter(None, (content_markdown(el, url) for el in hits
+                                     if not any(up in chosen for up in el.iterancestors()))))
+
+
+def _left_out(reading, text: str) -> list[dict]:
+    """What is on the page and not in the text: the largest parts first."""
+    out = [{"reason": d.reason, "where": d.where, "chars": d.chars, "text": "" if d.reason == "hidden" else d.text}
+           for d in reading.dropped]
+    if text != reading.markdown:  # the article reader chose the text
+        have = re.sub(r"\W+", "", text)
+        out = [d for d in out if not d["text"] or re.sub(r"\W+", "", d["text"]) not in have]
+        rest = [b for b in reading.markdown.split("\n\n") if len(b) > 20 and re.sub(r"\W+", "", b)[:200] not in have]
+        if rest:
+            out.append({"reason": "outside the article", "where": "", "chars": sum(map(len, rest)),
+                        "text": " ".join(rest[0].split())[:80]})
+    return sorted(out, key=lambda d: -d["chars"])
 
 
 def _prose(md: str) -> int:
@@ -1487,27 +1336,35 @@ class Reader:
                  html: str | None = None, selector: str | None = None,
                  found: list[dict] | None = None, keep_hidden: bool = False,
                  notes: list[str] | None = None, drop_hidden: bool = False,
-                 docs: bool = False) -> Page:  # noqa: D401
+                 docs: bool = False, keep: tuple[str, ...] = (), why: bool = False) -> Page:  # noqa: D401
         md = res.markdown
         page_url = url or res.url
         html = html if html is not None else (res.html or "")
+        base = "" if page_url.startswith("file://") else page_url  # links in a file stay as they are
         raw_md = getattr(md, "raw_markdown", None) or str(md or "")
         if selector and not _selector_matches(html, selector):
             return Page(url=page_url, ok=False, mode=mode, status=res.status_code,
                         error=f"nothing on the page matches the selector {selector!r}")
         reading = None if raw or selector else read_page(
-            html, page_url, hidden=keep_hidden or any(note.startswith("Kept") for note in notes or []))
+            html, base, hidden=keep_hidden or any(note.startswith("Kept") for note in notes or []), keep=keep)
+        if reading and not keep and len(reading.markdown) < regions.LEAST and _prose(raw_md) > 1.5 * _prose(reading.markdown):
+            reading = None  # a short page, or the wrong part of a long one: show all of it
         document = bool(reading and reading.marked and (docs or reading.manual))
-        if reading and (document or reading.listing or not looks_like_article(html)):
+        if reading and (keep or document or reading.listing or not looks_like_article(html)):
             text = reading.markdown
+        elif selector:
+            try:
+                text = read_part(html, selector, base)
+            except Exception:
+                text = tidy_markdown(raw_md)
         elif raw or selector:
             text = tidy_markdown(raw_md)
         else:
-            article = extract_main(html, page_url)
+            article = extract_main(html, base)
             text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
                                   looks_like_article(html), long_document_share(html, article))
             if text == article.strip():
-                text = fuller_reading(text, extract_main(html, page_url, wide=True).strip())
+                text = fuller_reading(text, extract_main(html, base, wide=True).strip())
                 try:
                     text = restore_headings(text, html)
                 except Exception:
@@ -1515,6 +1372,7 @@ class Reader:
             text = tidy_markdown(text)
             if reading and _prose(reading.markdown) > 2 * _prose(text):  # the article reader lost most of it
                 text = reading.markdown
+        left_out = _left_out(reading, text) if why and reading else [] if why else None
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
         hidden = None
@@ -1553,7 +1411,7 @@ class Reader:
                 hidden = {"notes": [SKIPPED]}
         links = same_site_links(html, page_url)
         page = Page(
-            links=links, **meta, hidden=hidden,
+            links=links, **meta, hidden=hidden, left_out=left_out,
             url=page_url, ok=bool(res.success and text), markdown=text, title=title, mode=mode,
             status=res.status_code, chars=len(text),
             error=None if res.success and text else
@@ -1561,6 +1419,8 @@ class Reader:
             _short_error(Exception(res.error_message or "fetch failed")),
         )
         page.whole_document = bool(document)
+        if keep and reading and not reading.kept and reading.markdown and page.ok:
+            page.note = "no part that was left out has one of the words given with keep; ask why=True for the list"
         return page
 
     def _make_client(self) -> httpx.AsyncClient:
@@ -1685,7 +1545,7 @@ class Reader:
         except Exception as e:
             return Page(url=final, ok=False, mode="http", error=_short_error(e))
         page = await asyncio.to_thread(self._to_page, res, "http", raw, final, html, want.selector,
-                                       found, want.keep_hidden, notes, want.drop_hidden, docs)
+                                       found, want.keep_hidden, notes, want.drop_hidden, docs, want.keep, want.why)
 
         page.status = r.status_code
         if not page.ok and page.status == 200 and "minimal_text" not in (page.error or ""):
@@ -1744,7 +1604,8 @@ class Reader:
                         return Page(url=url, mode="browser", ok=False,
                                     error="could not convert filtered HTML to Markdown")
                 page = await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
-                                               want.selector, found, want.keep_hidden, notes, want.drop_hidden)
+                                               want.selector, found, want.keep_hidden, notes, want.drop_hidden,
+                                               False, want.keep, want.why)
                 if before and not raw and not want.selector and _body_chars(page) < SHORT_AFTER_CLEANUP:
                     page = await self._restore_main(res, before, page, want, timeout)
                 return page
@@ -1780,7 +1641,7 @@ class Reader:
                 return page
             again.status_code = res.status_code
             full = await asyncio.to_thread(self._to_page, again, "browser", False, res.url, html, None,
-                                           found, want.keep_hidden, notes, want.drop_hidden)
+                                           found, want.keep_hidden, notes, want.drop_hidden, False, want.keep, want.why)
             if not full.ok or _body_chars(full) <= _body_chars(page):
                 return page
             short = page.markdown[:_body_chars(page)]
@@ -1802,7 +1663,8 @@ class Reader:
                    max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
                    selector: str | None = None, wait_for: str | None = None,
                    fresh: bool = False, links: bool = True, keep_hidden: bool = False, drop_hidden: bool = False,
-                   section: str | None = None, outline: bool = False) -> Page:
+                   section: str | None = None, outline: bool = False, why: bool = False,
+                   keep: str | list[str] | tuple[str, ...] = ()) -> Page:
         """Read one page. fresh=True skips the cache (the result still refreshes it).
 
         HTML and file matches stay in place with copies at the end. Set
@@ -1819,6 +1681,10 @@ class Reader:
         a length. section="Installation" (or that number) returns only the text under one
         heading, unchanged; with both, the outline of that section. start and max_chars then
         count within what is returned.
+
+        why=True lists in page.left_out the parts of the page that are not in the text, each
+        with the reason. keep="footer" (or a list of words) reads the page again with the parts
+        that have the word in their reason or tag.
         """
         section = _check_section(section)
         if mode not in MODES:
@@ -1834,7 +1700,7 @@ class Reader:
                 raise ValueError(f"{name} must be a CSS selector of at most 500 characters")
         want = Want(raw=raw, selector=(selector or "").strip() or None,
                     wait_for=(wait_for or "").strip() or None, keep_hidden=bool(keep_hidden),
-                    drop_hidden=bool(drop_hidden))
+                    drop_hidden=bool(drop_hidden), why=bool(why), keep=_keep_words(keep))
         key = (url.strip(), mode, want)
         page = None if fresh else self._cache_get(key)
         if page is None:
@@ -2038,11 +1904,13 @@ class Reader:
     async def read_bytes(self, data: bytes, name: str, raw: bool = False,
                          max_chars: int | None = None, start: int = 0,
                          keep_hidden: bool = False, drop_hidden: bool = False,
-                         section: str | None = None, outline: bool = False) -> Page:
+                         section: str | None = None, outline: bool = False, why: bool = False,
+                         keep: str | list[str] | tuple[str, ...] = (), selector: str | None = None) -> Page:
         """Read a document you already have (a local file, an upload): HTML, PDF, Office,
         EPUB, JSON, CSV, feeds or text. Nothing is fetched; links in HTML are not followed."""
         section = _check_section(section)
-        want = Want(raw=raw, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
+        selector = (selector or "").strip() or None
+        want = Want(raw=raw, selector=selector, keep_hidden=keep_hidden, drop_hidden=drop_hidden, why=bool(why), keep=_keep_words(keep))
         label = name if "://" in name else "file://" + name
         kind = kind_of(data, "", label)
         if kind == "html":
@@ -2050,11 +1918,11 @@ class Reader:
                 _prepare_html, decode(data), raw, keep_hidden, drop_hidden=drop_hidden)
             res = await (await self._get_http()).arun(
                 "raw:" + fixed, config=_run_config(30, browser=False, want=want))
-            page = await asyncio.to_thread(self._to_page, res, "html", raw, label, html, None,
-                                           found, keep_hidden, notes, drop_hidden)
+            page = await asyncio.to_thread(self._to_page, res, "html", raw, label, html, selector,
+                                           found, keep_hidden, notes, drop_hidden, False, want.keep, want.why)
             page.links = []
             page.ok = bool(page.markdown)
-            page.error = None if page.ok else "the file has no readable text"
+            page.error = None if page.ok else page.error if selector else "the file has no readable text"
         else:
             page = await asyncio.to_thread(file_page, label, data, kind)
         await asyncio.to_thread(self._clean_document, page, keep_hidden, drop_hidden)

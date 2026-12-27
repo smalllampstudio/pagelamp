@@ -120,7 +120,11 @@ async def test_selector_reads_the_html(reader):
     assert "Costs $12" in page.markdown and "# Guide" not in page.markdown
 
 
-def test_docs_markdown_keeps_the_whole_document():
+def docs_text(html, url=HOST + "/m.html"):
+    return core.read_page(html, url).markdown
+
+
+def test_the_whole_document_is_kept():
     html = manual("Manual", """
 <aside class="footnote"><p>Added in 3.4.</p></aside>
 <ul><li><p>Do this</p><div class="highlight-python"><div class="highlight"><pre>if x:
@@ -128,34 +132,31 @@ def test_docs_markdown_keeps_the_whole_document():
 </pre></div></div></li></ul>
 <dl><dt><code>run(x)</code></dt><dd><p>Runs it.</p></dd></dl>
 <table><thead><tr><th colspan="2">Name</th></tr></thead><tbody><tr><td>x</td><td>int | None</td></tr></tbody></table>""")
-    text = core.docs_markdown(html, HOST + "/m.html")
+    text = docs_text(html)
     assert "Added in 3.4." in text and "`run(x)`" in text and "Runs it." in text
-    assert '````python\nif x:\n    y = "```"\n````' in text
+    assert '- Do this\n\n  ````python\n  if x:\n      y = "```"\n  ````' in text  # in its list item
     assert "| Name |  |\n| --- | --- |\n| x | int \\| None |" in text
-    assert core.docs_markdown("<html><body><p>No region marked.</p></body></html>", HOST) == ""
 
 
 def test_docs_code_stays_exact():
     code = "a = 1\n\n\n\n[tip](#here)\nb = 2"
-    text = core.docs_markdown(manual("M", f"<p>Run this:</p><pre><code class='language-python'>{code}</code></pre>"
+    text = docs_text(manual("M", f"<p>Run this:</p><pre><code class='language-python'>{code}</code></pre>"
                                           f"<p>And again:</p><pre>{code}</pre>"), HOST)
     assert text.count(code) == 2 and "Run this:\n" in text
     assert not [c for c in text if 0x10100 <= ord(c) <= 0x1013F]
 
 
 def test_docs_tabs_keep_their_names():
-    text = core.docs_markdown(manual("M", """<div role="tablist"><button role="tab" aria-controls="p0">Apples</button>
+    text = docs_text(manual("M", """<div role="tablist"><button role="tab" aria-controls="p0">Apples</button>
 <button role="tab" aria-controls="p1">Pears</button></div><div id="p0" role="tabpanel">Red fruit.</div>
 <div id="p1" role="tabpanel"><p>Green fruit.</p></div><button>Copy</button>
 <p>So <img class="math" src="x.png" alt="E = mc^2">.</p>"""), HOST)
     assert "**Apples**\n\nRed fruit." in text and "**Pears**\n\nGreen fruit." in text and "Copy" not in text
-    assert text.count("Apples") == 1 and "So E = mc^2." in text
+    assert text.count("Apples") == 1 and "So $E = mc^2$." in text
 
 
 def table_text(html):
-    root = lxml.html.fragment_fromstring(html, create_parent="div")
-    core.square_tables(root)
-    return core.html_to_markdown(lxml.html.tostring(root, encoding="unicode"))
+    return core.content_markdown(html)
 
 
 @pytest.mark.parametrize("cell, expected", [
@@ -164,7 +165,7 @@ def table_text(html):
     ("<p>Pick:</p><ul>\n<li>one</li>\n<li><p><b>two</b> x</p></li>\n</ul>", "Pick:<br>one<br>**two** x"),
     ("<div class='highlight'><pre>a = 1\n\nb | c</pre></div>", "`a = 1`<br>`b \\| c`"),
     ("<p></p>", ""),
-    ("a <em>b</em> c", "a _b_ c"),
+    ("a <em>b</em> c", "a *b* c"),
 ])
 def test_a_cell_stays_on_its_row(cell, expected):
     text = table_text(f"<table><tr><th>K</th><th>V</th></tr><tr><td>{cell}</td><td>end</td></tr></table>")
@@ -230,13 +231,6 @@ async def test_docs_page_without_read_the_docs_is_whole(reader):
     assert all(f"## Part {i}\n\nShort step {i}." in page.markdown for i in range(4))
     assert "API menu entry" not in page.markdown and "Built with" not in page.markdown
     assert "user interface" not in page.markdown and "recommend this product" not in page.markdown
-
-
-def test_other_pages_keep_the_article_reading():
-    page = manual("News").replace("headerlink", "header-anchor-post")
-    assert core.docs_markdown(page, HOST, known=False) == "" and core.docs_markdown(page, HOST)
-    one = manual("News")  # a single link to a heading says little
-    assert core.docs_markdown(one, HOST, known=False) == ""
 
 
 @pytest.mark.parametrize("inner, expected", [

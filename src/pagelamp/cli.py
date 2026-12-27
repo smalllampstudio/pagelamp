@@ -87,6 +87,21 @@ def _print_hidden(p: Page) -> None:
         print(f"pagelamp: {kind} ({s['how']}){flag}: {s['text']}", file=sys.stderr)
 
 
+def _print_left_out(p: Page) -> None:
+    parts = p.left_out or []
+    if not parts:
+        print(f"pagelamp: {p.url}: nothing was left out", file=sys.stderr)
+        return
+    print(f"pagelamp: {p.url}: {len(parts)} part(s) of the page are not in the text:", file=sys.stderr)
+    for part in parts[:30]:
+        where = f" {part['where']}" if part["where"] else ""
+        text = f": {part['text']}" if part["text"] else ""
+        print(f"  {part['chars']:>7} characters, {part['reason']}{where}{text}", file=sys.stderr)
+    if len(parts) > 30:
+        print(f"  and {len(parts) - 30} smaller ones (--json lists them all)", file=sys.stderr)
+    print("pagelamp: --keep WORD keeps the parts with that word in their line, e.g. --keep footer", file=sys.stderr)
+
+
 async def _read(args) -> int:
     async with Reader(_settings(args)) as reader:
         files = {u for u in args.urls if _is_local_file(u)}
@@ -96,7 +111,8 @@ async def _read(args) -> int:
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
                                          wait_for=args.wait_for, section=args.section, outline=args.outline,
-                                         keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden) if web else []
+                                         keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
+                                         why=args.why, keep=args.keep) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
             try:
@@ -110,7 +126,9 @@ async def _read(args) -> int:
             by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
                                                    raw=args.full_page, max_chars=args.max_chars,
                                                    start=args.start, keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
-                                                   section=args.section, outline=args.outline)
+                                                   section=args.section, outline=args.outline,
+                                                   why=args.why, keep=args.keep, selector=args.selector)
+            by_url[path].url = path
         for path in missing:
             by_url[path] = Page(url=path, ok=False, mode="file", error="there is no such file")
         pages = [by_url[u] for u in args.urls]
@@ -131,7 +149,9 @@ async def _read(args) -> int:
             parts.append(json.dumps(p.to_dict(), ensure_ascii=False))
         elif p.ok:
             if p.note:
-                print(f"pagelamp: {p.url}: {p.note}", file=sys.stderr)
+                print(f"pagelamp: {p.url}: {p.note.replace('ask why=True for', 'add --why for')}", file=sys.stderr)
+            if args.why:
+                _print_left_out(p)
             if args.show_hidden:
                 _print_hidden(p)
             elif (p.hidden or {}).get("id") and (p.hidden or {}).get("action") != "removed":
@@ -153,7 +173,9 @@ async def _read(args) -> int:
                     if count else "this page has no headings to list; read it without --outline"), file=sys.stderr)
             if p.section:
                 length += " · section: " + p.section.replace("--", "- -")
-            head = f"<!-- {p.url} · {p.mode} · {length}{_hidden_note(p)} -->\n"
+            # A file is named without its folder: that would put the name of the user into the output.
+            source = os.path.basename(p.url) if p.url in files else p.url
+            head = f"<!-- {source} · {p.mode} · {length}{_hidden_note(p)} -->\n"
             first = p.markdown.lstrip().split("\n", 1)[0]
             show_title = p.title and not first.startswith("# ") and not p.section \
                 and not (p.mode == "docx" and f"\n# {p.title}\n" in p.markdown)  # its title is its first heading
@@ -268,7 +290,7 @@ async def _watch(args) -> int:
 
 
 async def _map(args) -> int:
-    from .site import canonical, in_scope, scope_of, sitemap_urls
+    from .site import canonical, folder_of, in_scope, scope_of, sitemap_urls
 
     async with Reader(_settings(args)) as reader:
         try:
@@ -280,6 +302,7 @@ async def _map(args) -> int:
         scope = scope_of(raw_start)
         found = {canonical(u): None for u in await sitemap_urls(reader, start)}
         page = await reader.read(start, max_chars=1000)
+        scope = folder_of(raw_start, scope, page.url, [*found, *map(canonical, page.links)])
         for link in page.links:
             found.setdefault(canonical(link), None)
     urls = [u for u in found if args.whole_site or in_scope(u, scope)]
@@ -348,6 +371,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="print the page's headings, numbered and with the length of each section, instead of its text")
     r.add_argument("--section", metavar="NAME_OR_NUMBER",
                    help="only the text under this heading; with --outline, the headings inside it")
+    r.add_argument("--why", action="store_true",
+                   help="list the parts of the page that were left out, with the reason (on stderr)")
+    r.add_argument("--keep", metavar="WORD", action="append", default=[],
+                   help="keep the parts that --why lists with this word, e.g. footer; can be repeated")
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
     hidden = r.add_mutually_exclusive_group()
     hidden.add_argument("--keep-hidden", action="store_true", help="disable hidden text checks and character cleanup")
@@ -398,7 +425,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 MAX_FILE_BYTES = 25_000_000
 _FILE_EXT = (".pdf", ".docx", ".pptx", ".xlsx", ".xlsm", ".epub", ".json", ".csv", ".tsv", ".md",
-             ".markdown", ".txt", ".rss", ".atom", ".xml", ".html", ".htm", ".xhtml")
+             ".markdown", ".txt", ".rss", ".atom", ".xml", ".html", ".htm", ".xhtml", ".doc", ".ppt", ".xls")
 
 
 def _read_file(path: str) -> bytes:

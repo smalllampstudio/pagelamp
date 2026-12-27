@@ -34,16 +34,43 @@ _SYMBOLS = {
 _ACCENTS = {"\u0302": "hat", "^": "hat", "\u0303": "tilde", "~": "tilde", "\u0304": "bar", "\u0305": "overline",
             "¯": "bar", "\u0307": "dot", "\u0308": "ddot", "\u20db": "dddot", "\u20d7": "vec", "\u20d1": "vec",
             "\u030c": "check", "\u0306": "breve", "\u0301": "acute", "\u0300": "grave"}
+_ARROWS = {"→": "xrightarrow", "←": "xleftarrow", "⇒": "xRightarrow", "⇐": "xLeftarrow", "↔": "xleftrightarrow", "⇔": "xLeftrightarrow"}
+_SCRIPTS = {"double-struck": "mathbb", "script": "mathcal", "fraktur": "mathfrak", "monospace": "mathtt", "sans-serif": "mathsf"}
+_TAB, _TAG = "\ue000", "\ue001"  # where lines are aligned; the number of an equation
 _FUNCTIONS = {"sin", "cos", "tan", "cot", "sec", "csc", "sinh", "cosh", "tanh", "coth", "arcsin", "arccos", "arctan",
               "log", "ln", "lg", "exp", "lim", "max", "min", "sup", "inf", "det", "dim", "gcd", "arg", "ker", "deg", "Pr"}
+
+
+_LETTERS = ("mathbf", "", "boldsymbol", "mathcal", "mathcal", "mathfrak", "mathbb", "mathfrak", "", "mathbf", "", "mathbf", "mathtt")
+_GREEK = ("boldsymbol", "", "boldsymbol", "boldsymbol", "boldsymbol")
+_LETTERLIKE = {**dict.fromkeys("ℒℋℬℰℱℐℳℛℯℴ", "mathcal"), **dict.fromkeys("ℍℙ", "mathbb"), **dict.fromkeys("ℭℌℑℜℨ", "mathfrak")}
+
+
+def _style(c: str) -> str:
+    """The alphabet that a letter is from: 𝔼 is an E in mathbb."""
+    n = ord(c)
+    if 0x1D400 <= n < 0x1D6A4:
+        return _LETTERS[(n - 0x1D400) // 52]
+    if 0x1D6A8 <= n < 0x1D7CA:
+        return _GREEK[(n - 0x1D6A8) // 58]
+    if 0x1D7CE <= n < 0x1D7D8:
+        return "mathbf"
+    return _LETTERLIKE.get(c, "")
 
 
 def _text(value: str) -> str:
     """Characters of a formula; letters from the mathematical alphabets (𝑥) become plain ones."""
     import unicodedata
 
-    out = ""
+    out, lead = "", ""
     for c in value:
+        style = _style(c)
+        if style:
+            same = lead == style and out.endswith("}")
+            out = (out[:-1] if same else out + f"\\{style}{{") + _text(unicodedata.normalize("NFKC", c)).strip() + "}"
+            lead = style
+            continue
+        lead = ""
         if 0x1D400 <= ord(c) <= 0x1D7FF:
             c = unicodedata.normalize("NFKC", c)
         name = _SYMBOLS.get(c)
@@ -79,14 +106,28 @@ def _base(value: str) -> str:
     return value if len(value) == 1 or re.fullmatch(r"\\[A-Za-z]+ ?", value) else "{" + value + "}"
 
 
+def _align(value: str, el) -> str:
+    """In lines set under one another & marks where they meet and # stands before a number."""
+    if not re.search("[&#]", value):
+        return value
+    lines = any(a.tag == _M + "eqArr" for a in el.iterancestors())
+    return value.replace("&", _TAB if lines else "").replace("#", _TAG)
+
+
 def _matrix(rows: list[str]) -> str:
     return r" \\ ".join(rows)
 
 
 def _latex(el) -> str:
     """LaTeX for one element of a formula; an element it does not know gives the text inside."""
-    if not isinstance(el.tag, str) or not el.tag.startswith(_M):
-        return "".join(t.text or "" for t in el.iter(_W + "t")) if isinstance(el.tag, str) else ""
+    if not isinstance(el.tag, str):
+        return ""
+    if not el.tag.startswith(_M):
+        if el.tag in (_W + "del", _W + "moveFrom") or el.tag.endswith("Pr"):
+            return ""  # taken out by whoever edits the document
+        if el.tag in (_W + "t", _W + "r"):
+            return "".join(t.text or "" for t in el.iter(_W + "t"))
+        return "".join(_latex(child) for child in el)
     name = el.tag[len(_M):]
     if name == "r":
         value = "".join(t.text or "" for t in el.iter(_M + "t"))
@@ -98,7 +139,15 @@ def _latex(el) -> str:
             return "\\text{" + re.sub(r"([{}%#&$_\\])", r"\\\1", value) + "}"
         if style is not None and style.get(_M + "val") == "p" and re.fullmatch(r"[A-Za-z]{2,}", value):
             return "\\mathrm{" + value + "}"
-        return _text(value)
+        value = _align(value, el)
+        script = el.find(f"{_M}rPr/{_M}scr")
+        look = _SCRIPTS.get(script.get(_M + "val")) if script is not None else None
+        if look is None and style is not None:
+            look = {"b": "mathbf", "bi": "boldsymbol"}.get(style.get(_M + "val"))
+        text = _text(value)
+        if look and value.isalnum() and not any(map(_style, value)):
+            text = f"\\{look}{{{text.strip()}}}"
+        return text.replace(_TAB, "&").replace(_TAG, r"\quad ")
     if name.endswith("Pr"):
         return ""
     if name == "f":
@@ -140,13 +189,17 @@ def _latex(el) -> str:
     if name == "bar":
         return ("\\overline" if _property(el, "pos") == "top" else "\\underline") + f"{{{_part(el, 'e')}}}"
     if name == "groupChr":
-        over = _property(el, "pos") == "top"
+        over, sign = _property(el, "pos") == "top", _property(el, "chr", "⏟") or "⏟"
+        if sign in _ARROWS:
+            return f"\\{_ARROWS[sign]}" + (f"[{_part(el, 'e')}]{{}}" if over else f"{{{_part(el, 'e')}}}")
         return ("\\overbrace" if over else "\\underbrace") + f"{{{_part(el, 'e')}}}"
     if name == "m":
         return "\\begin{matrix}" + _matrix([" & ".join(_latex(e) for e in row.findall(_M + "e"))
                                             for row in el.findall(_M + "mr")]) + "\\end{matrix}"
     if name == "eqArr":
-        return "\\begin{matrix}" + _matrix([_latex(e) for e in el.findall(_M + "e")]) + "\\end{matrix}"
+        rows = _matrix([_latex(e) for e in el.findall(_M + "e")])
+        kind = "aligned" if "&" in rows.replace(r"\&", "") else "matrix"
+        return f"\\begin{{{kind}}}{rows}\\end{{{kind}}}"
     if name == "borderBox":
         return f"\\boxed{{{_part(el, 'e')}}}"
     return "".join(_latex(child) for child in el)
@@ -204,6 +257,8 @@ def put_equations(md: str, found: list[str]) -> str:
         in_table = line.lstrip().startswith("|")
 
         def put(match) -> str:
+            if int(match[1]) >= len(found):
+                return match[1]
             text = found[int(match[1])]
             if in_table:
                 text = text.replace("$$", "$").replace("\\|", "\\Vert ").replace("|", "\\vert ")

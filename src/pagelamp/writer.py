@@ -9,11 +9,13 @@ import re
 from urllib.parse import urljoin, urlsplit
 
 from .codeblocks import _code_text, _language
+from .tables import CELL_LINE
 
 BLOCKS = frozenset(
     "address article aside blockquote body center dd details dialog div dl dt fieldset figcaption figure footer form "
     "h1 h2 h3 h4 h5 h6 header hgroup hr li main menu nav ol p pre search section summary table ul "
     "tbody thead tfoot tr td th caption legend".split())
+_HOLDERS = frozenset("html body main article section div td th".split())
 HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 NEVER = frozenset("script style noscript template svg iframe object embed canvas audio video source track input textarea "
                   "select option datalist progress meter map area head title link meta base param frame frameset".split())
@@ -22,7 +24,7 @@ SELF_LINKS = frozenset("headerlink hash-link header-anchor sl-anchor-link td-hea
                        "anchorjs-link headline-anchor permalink heading-link octicon-link".split())
 _SIGNS = re.compile(r"[\s#¶§🔗\u200b\ufeff]*$")
 _LINE = "\ue000"  # a line break inside running text
-_CELL = "\U0001013e"  # square_tables() puts it between the lines of a cell
+
 _SPACE = re.compile(r"[ \t\r\n\f]+")
 _READER_ONLY = re.compile(r"(?:^|\s)(?:sr-only|visually-?hidden|screen-?reader(?:-text|-only)?|a-offscreen|u-hiddenVisually"
                           r"|hidden-visually|assistive-text)(?:\s|$)", re.I)
@@ -107,6 +109,13 @@ class Writer:
         self.named: set[str] = set()  # addresses that a link with words already leads to
 
     def write(self, root) -> str:
+        if root.tag not in _HOLDERS:  # a table or a list of its own
+            holder = root.makeelement("div")
+            root.addprevious(holder) if root.getparent() is not None else None
+            tail, root.tail = root.tail, None
+            holder.append(root)
+            holder.tail = tail
+            root = holder
         for el in root.iter():
             if isinstance(el.tag, str) and (el.tag in BLOCKS or el.tag == "math" and el.get("display") == "block"):
                 up = el.getparent()
@@ -270,7 +279,7 @@ class Writer:
                 out += self._block(child)
             else:
                 piece = self._inline(child)
-                if piece[:1] == "[" and run and run[-1][-1:] == ")":
+                if piece[:1] == "[" and next((part[-1] for part in reversed(run) if part), "") == ")":
                     run.append(" ")
                 run.append(piece)
             run.append(child.tail or "")
@@ -409,8 +418,8 @@ class Writer:
                 if not isinstance(cell.tag, str) or cell.tag not in ("td", "th"):
                     continue
                 text = " ".join(self._blocks(cell)) if cell in self.boxes else self._line(self._text(cell))
-                text = _SPACE.sub(" ", text.replace(_LINE, _CELL).replace("\n", _CELL))
-                cells.append(re.sub(rf"(?: *{_CELL} *)+", "<br>", text.strip(f" {_CELL}")))
+                text = _SPACE.sub(" ", text.replace(_LINE, CELL_LINE).replace("\n", CELL_LINE))
+                cells.append(re.sub(rf"(?: *{CELL_LINE} *)+", "<br>", text.strip(f" {CELL_LINE}")))
             if any(cells):
                 rows.append(cells)
         if not rows:

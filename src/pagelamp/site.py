@@ -37,6 +37,18 @@ def scope_of(start_url: str) -> tuple[str, str]:
     return p.netloc.lower(), path
 
 
+def folder_of(start: str, scope: tuple[str, str], final: str, known) -> tuple[str, str]:
+    """The scope, or the narrower one when the start address is itself a folder written without
+    its last slash: the site sends the reader to .../guides/, or has pages under .../guides/."""
+    parts = urlsplit(start)
+    if not parts.path.strip("/") or parts.path.endswith("/") or "." in parts.path.rsplit("/", 1)[-1]:
+        return scope
+    folder = (scope[0], parts.path + "/")
+    if urlsplit(final).path == folder[1] or sum(in_scope(u, folder) for u in {_page_key(u) for u in known} - {_page_key(start)}) >= 3:
+        return folder
+    return scope
+
+
 def in_scope(url: str, scope: tuple[str, str]) -> bool:
     p = urlsplit(url)
     host, prefix = scope
@@ -143,11 +155,17 @@ async def read_site(reader: Reader, start: str, max_pages: int = 50, *, batch: i
                 seen.add(_page_key(c))
                 queue.append(c)
     result = SiteResult(start=start, name="")
-    stop = False
+    stop, queue_is_new = False, True
     while queue and len(result.pages) < max_pages and not stop:
         take = min(batch, max_pages - len(result.pages))
         group, queue = queue[:take], queue[take:]
+        if queue_is_new:  # the first page says whether the address is a folder
+            queue, group = group[1:] + queue, group[:1]
         for page in await reader.read_many(group, **read_kw):
+            if queue_is_new:
+                queue_is_new = False
+                scope = folder_of(raw_start, scope, page.url, [*queue, *map(canonical, page.links)])
+                queue = [u for u in queue if in_scope(u, scope)]
             for link in page.links:
                 c = canonical(link)
                 if _page_key(c) not in seen and in_scope(c, scope):
