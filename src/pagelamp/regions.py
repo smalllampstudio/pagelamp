@@ -28,7 +28,7 @@ _BESIDE = re.compile(_WORD % (
     r"related(?:[-_]\w+)?|related(?:products|posts|articles|items|content|topics)|recommend(?:ed|ations?|er)?|"
     r"also-?(?:like|bought|viewed)\w*|up-?sells?|cross-?sells?|similar(?:[-_]\w+)?|recently-?viewed|"
     r"cookies?(?:[-_]\w+)?|modals?|pop-?ups?|lightbox|drawer|off-?canvas|toasts?|snackbar|newsletters?|subscri(?:be|ption-?form)|"
-    r"share|sharing|share[-_](?:\w+)|social|social-?(?:\w+)|sharedaddy|breadcrumbs?|mega-?menu|nav-?bar|site-?(?:header|footer|nav)|"
+    r"share|sharing|share[-_](?:\w+)|social|social-?(?!proof)(?:\w+)|sharedaddy|breadcrumbs?|mega-?menu|nav-?bar|site-?(?:header|footer|nav)|"
     r"widget-?area|mini-?cart|cart-?drawer|skip-?links?|login|sign-?in|sign-?up|announcement\w*|top-?bar|promo-?bar|"
     r"back-?to-?top|advert(?:s|ising|isements?)?|ad-?(?:slot|unit|container|wrapper)|sponsored|outbrain|taboola|"
     r"pagination|pager|prev-?next|post-?navigation|feedback|edit-?this-?page|page-?edit|author-?(?:box|bio)")
@@ -58,7 +58,7 @@ _CONTROL = re.compile(
     r"go to top|add a comment|improve this (?:answer|question)|cite|permalink|parent|skip to (?:main )?content|skip to (?:footer|navigation)|"
     r"add to (?:cart|bag|basket|wish ?list|favou?rites|compare|list)|quick (?:view|look|shop|add)|compare|buy now|notify me|"
     r"show (?:more|less)|view (?:more|less)|see (?:more|less)|read less|load more|expand|collapse|close|open|menu|search|login|log in|sign in|"
-    r"sign up|register|previous|prev|next|loading|submit|cancel|apply|clear(?: all)?|reset|filter|sort(?: by)?|advertisement|"
+    r"sign up|register|previous|prev|next|loading|submit|cancel|apply|clear(?: all)?|reset|filter|sort(?: by)?|advertisement|anzeige|werbung|publicité|publicidad|pubblicità|advertentie|"
     r"in den warenkorb|merken|teilen|drucken|antworten|zitieren|ajouter au panier|partager|imprimer|répondre|añadir al carrito|"
     r"compartir|responder|aggiungi al carrello|condividi|adicionar ao carrinho|compartilhar)\W*", re.I)
 _BACK = r"(?:prev(?:ious)?|older|newer|zurück|vorherige[rs]?|précédent|anterior)"
@@ -95,6 +95,9 @@ _MORE_LIKELY = re.compile(
     r"latest (?:news|posts|articles|stories)|recent posts|table of contents|on this page|in this article|quick links|auf dieser seite)\b", re.I)
 _ADVERTS = re.compile(r"\W*(?:more (?:from|like)\b|about the author|leave a |was this |.*\b(?:you|customers|people (?:also|who)|sponsored|promoted|partners?|web)\b|(?:popular|trending|most \w+|latest|recent) (?:stories|articles|posts|news|videos|products|items))", re.I)
 _COULD_BE_ADVICE = re.compile(r"\W*(?:recommend(?:ed|ations)|(?:most )?popular(?: now)?|trending(?: now)?|most (?:read|viewed))\W*", re.I)
+_PER_MONTH = re.compile(r"[$€£¥₹]\s?\d.{0,40}?(?:/|\bper\b|\ban?\b|\beach\b)\s?(?:mo\b|month|year|yr\b|user|seat|member|editor|hour|hr\b|week|person|agent)"
+                        r"|\bbilled (?:monthly|annually|yearly)|\bper (?:month|year|user|seat)\b|pro (?:monat|jahr|nutzer)|par (?:mois|an|utilisateur)\b"
+                        r"|(?:al|por|/) ?(?:mes|mês|año|ano|mese|usuario)\b|[/／]\s?(?:月|年)|月額|每月|월", re.I | re.S)
 _NEWEST = re.compile(r"\W*(?:more|latest|recent) (?:news|stories|articles|posts|videos)\W*", re.I)
 _ASKS = re.compile(
     r"\W*(?:share(?: (?:this|on|via|it))?(?: (?:post|article|page|story|product|with friends))?|sign up(?: (?:for|to) (?:our|the|get|receive)\b.*)?|"
@@ -102,7 +105,7 @@ _ASKS = re.compile(
     r"follow us\b.*|stay (?:in touch|connected|up)\b.*|need (?:more )?help)\W*", re.I | re.S)
 _PANEL = re.compile(r"tab(?!le)|panel|accordion|collaps|expand|toggle|details|answer|faq|content|spec|description", re.I)
 _OPENER = re.compile(r"toggle|question|trigger|accordion|read-?more|show-?more|faq|(?:^|[\s_-])(?:q|head(?:er|ing)?|title)(?:$|[\s_-])", re.I)
-_UNFOLD = re.compile(r"\W*(?:(?:show |see |view |reveal )?(?:the )?(?:answers?|solutions?|hints?|explanation|spoiler|lösung|antwort|réponse|respuesta|答え|答案)\b|(?:read|show|see|view|learn) (?:more|all|full)|more|expand|mehr|weiterlesen|lire la suite|voir plus|leer más|ver más|"
+_UNFOLD = re.compile(r"\W*(?:(?:see|view|show|compare|explore) (?:what.s|(?:all |the |key )?(?:features|details|benefits|specs))|(?:show |see |view |reveal )?(?:the )?(?:answers?|solutions?|hints?|explanation|spoiler|lösung|antwort|réponse|respuesta|答え|答案)\b|(?:read|show|see|view|learn) (?:more|all|full)|more|expand|mehr|weiterlesen|lire la suite|voir plus|leer más|ver más|"
                      r"leggi (?:di più|tutto)|leia mais|もっと見る|続きを読む|展开|展開|查看更多|더 ?보기)", re.I)
 _TABS = re.compile(r"(?:^|[\s_-])(?:tabs?|tab-?(?:content|panels?|group)|accordion|faqs?)(?:$|[\s_-])", re.I)
 # What a form or a shop says later, after a click.
@@ -159,6 +162,7 @@ class _Page:
         self.open_text: dict = {}  # part -> its words that are not covered
         self._open_templates()
         self._free_what_a_drawing_swallowed()
+        self._tables_of_boxes()
         self._name_the_marks_in_tables()
         self._put_streamed_parts_in_place()
         self._texts_from_noscript()
@@ -302,6 +306,26 @@ class _Page:
             self.panels.add(panel)
             _remove(tab)
 
+    def _tables_of_boxes(self) -> None:
+        """A table made of <div role="row">, as price lists often are."""
+        for box in list(self.body.iter("div", "section")):
+            run: list = []
+            for row in [*box, None]:
+                if row is not None and row.tag == "div" and row.get("role") == "row" and len(row) > 1 and (not run or len(row) == len(run[0])):
+                    run.append(row)
+                    continue
+                if len(run) > 2 and all(cell.tag in ("div", "span") for r in run for cell in r):
+                    table = box.makeelement("table")
+                    run[0].addprevious(table)
+                    for r in run:
+                        r.tag = "tr"
+                        r.attrib.pop("class", None)
+                        for cell in r:
+                            cell.tag = "th" if r is run[0] and cell.get("role") == "columnheader" else "td"
+                        r.tail = None
+                        table.append(r)
+                run = []
+
     def _name_the_marks_in_tables(self) -> None:
         """A cell with only a picture of a tick says whether a plan has a feature; give it words."""
         for cell in self.body.iter("td"):
@@ -322,7 +346,8 @@ class _Page:
                 if words:
                     break
             if not words:
-                marks = " ".join(str(v) for el in cell.iter("svg", "use", "i", "span", "img") for k, v in el.items()
+                marks = " ".join(str(v) for el in cell.iter("svg", "use", "i", "span", "img", "div")
+                                 if el.tag != "div" or len(el) == 0 and "icon" in (el.get("class") or "").lower() for k, v in el.items()
                                  if k in ("class", "id", "href", "src", "data-icon", "name", "{http://www.w3.org/1999/xlink}href", "xlink:href"))
                 words = "✓" if _TICK.search(marks) else "✗" if _CROSS.search(marks) else ""
             if words and len(words) < 80:
@@ -665,8 +690,8 @@ def _unseen(el) -> bool:
 
 def _holds_a_table(el) -> bool:
     """Sizes or measures in a box that a button opens. A table of cookies is not one."""
-    for table in el.iter("table"):
-        rows = [row for row in table.iter("tr") if len(row) > 1 and _letters(row.text_content())]
+    for table in [*el.iter("table"), *([el] if el.find(".//div[@role='row']") is not None else [])]:
+        rows = [row for row in table.iter("tr", "div") if (row.tag == "tr" or row.get("role") == "row") and len(row) > 1 and _letters(row.text_content())]
         if len(rows) > 2:
             return not re.search(r"cookie|consent|trackers|subtotal|\bmon?\W*tue?\W*wed?\b", el.text_content(), re.I) \
                 and not any((f.get("type") or "text").lower() in _FIELDS for f in table.iter("input"))
@@ -734,7 +759,8 @@ def _by_name(page: _Page):
         if found and _POPUP.search(found[0]) and "cart" not in names.lower() and page.link_share(el) < .3 \
                 and len(_MONEY.findall(el.text_content()[:2000])) > 2:
             return None  # the prices for larger amounts
-        if found and "recommend" in found[0].lower() and _one_of_several_offers(page, el):
+        if found and "recommend" in found[0].lower() and (
+                _is_a_plan(page, el) or _no_things(el) and len(re.findall(r"[^\W\d_]{3,}", el.text_content())) > 3):
             return None
         if found and _POPUP.search(found[0]) and boxes.count(el.get("class")) > 2 and _between_paragraphs(el):
             return None  # the exercises of a lesson
@@ -848,13 +874,14 @@ def _menus(page: _Page):
     return judge
 
 
-def _one_of_several_offers(page: _Page, el) -> bool:
-    """The plan of a price list that the seller recommends."""
-    if not 20 < page.size[el] < 3000 or page.link_share(el) > .4 or el.getparent() is None or len(el.getparent()) > 12:
-        return False
-    if sum(1 for _ in el.iter("a")) > 5 or not 0 < len(_MONEY.findall(el.text_content())) < 6:
-        return False
-    return any(k is not el and k.tag == el.tag and set(_classes(k)) & set(_classes(el)) and _MONEY.search(k.text_content()) for k in el.getparent())
+def _no_things(el) -> bool:
+    """The recommendations of a report, a card with a badge: other things to read have a link each."""
+    return len({" ".join(a.text_content().split()) for a in el.iter("a")} - {""}) < 3
+
+
+def _is_a_plan(page: _Page, el) -> bool:
+    """A plan of a price list: "$16 per seat a month". Other products under a page have no such price."""
+    return page.link_share(el) < .4 and bool(_PER_MONTH.search(el.text_content()[:20_000]))
 
 
 def _by_title(page: _Page, story: bool = False):
@@ -867,11 +894,6 @@ def _by_title(page: _Page, story: bool = False):
         return count > 2 and page.prose[el] < 200 * count
 
     lists = not story and _lists_pages(page.body)
-
-    def no_things(el) -> bool:
-        """Five recommendations of a report, without a link."""
-        many = sum(1 for _ in el.iter("h3", "h4", "h5", "li", "p"))
-        return 2 * sum(1 for _ in el.iter("a")) < min(many, 6) and not any(True for _ in el.iter("img"))
 
     def elsewhere(el) -> bool:
         """Books, projects and sites that the author recommends, not more pages of this site."""
@@ -904,14 +926,14 @@ def _by_title(page: _Page, story: bool = False):
         if page.manual and page.link_share(el) < .5:
             return None
         text = " ".join(title.text_content().split())
-        if _one_of_several_offers(page, el) or lists and _NEWEST.fullmatch(text):
+        if _is_a_plan(page, el) or lists and _NEWEST.fullmatch(text):
             return None
         if title.tag not in HEADINGS and len(text.split()) < 2:
             return None  # "Recommended" on a price card
         sentences = page.prose[el] > .4 * (page.size[el] - page.size[title])
         if _MORE.fullmatch(text):
             found = (not sentences or cards(el) or page.size[el] < 3000 and "author" in text.lower()) \
-                and not (_COULD_BE_ADVICE.fullmatch(text) and no_things(el))
+                and not (_COULD_BE_ADVICE.fullmatch(text) and _no_things(el))
         elif _ASKS.fullmatch(text):
             found = page.size[el] < 800 and (not sentences or next(el.iter("a", "form", "button", "input"), None) is not None)
         else:

@@ -160,6 +160,9 @@ class Writer:
         if "katex-html" in names or "MathJax_Preview" in names or tag in ("mjx-math", "rp"):
             return True
         if tag == "button":
+            words = el.text_content().strip()
+            if words.endswith(("?", "？")) and len(words) > 9 or any(True for _ in el.iter(*HEADINGS)):
+                return False  # a question, with its answer below
             return not (el.get("aria-expanded") or el.get("aria-controls") or el.find("..") is not None
                         and any(a.tag in HEADINGS or a.tag == "summary" for a in el.iterancestors()))
         before = el.getprevious()

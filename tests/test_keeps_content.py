@@ -444,3 +444,43 @@ def test_more_news_on_a_page_of_news():
         return "".join(f"<article><h3><a href='/{n}'>The comet was seen over Norway on day {n}</a></h3><p>Short words about it.</p></article>" for n in range(a, b))
     html = f"<html><body><h1>Space news</h1><div>{stories(0, 6)}</div><div><h2>More news</h2>{stories(6, 14)}</div></body></html>"
     assert "on day 12" in read_page(html, "https://x.test/space-news/").markdown
+
+
+def test_the_popular_plan_in_a_box_of_its_own():
+    card = "<div class='col'><div class='in'>{}<h3>{}</h3><p>${} <span>per seat a month</span></p><ul><li>{} seats</li><li>Mail</li><li>Phone</li></ul><a href='/buy'>Choose</a></div></div>"
+    text = read(card.format("", "Basic", 5, 1) + card.format("<span>Popular plan</span>", "Team", 16, 5) + card.format("", "Large", 40, 50))
+    assert "$16 per seat" in text
+    free = "<div class='card'>{}<h3>{}</h3><p>{}</p><ul><li><img src='t.svg'> Mail</li><li><img src='t.svg'> Phone</li></ul><a href='/buy'>Choose</a></div>"
+    text = read(free.format("", "Free", "For one") + free.format("<p>Most popular</p>", "Team", "For ten") + free.format("", "Custom", "Talk to us"))
+    assert "Team" in text and "For ten" in text
+
+
+def test_other_products_with_the_class_of_this_one():
+    box = "<div class='box'><h2>You may also like</h2>" + "".join(f"<div><a href='/{n}'>Lamp number {n}</a> ${n}9.00</div>" for n in range(1, 5)) + "</div>"
+    assert "Lamp number 2" not in read(f"<div class='box'><p>This lamp costs $49.00 today.</p></div>{box}")
+
+
+@pytest.mark.parametrize("asked", ["<button><h4>How much does it cost</h4></button>", "<button>How much does it cost?</button>", "<button><span>How much does it cost?</span><svg></svg></button>"])
+def test_a_question_on_a_button(asked):
+    text = read(f"<div>{asked}<div><p>{TOLD}</p></div></div>")
+    assert "How much does it cost" in text and TOLD in text
+
+
+@pytest.mark.parametrize("words", ["See what's included", "Show more", "View all features", "Show details"])
+def test_the_list_of_features_behind_a_button(words):
+    assert "Phone support" in read(f"<div><p>$5 a month</p><button>{words}</button><ul style='display:none'><li>Phone support</li><li>Ten boards for the whole team</li></ul></div>")
+
+
+def test_a_table_made_of_boxes():
+    def row(*cells):
+        return "<div role='row' class='row'>" + "".join(f"<div role='cell' class='c'>{c}</div>" for c in cells) + "</div>"
+    tick = "<div class='icon_check-line'></div>"
+    text = read("<div class='grid'>" + row("Plan", "Basic", "Large") + row("Phone", "—", tick) + row("Seats", "1", "50") + "</div>")
+    assert "| Phone | — | ✓ |" in text and "| Seats | 1 | 50 |" in text
+
+
+def test_a_plan_without_a_price():
+    card = "<div class='boxItem {}'><p>{}</p><h3>{}</h3><p>{}</p><a href='/signup'>Create account</a></div>"
+    text = read("<section>" + card.format("", "Most popular", "Free", "Write without mistakes") + card.format("recommended", "For teams", "Pro", "Reach your goals")
+                + card.format("", "For companies", "Enterprise", "Help for everybody") + "</section>")
+    assert "Write without mistakes" in text and "Reach your goals" in text and "Help for everybody" in text
