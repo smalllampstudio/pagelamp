@@ -41,8 +41,6 @@ CONTROL = re.compile(
     r"sign up|register|previous|prev|next|loading|submit|cancel|apply|clear(?: all)?|reset|filter|sort(?: by)?|advertisement|anzeige|werbung|publicité|publicidad|pubblicità|advertentie|"
     r"in den warenkorb|merken|teilen|drucken|antworten|zitieren|ajouter au panier|partager|imprimer|répondre|añadir al carrito|"
     r"compartir|responder|aggiungi al carrello|condividi|adicionar ao carrinho|compartilhar)\W*", re.I)
-_MORE_HELP = re.compile(r"(?:was|is|did) (?:you find )?this (?:\w+ )?(?:help\w*|useful)(?: to you)?\W*(?:yes|no)?|need (?:more |some )?help\W*|(?:forgot|lost)\b.{0,20}password\W*|"
-                        r"have a (?:coupon|promo|discount|gift|voucher).{0,20}|(?:still )?have (?:a |any |more )?questions?\W*|not a member\b.{0,20}|new here\W*", re.I)
 _ROW_NAMES = frozenset(("td", "th", "dt"))
 _MONEY_ONLY = re.compile(r"~*(?:[$€£¥₹₽₩]|[A-Z]{3}\b)?\s?\d[\d.,' ^~]*[-–]*\s?(?:[$€£¥₹₽₩]|[A-Z]{3}\b|kr\b)?\s?\*?")
 _MONEY = re.compile(r"[$€£¥₹₽₩]|\b(?:USD|EUR|GBP|CHF|JPY|kr)\b", re.I)
@@ -193,7 +191,7 @@ class Writer:
         if tag == "button":
             words = " ".join(el.text_content().split())
             opens = el.get("aria-expanded") or el.get("aria-controls") or any(a.tag in HEADINGS or a.tag == "summary" for a in el.iterancestors())
-            if not opens and (_MORE_HELP.fullmatch(words) or CONTROL.fullmatch(words)):
+            if not opens and CONTROL.fullmatch(words):
                 return True
             if words.endswith(("?", "？")) and len(words) > 9 or _MONEY.search(words) and re.search(r"\d", words) or any(True for _ in el.iter(*HEADINGS)):
                 return False  # a question with its answer below, a plan to choose

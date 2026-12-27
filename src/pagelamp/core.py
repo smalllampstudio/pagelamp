@@ -21,7 +21,7 @@ import socket
 import ssl
 import time
 from collections import Counter, OrderedDict
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from html import unescape as html_unescape
 from urllib.parse import urlsplit
 
@@ -62,7 +62,7 @@ MAX_ROBOTS_BYTES = 512_000
 MAX_LINKS = 500
 CHALLENGE_HINTS = re.compile(
     r"just a moment\.\.\.|checking your browser|verify you are human|"
-    r"are you a robot|captcha|attention required|"
+    r"are you a robot|whether (or not )?you are a human|captcha|attention required|"
     r"enable javascript and cookies to continue",
     re.I,
 )
@@ -181,6 +181,8 @@ def _normalise(url: str) -> str:
 
 def looks_like_challenge(markdown: str, status: int | None = None) -> bool:
     """A short page that asks the reader to prove they are human."""
+    if status is None or status < 400:  # a shop or a blog can have such a question in its form
+        return len(re.findall(r"\w+", markdown)) < 150 and bool(CHALLENGE_HINTS.search(markdown))
     return len(markdown) < 3000 and bool(CHALLENGE_HINTS.search(markdown))
 
 
@@ -820,7 +822,7 @@ def _facts(text: str) -> set[str]:
 def _article_lost(reading, article: str, marked: bool = True) -> bool:
     """True when the article reader kept too little of a page that calls itself an article: a page
     of links to stories, a gallery, a story set in cards."""
-    if not marked and (reading.listing or _facts(reading.markdown) - _facts(article)):
+    if not marked and _facts(reading.markdown) - _facts(article):
         return True  # only the address speaks of a story
     found, all_of_it = _prose(article), _prose(reading.markdown)
     if reading.listing:
@@ -830,6 +832,34 @@ def _article_lost(reading, article: str, marked: bool = True) -> bool:
     return all_of_it > (4 if marked and found >= 60 else 2) * found
 
 
+_LOST = .25  # share of the words of an article; with fewer missing, the article reader may well be right
+
+
+def _with_lost_parts(article: str, reading: str, title: str) -> str:
+    """The same stretch of the page as regions.py reads it, from the title to the last line of the article,
+    when the article reader left out much of that: old blogs have text that stands in no paragraph."""
+    def start(line: str) -> str:
+        return " ".join(_words(_LINK_TEXT.sub(r"\1", line)))[:50]
+
+    known = [s for s in map(start, article.split("\n")) if len(s) > 30]
+    lines = reading.split("\n")
+    starts = [start(line) for line in lines]
+    if not known or known[0] not in starts or known[-1] not in starts:
+        return article
+    first, last = starts.index(known[0]), len(starts) - 1 - starts[::-1].index(known[-1])
+    if last < first:
+        return article
+    named = " ".join(_words(title))
+    first = next((n for n in range(first - 1, -1, -1) if lines[n].startswith("#") and len(starts[n]) > 5
+                  and (lines[n].startswith("# ") or starts[n] in named)), first)
+    part = "\n".join(lines[first:last + 1])
+    if _prose(part) < (1 + _LOST) * _prose(article):
+        return article
+    words = Counter(_words(article))
+    return part if sum((words - Counter(_words(part))).values()) <= .05 * sum(words.values()) else article
+
+
+_LINK_TEXT = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _LINKS = re.compile(r"\[([^\]]*)\]\([^)]*\)|[ \t]+")
 
 
@@ -1082,7 +1112,6 @@ def _markdown_title(text: str) -> str:
 
 def _cut(page: Page, start: int, max_chars: int | None) -> Page:
     """A copy of page holding only the piece of Markdown that was asked for."""
-    from dataclasses import replace
 
     if page.sections is not None and not page.ok:
         return page  # no such section, so nothing to cut
@@ -1117,7 +1146,6 @@ def _cut(page: Page, start: int, max_chars: int | None) -> Page:
 
 def _by_section(page: Page, section: str | None, outline: bool) -> Page:
     """A copy of page holding its outline, or only the text under one heading."""
-    from dataclasses import replace
 
     from . import sections as sec
 
@@ -1340,6 +1368,8 @@ class Reader:
             text = tidy_markdown(text)
             if reading and _article_lost(reading, text, marked_story):
                 text = reading.markdown
+            elif reading:
+                text = _with_lost_parts(text, reading.markdown, page_title(html))
         left_out = _left_out(reading, text) if want.why and reading else [] if want.why else None
         title = page_title(html)
         hidden = None
@@ -1530,9 +1560,17 @@ class Reader:
                         return failed(f"nothing on the page matched {want.wait_for!r} within {timeout} seconds")
                     html = await tab.run("(() => {" + VISIBILITY_JS + "})()", timeout=max(10, timeout))
                     final = await tab.run("location.href")
-                if not html:
-                    return failed(NO_TEXT, answer.status)
-                return await self._read_html(html, final or url, "browser", want, answer.status or 200)
+                    words = str(await tab.run("document.body ? document.body.innerText : ''") or "").strip()
+                    # Scripts that fail can take away the text that the site had sent
+                    sent = "" if words else await tab.sent()
+                page = await self._read_html(html, final or url, "browser", want, answer.status or 200) if html else None
+                if sent and not (page and page.ok):
+                    earlier = await self._read_html(sent, final or url, "http", want, answer.status or 200)
+                    if earlier.ok:
+                        return replace(earlier, mode="browser")
+                if page and not page.ok and looks_like_challenge(words):
+                    page.markdown = words
+                return page or failed(NO_TEXT, answer.status)
             except NoBrowser:
                 return failed(missing())
             except PrivateAddress:
@@ -1595,7 +1633,6 @@ class Reader:
             if page.ok:
                 self._cache_put(key, page)
         if not links and page.ok:
-            from dataclasses import replace
             text = await asyncio.to_thread(drop_link_targets, page.markdown)
             page = replace(page, markdown=text, chars=len(text), total_chars=len(text))
         if section or outline:

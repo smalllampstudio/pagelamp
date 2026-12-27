@@ -28,6 +28,7 @@ QUIET = 0.5  # seconds without a request after which a page counts as finished
 SETTLE_LEAST, SETTLE_MOST = 1.0, 6.0  # seconds after the load event, for what scripts still add
 SETTLE_EMPTY = 2.5  # the least for a page with fewer than FEW letters: its scripts may only be starting
 FEW = 200
+TALLEST = 30_000  # pixels of a page shown at once, so that what loads "on scrolling" loads
 MOST_PIXELS = 100_000  # the height of a picture
 MAX_MESSAGE = 400_000_000
 
@@ -502,6 +503,7 @@ class Tab:
         self._browser, self._session = browser, session
         self.answer = Answer()
         self._frame = self._at = ""  # the page's own frame, and the address it went to last
+        self._document = ""  # the request that brought the page
         self._loaded = asyncio.Event()
         self._asked: dict[str, bool] = {}  # requests without an answer yet
         self._quiet_since = time.monotonic()
@@ -514,7 +516,7 @@ class Tab:
     def _heard(self, method: str, what: dict) -> None:
         if method == "Network.requestWillBeSent":
             if what.get("type") == "Document" and what.get("frameId") == self._frame:
-                self._at = what["request"]["url"]
+                self._at, self._document = what["request"]["url"], what["requestId"]
             if what.get("type") not in ("EventSource", "Media", "Ping", "Prefetch"):
                 self._asked[what["requestId"]] = True
         elif method in ("Network.loadingFinished", "Network.loadingFailed"):
@@ -562,6 +564,7 @@ class Tab:
             return self.answer  # some picture or script never came; the text may well be there
         first = time.monotonic()
         words, same_since, look = -1, first, first
+        tall = False
         while time.monotonic() - first < SETTLE_MOST:
             now = time.monotonic()
             if now >= look:
@@ -572,6 +575,9 @@ class Tab:
                 if count != words:
                     words, same_since = count, now
                 look = time.monotonic() + max(0.2, 4 * (time.monotonic() - now))  # long pages take a while to count
+                if not tall and words >= FEW and self._loaded.is_set():
+                    tall = await self._show_all()
+                    first = max(first, time.monotonic() - SETTLE_LEAST / 2)  # and half a second for what that brings
             now = time.monotonic()
             if self._loaded.is_set() and now - first >= SETTLE_LEAST:
                 quiet = not self._asked and now - self._quiet_since >= QUIET
@@ -580,9 +586,38 @@ class Tab:
                 if words >= FEW and now - first >= 2 * SETTLE_LEAST and now - same_since >= SETTLE_LEAST:
                     break  # the text is there; what still loads are advertisements and counters
             await asyncio.sleep(0.05)
+        if tall:
+            await self._show_window()
         if self._gone:
             raise self._trouble("the page went to an address that cannot be reached", self._gone)
         return self.answer
+
+    async def _show_all(self) -> bool:
+        """Make the window as tall as the page. Lists that go on and parts that wait for the reader to
+        come down to them load, and unlike scrolling it leaves the address and the top of the page alone."""
+        try:
+            height = (await self.call("Page.getLayoutMetrics"))["cssContentSize"]["height"]
+            await self.call("Emulation.setDeviceMetricsOverride", {
+                "width": 0, "height": int(min(height, TALLEST)), "deviceScaleFactor": 0, "mobile": False})
+        except (BrowserError, KeyError):
+            pass  # on its way to another page
+        return True
+
+    async def _show_window(self) -> None:
+        try:
+            await self.call("Emulation.clearDeviceMetricsOverride")
+        except BrowserError:
+            pass
+
+    async def sent(self) -> str:
+        """The page as the site sent it, before its scripts ran."""
+        try:
+            got = await self.call("Network.getResponseBody", {"requestId": self._document})
+        except BrowserError:
+            return ""
+        if got.get("base64Encoded"):
+            return ""
+        return got.get("body") or ""
 
     def _trouble(self, said: str, url: str) -> BrowserError:
         proxy = self._browser.proxy

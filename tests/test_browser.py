@@ -44,6 +44,16 @@ async def pages():
     add("/later", f"<div id=app></div><script>setTimeout(() => app.innerHTML = `<h1>Later</h1>{WORDS}`, 1700)</script>")
     add("/polls", f"<h1>Polls</h1>{WORDS}<script>setInterval(() => fetch('/late'), 100)</script>")
 
+    add("/breaks", f"<title>Breaks</title><h1>Breaks</h1>{WORDS}<script>document.body.innerHTML = ''; throw Error('x')</script>")
+    add("/asks", "<body><form><p>This question is for testing whether you are a human visitor.</p>"
+                 "<label>What code is in the image? <input></label><button>submit</button></form></body>")
+    add("/grows", f"""<h1>Grows</h1><div id=list>{WORDS}<p style="margin-top:4000px">The first part ends.</p></div><p id=end>End</p>
+        <script>new IntersectionObserver((seen, watcher) => {{ if (seen[0].isIntersecting) {{
+            watcher.disconnect(); list.insertAdjacentHTML('beforeend', '<p>The second part of the list came.</p>') }}
+        }}).observe(end)</script>""")
+    add("/window", f"<h1>Window</h1>{WORDS}<div style='height:5000px'></div><p id=size></p>"
+                   "<script>addEventListener('resize', () => size.textContent = 'resized')</script>")
+
     async def wait(_request):
         await asyncio.sleep(1.5)
         return web.Response(text="Loaded later than the page itself, as comments often are.")
@@ -241,3 +251,32 @@ async def test_a_program_that_is_no_browser_fails_at_once(monkeypatch, tmp_path)
     monkeypatch.setenv("PAGELAMP_BROWSER", str(tmp_path / "none"))
     async with Reader(OPEN) as r:
         assert "PAGELAMP_BROWSER" in (await r.read("https://example.com/", mode="browser")).error
+
+
+async def test_text_the_page_only_loads_further_down_is_read(pages):
+    async with Reader(OPEN) as r:
+        page = await r.read(pages + "/grows", mode="browser")
+    assert "The first part ends." in page.markdown and "The second part of the list came." in page.markdown
+    assert page.url.endswith("/grows")
+
+
+async def test_text_that_failing_scripts_took_away_is_read_as_the_site_sent_it(pages):
+    async with Reader(OPEN) as r:
+        page = await r.read(pages + "/breaks", mode="browser")
+    assert page.ok and page.mode == "browser" and "The lamp is filled with oil" in page.markdown
+
+
+async def test_a_question_for_humans_is_named(pages):
+    async with Reader(OPEN) as r:
+        page = await r.read(pages + "/asks", mode="browser")
+    assert not page.ok and "human check" in page.error
+
+
+async def test_the_window_is_put_back_before_the_page_is_read(pages):
+    browser = await b.Browser("PageLamp").start()
+    try:
+        async with browser.tab() as tab:
+            await tab.open(pages + "/window", 20)
+            assert await tab.run("size.textContent") == "resized" and await tab.run("innerHeight") < 2000
+    finally:
+        await browser.close()

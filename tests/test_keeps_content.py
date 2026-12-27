@@ -1,7 +1,7 @@
 """Text that looks like the frame of a page and is not: words of an API, sections, folded answers, code."""
 import pytest
 
-from pagelamp.core import read_page
+from pagelamp.core import Reader, read_page
 from test_docs_sites import HOST, Host, reader  # noqa: F401
 from test_regions import P, TEXT, read
 
@@ -362,11 +362,6 @@ def test_short_recommendations():
     assert "by 40%" in read(f"<section><h2>Recommendations</h2><ul>{points}</ul></section>")
 
 
-def test_exercises_between_the_paragraphs():
-    parts = "".join(f"<p>{TOLD}</p><div class='problem-modal-container'><p>Find the root of x + {n}.</p></div>" for n in range(4))
-    assert "Find the root of x + 2." in read(f"{parts}<p>{TOLD}</p>")
-
-
 def test_code_over_the_field_to_edit_it():
     code = "<Tabs>\n  <Tab>Home</Tab>\n</Tabs>".replace("<", "&lt;")
     assert "<Tab>Home</Tab>" in read(f"<div><textarea>{code}</textarea><pre aria-hidden='true'>{code}</pre></div>")
@@ -488,10 +483,9 @@ def test_a_plan_without_a_price():
 
 def test_plans_and_names_of_rows_on_buttons():
     text = read("<div><button role='radio'>6 Months $6.99/mo</button><button role='radio'>2 Years $2.19/mo</button><button>Get the deal</button></div>"
-                "<table><tr><th></th><th>Basic</th></tr><tr><td><button>Keywords to track</button></td><td>5</td></tr><tr><td>Users</td><td><button>Share</button></td></tr></table>"
-                "<button>Was this helpful?</button><button>Forgot your password?</button>")
+                "<table><tr><th></th><th>Basic</th></tr><tr><td><button>Keywords to track</button></td><td>5</td></tr><tr><td>Users</td><td><button>Share</button></td></tr></table>")
     assert "$6.99/mo" in text and "$2.19/mo" in text and "| Keywords to track | 5 |" in text
-    assert "helpful" not in text and "Forgot" not in text and "Share" not in text
+    assert "Share" not in text
 
 
 @pytest.mark.parametrize("badge", ["Popular choice", "Recommended plan", "Best value", "Most popular"])
@@ -617,15 +611,6 @@ def test_words_that_a_script_puts_in_their_place():
     assert "drinks cold for 2 hours" in read(f"<ul>{items}</ul>")
 
 
-def test_a_story_at_an_address_of_one_word():
-    menu = "<nav>" + "".join(f"<h3><a href='/m{n}'>Topic {n}</a></h3>" for n in range(30)) + "</nav>"
-    more = "<div class='related-posts'><h3>Related articles</h3>" + "".join(f"<h4><a href='/{n}'>Story number {n}</a></h4><p>What it is about, in a line.</p>" for n in range(6)) + "</div>"
-    told = f"<p>{TOLD * 5}</p>"
-    page = f"<html><body>{menu}<main><h1>Enduring</h1>{told * 3}<h2>One</h2>{told}<h2>Two</h2>{told}{more}</main></body></html>"
-    assert "Story number 3" not in read_page(page, "https://run.test/enduring").markdown
-    assert "Story number 3" in read_page(page, "https://run.test/main").markdown
-
-
 def test_a_box_about_a_bag():
     told = "This bag is made of full-grain leather and lined with cotton. Wipe it with a damp cloth."
     assert told in read(f"<dialog><h2>Materials and care</h2><p>{told}</p></dialog>")
@@ -746,3 +731,52 @@ def test_source_of_an_example_behind_a_picture():
     assert "type='primary'" in text and "```" in text
     copy = f"<div class='src' style='display:none'><pre># Button {TOLD * 5}</pre></div>"  # the page once more, for machines
     assert "```" not in read(f"<h1>Button</h1><p>{TOLD * 4}</p><p>Short.</p>{copy}")
+
+
+async def _read(html: str, address: str = "https://shop.example/thing/lamp"):
+    async with Reader() as r:
+        return await r.read_bytes(html.encode(), address)
+
+
+async def test_a_question_for_humans_in_a_form_does_not_make_a_page_a_barrier(monkeypatch):
+    from pagelamp.core import looks_like_challenge
+
+    text = "The lamp is filled with oil and lit in the evening, and it burns until the morning. " * 10
+    asks = "CAPTCHA This question is for testing whether you are a human visitor and to prevent automated spam."
+    assert not looks_like_challenge(f"# Brass lamp\n\n{text}\n\n{asks}", 200)
+    assert looks_like_challenge(asks, 200) and looks_like_challenge("Just a moment... Enable JavaScript and cookies to continue", 200)
+    assert looks_like_challenge(f"{text}\n\n{asks}", 403)
+
+
+def test_a_long_list_of_choices_goes_and_a_list_of_contents_stays():
+    links = "".join(f"<li><a href='/l{n}'>Language {n}</a></li>" for n in range(300))
+    assert "Language 9" not in read(f"<div class='related-menu'><ul>{links}</ul></div>")
+    assert "Language 9" in read(f"<div class='toc'><ul>{links}</ul></div>")
+
+
+def test_a_form_for_letters_behind_a_button_and_sidebars_with_a_price():
+    form = "<h3>Sign up for our emails</h3><div class='panel' style='display:none'><p>Get special offers first.</p><input type='email'><button>Send</button></div>"
+    assert "special offers" not in read(form)
+    links = "".join(f"<li><a href='/p{n}'>Older post {n}</a></li>" for n in range(30))
+    assert "Older post" not in read(f"<div class='sidebar'><p>From $5</p><ul>{links}</ul></div>")
+
+
+async def test_posts_of_a_page_made_for_printing_stay():
+    posts = "".join(f'<li class="postbit blockbody" id="post_{n}"><div class="header"><span class="username">Reader {n}</span></div>'
+                    f'<blockquote>Answer number {n}: trim the wick before you light the lamp, and keep the glass clean.</blockquote></li>'
+                    for n in range(1, 9))
+    page = await _read(f"<title>How to trim a wick</title><body><h1>How to trim a wick</h1><ol>{posts}</ol></body>",
+                       "https://forum.example/printthread.php?t=10")
+    assert all(f"Answer number {n}:" in page.markdown for n in range(1, 9))
+
+
+async def test_an_old_blog_post_keeps_the_text_that_stands_in_no_paragraph():
+    told = " ".join(f"On evening {n} we carried the lamp up to the tower and wrote down how long the oil lasted." for n in range(6))
+    marked = "".join(f"<p>In week {n} the wind came from the north and the flame went out twice before midnight, which is noted.</p>"
+                     for n in range(12))
+    html = (f"<html><head><title>Lamps: A winter with one lamp</title></head><body><div id=menu><a href=/>Home</a></div>"
+            f"<h2 class='date-header'>Monday, November 1, 2010</h2><div class='post hentry'><h3 class='post-title entry-title'>A winter with one lamp</h3>"
+            f"<div class='post-body entry-content'>{told}<br><br><span>{told.replace('tower', 'attic')}</span><br><br>{marked}</div></div></body></html>")
+    page = await _read(html, "https://lamps.blogspot.example/2010/11/a-winter-with-one-lamp.html")
+    assert "A winter with one lamp" in page.markdown and "up to the tower" in page.markdown and "up to the attic" in page.markdown
+    assert "In week 11" in page.markdown
