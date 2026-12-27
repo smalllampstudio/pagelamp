@@ -149,11 +149,12 @@ class _Page:
         self.kept: set = set()  # parts that the caller asked for by name, and all in them
         self.kept_parts: list = []
         self.code: set = set()  # code, names of functions, and all in them
-        self.front = bool(re.fullmatch(r"https?://[^/?#]+/?(?:[a-z]{2}(?:[-_][a-z]{2})?(?:/|$)){0,2}(?:(?:shop|store|blog|news|home|magazine|index|help|support)(?:\.\w+)?/?)?", self.url, re.I)
-                          or re.fullmatch(r"https?://[^/?#]+/[a-z]{3,15}/?", self.url, re.I) and _lists_pages(self.body))  # or of a part of it
+        self.front = bool(re.fullmatch(r"https?://[^/?#]+/?(?:[a-z]{2}(?:[-_][a-z]{2})?(?:/|$)){0,2}(?:(?:shop|store|blog|news|home|main|start|startseite|accueil|inicio|magazine|index|help|support)(?:\.\w+)?/?)?", self.url, re.I)
+                          or re.fullmatch(r"https?://[^/?#]+/[a-z]{3,15}/?", self.url, re.I) and _lists_pages(self.body, False))  # or of a part of it
         self.index: set = set()  # lists of links that are the page, and all in them
         self.clean: set = set()  # covered parts that were looked through and stay
         self.open_text: dict = {}  # part -> its words that are not covered
+        self.items: dict = {}  # item of a list -> it has words that are not covered
         self._open_templates()
         self._free_what_a_drawing_swallowed()
         self._tables_of_boxes()
@@ -650,8 +651,11 @@ def _worth_a_click(page: _Page, el, alone: bool, size: int, names: str, up) -> b
     if (el.get("role") or "").lower() in _ROLES or not size or _POPUP.search(names) or _BESIDE.search(names) or _MENU.search(names):
         return False
     item = next((a for a in islice(el.iterancestors(), 4) if a.tag in ("li", "article")), None)
-    if item is not None and any(True for _ in el.iter(*HEADINGS)) and page.link_share(el) < .3 and not _open_words(item):
-        return True  # an item without any other words: a script puts them in their place
+    if item is not None and any(True for _ in el.iter(*HEADINGS)) and page.link_share(el) < .3:
+        if item not in page.items:
+            page.items[item] = bool(_open_words(item))
+        if not page.items[item]:
+            return True  # an item without any other words: a script puts them in their place
     before, after = (el.getprevious(), el.getnext()) if alone else (None, None)
     above = " ".join(before.text_content().split()) if before is not None and isinstance(before.tag, str) else ""
     below = " ".join(after.text_content().split()) if after is not None and isinstance(after.tag, str) else ""
@@ -693,17 +697,18 @@ def _unseen(el) -> bool:
 
 _ABOUT = re.compile(r"\W*(?:(?:close|schließen|fermer|cerrar|chiudi|sluiten)\b\W*)?(?:(?:product|technical|more|full|key|all) )?(?:information|details|specifications?|specs|materials?|features|description|"
                     r"what.s (?:included|in the box)|(?:results )?includes?|how (?:it|your|this|we|does|to (?!find us|contact))|ingredients|composition|care\b|fit (?:guide|&|and)|siz(?:e|ing) (?:guide|chart)|dimensions|"
-                    r"measurements|warranty|(?:shipping|delivery) (?:&|and|information|options|times|costs)|returns?(?: policy| &| and)|produkt(?:details|information)|größentabelle|material|versand(?! nach)|lieferung|"
+                    r"measurements|warranty|(?:shipping|delivery) (?:&|and|information|options|times|costs)|returns?(?: policy| &| and)|produkt(?:details|information)|größen\w*|material|versand(?! nach)|lieferung|"
                     r"caractéristiques|composition|livraison|guide des tailles|detalles|características|envío|guía de tallas|dettagli|materiali|spedizione)", re.I)
 
 
-_YOURS = re.compile(r"cookie|\b(?:cart|basket|bag|account|log ?in|sign ?in|warenkorb|konto|panier|compte|carrito|cuenta|carrello)\b", re.I)
+_YOURS = re.compile(r"cookie|\b(?:(?:your|my|shopping) (?:\w+ )?(?:cart|basket|bag)|(?:cart|basket|bag) is empty|(?:your|my|an|create) account|warenkorb|(?:mein|dein|ihr) konto|"
+                    r"(?:mon|votre) (?:panier|compte)|(?:mi|tu) (?:carrito|cuenta)|carrello)\b", re.I)
 
 
 def _about_the_thing(page: _Page, el) -> bool:
     """A box that opens over a page and tells more about what the page is about: "What's included", "Materials and care"."""
     if not 60 < page.size.get(el, 0) < 8000 or page.link_share(el) > .3 or not _ABOUT.match(words := " ".join(" ".join(islice(el.itertext(), 40)).split())) \
-            or _YOURS.search(words[:200]):
+            or _YOURS.search(words[:200]) or re.search(r"accept all", el.text_content(), re.I):
         return False
     return not any((f.get("type") or "text").lower() in _FIELDS for f in el.iter("input")) and _CONSENT.search(_names(el)) is None
 
@@ -1038,6 +1043,8 @@ def _more_of_the_front(page: _Page, region) -> list:
         for part in [*el.itersiblings("div", "section", preceding=True), *el.itersiblings("div", "section")]:
             links = sum(1 for _ in part.iter("a")) or 1
             titles = sum(1 for h in part.iter("h2", "h3", "h4") if page.size.get(h))
+            if any((a.get("href") or "").startswith(("tel:", "mailto:")) for a in part.iter("a")):
+                continue  # the foot of the page: how to reach us
             if page.size.get(part, 0) > 200 and titles > 3 and (page.link_share(part) < .6 or part not in page.before and (
                     page.linked[part] / links > MENU_WORDS or titles > .4 * links)):
                 found.append(part)
@@ -1059,8 +1066,17 @@ def _region(page: _Page):
     return page.body
 
 
-def _lists_pages(region) -> bool:
+def _lists_pages(region, all_of_it: bool = True) -> bool:
+    """Its titles lead to other pages. all_of_it=False: without the menus and the boxes at the foot, before they are left out."""
     titles = [h for h in region.iter(*HEADINGS[1:]) if h.text_content().strip()]
+    if not all_of_it:
+        beside: dict = {None: False}
+        for el in region.iter():
+            if isinstance(el.tag, str):
+                names = _names(el) if el is not region else ""
+                beside[el] = beside.get(el.getparent(), False) or el.tag in ("nav", "header", "footer", "aside") or bool(
+                    names and len(names) < 600 and (_BESIDE.search(names) or _MENU.search(names)))
+        titles = [h for h in titles if not beside[h]]
     linked = sum(1 for h in titles if any(not (a.get("href") or "#").startswith("#") for a in h.iter("a"))
                  or any(up.tag == "a" for up in h.iterancestors()))
     return linked >= 5 and linked > .6 * len(titles)
@@ -1074,9 +1090,13 @@ def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...
     base = doc.find(".//base[@href]")
     base = base.get("href") if base is not None else None
     page = _Page(doc, url or "", keep)
+    told: set = set()
     for el in page.order:  # with all that is in them
         if el not in page.about and (el.tag == "dialog" or el.get("role") == "dialog" or _POPUP.search(f"{el.tag} {_names(el)}")) and _about_the_thing(page, el):
-            page.about.update(el.iter())
+            words = "".join(el.text_content().split())
+            if words not in told:  # once: phones have a copy
+                page.about.update(el.iter())
+            told.add(words)
     for judge in (_by_kind(page, hidden), _by_name(page), _by_title(page, story)):
         page.sweep(judge)
     if story:

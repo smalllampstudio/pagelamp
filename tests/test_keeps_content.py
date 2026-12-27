@@ -615,3 +615,25 @@ def test_a_front_page_that_goes_on_after_its_main_part():
 def test_words_that_a_script_puts_in_their_place():
     items = "".join(f"<li><img src='/{n}.jpg'><div><span></span></div><div class='hidden' hidden><h4>Part {n}</h4><p>It keeps drinks cold for {n} hours.</p></div></li>" for n in range(3))
     assert "drinks cold for 2 hours" in read(f"<ul>{items}</ul>")
+
+
+def test_a_story_at_an_address_of_one_word():
+    menu = "<nav>" + "".join(f"<h3><a href='/m{n}'>Topic {n}</a></h3>" for n in range(30)) + "</nav>"
+    more = "<div class='related-posts'><h3>Related articles</h3>" + "".join(f"<h4><a href='/{n}'>Story number {n}</a></h4><p>What it is about, in a line.</p>" for n in range(6)) + "</div>"
+    page = f"<html><body>{menu}<main><h1>Enduring</h1>{P * 3}<h2>One</h2>{P}<h2>Two</h2>{P}{more}</main></body></html>"
+    assert "Story number 3" not in read_page(page, "https://run.test/enduring").markdown
+    assert "Story number 3" in read_page(page, "https://run.test/main").markdown
+
+
+def test_a_box_about_a_bag():
+    told = "This bag is made of full-grain leather and lined with cotton. Wipe it with a damp cloth."
+    assert told in read(f"<dialog><h2>Materials and care</h2><p>{told}</p></dialog>")
+    assert "is empty" not in read("<div class='modal cart-drawer'><h2>Shipping and taxes</h2><p>Your shopping bag is empty. Free delivery starts at fifty.</p></div>")
+
+
+def test_a_long_list_of_covered_answers_takes_little_time():
+    from time import perf_counter
+    answers = "".join(f"<h3><button aria-expanded='false'>Question {n}?</button></h3><div hidden><h4>Answer {n}</h4><p>It takes {n} days in most countries.</p></div>" for n in range(1500))
+    start = perf_counter()
+    read(f"<article>{answers}</article>")
+    assert perf_counter() - start < 5
