@@ -21,6 +21,13 @@ def canonical(url: str) -> str:
     return urlunsplit((p.scheme.lower(), p.netloc.lower(), path, p.query, ""))
 
 
+def _page_key(url: str) -> str:
+    """The same for /guide, /guide/index.html and /guide.md, the Markdown twin docs sites link to."""
+    p = urlsplit(canonical(url))
+    path = re.sub(r"(?:/index\.html?|\.md)$", "", p.path) or "/"
+    return urlunsplit((p.scheme, p.netloc, path, p.query, ""))
+
+
 def scope_of(start_url: str) -> tuple[str, str]:
     """Host and path prefix: https://x.com/docs/intro -> ("x.com", "/docs/")."""
     p = urlsplit(start_url)
@@ -127,12 +134,12 @@ async def read_site(reader: Reader, start: str, max_pages: int = 50, *, batch: i
     scope = scope_of(raw_start)  # before canonical(), which drops the folder's trailing slash
     start = canonical(raw_start)
     queue = [start]
-    seen = {start}
+    seen = {_page_key(start)}
     if use_sitemap:
         for u in await sitemap_urls(reader, start):
             c = canonical(u)
-            if c not in seen and in_scope(c, scope):
-                seen.add(c)
+            if _page_key(c) not in seen and in_scope(c, scope):
+                seen.add(_page_key(c))
                 queue.append(c)
     result = SiteResult(start=start, name="")
     stop = False
@@ -142,8 +149,8 @@ async def read_site(reader: Reader, start: str, max_pages: int = 50, *, batch: i
         for page in await reader.read_many(group, **read_kw):
             for link in page.links:
                 c = canonical(link)
-                if c not in seen and in_scope(c, scope):
-                    seen.add(c)
+                if _page_key(c) not in seen and in_scope(c, scope):
+                    seen.add(_page_key(c))
                     queue.append(c)
             (result.pages if page.ok else result.failed).append(page)
             if on_page is not None and on_page(page) is False:

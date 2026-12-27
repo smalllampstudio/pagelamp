@@ -22,7 +22,7 @@ import time
 import urllib.robotparser
 from collections import Counter, OrderedDict
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from urllib.parse import urlsplit
 
 import certifi
@@ -116,6 +116,9 @@ class Page:
 
     # Set while reading a page with little text, see short_page_kind(). Not part of the result.
     short_kind = "unsure"
+
+    # The site made this Markdown from the whole page, see converted_with_menus(). Not part of the result.
+    with_menus = False
 
     # How many headings a page has that was cut before its end. Not part of the result.
     headings_ahead = 0
@@ -344,8 +347,6 @@ def _site_key(parts) -> tuple[str, int | None]:
 
 def same_site_links(html: str, base_url: str) -> list[str]:
     """Links on the page (menus included) that stay on the same host, at most MAX_LINKS."""
-    from urllib.parse import urljoin
-
     import lxml.html
 
     if not html.strip():
@@ -354,16 +355,100 @@ def same_site_links(html: str, base_url: str) -> list[str]:
         hrefs = lxml.html.fromstring(html).xpath("//a/@href")
     except Exception:
         return []
+    return _on_same_site(hrefs, base_url)
+
+
+_MD_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)
+_MD_CODE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
+_MD_IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)")
+_MD_LINK = re.compile(r"\]\(\s*<?((?:[^\s()<>]|\([^\s()<>]*\))+)|^ {0,3}\[[^\]\n]+\]:\s*<?([^\s>]+)", re.M)
+
+
+def markdown_links(text: str, base_url: str) -> list[str]:
+    """same_site_links() for a page the site sent as Markdown. Links inside code are left out."""
+    for pattern in (_MD_FENCE, _MD_CODE, _MD_IMAGE):
+        text = pattern.sub("", text)
+    return _on_same_site((a or b for a, b in _MD_LINK.findall(text)), base_url)
+
+
+def _on_same_site(hrefs, base_url: str) -> list[str]:
+    from urllib.parse import urljoin
+
     site = _site_key(urlsplit(base_url))
     out: dict[str, None] = {}
     for href in hrefs:
-        url = urljoin(base_url, str(href).strip()).split("#")[0]
-        parts = urlsplit(url)
+        try:
+            url = urljoin(base_url, str(href).strip()).split("#")[0]
+            parts = urlsplit(url)
+        except ValueError:
+            continue  # "http://[broken"
         if parts.scheme in ("http", "https") and _site_key(parts) == site:
             out[url] = None
             if len(out) >= MAX_LINKS:
                 break
     return list(out)
+
+
+def converted_with_menus(headers, text: str) -> bool:
+    """Markdown the host made from the whole web page, menus included.
+
+    Read the Docs does this for every project it hosts. In the HTML of the same page the
+    menus can be told from the text, see docs_markdown().
+    """
+    return "x-rtd-project" in headers or text.lstrip().startswith("[Skip to ")
+
+
+# Sphinx themes mark the document with role="main"; MkDocs has one <article>.
+_DOCS_REGIONS = ('[role="main"] article', '[role="main"]', "main article", "article", "main")
+_NOT_DOCUMENT = "nav,footer,form,button,script,style,noscript,template,.headerlink,.viewcode-link"
+
+
+def docs_markdown(html: str, url: str) -> str:
+    """The whole document of a docs page, without the menus around it; "" when it is not marked.
+
+    The article extractor is made for news pages and leaves out sections of a manual."""
+    import lxml.html
+
+    try:
+        doc = lxml.html.fromstring(_fix_code_lines(mark_code(html)))
+        for selector in _DOCS_REGIONS:
+            hits = doc.cssselect(selector)
+            if len(hits) == 1 and hits[0].xpath(".//h1"):
+                break
+        else:
+            return ""
+        region = hits[0]
+        for el in region.cssselect(_NOT_DOCUMENT):
+            if el.getparent() is not None:
+                el.drop_tree()
+        region.make_links_absolute(url, handle_failures="ignore")
+        for link in region.iter("a"):
+            link.attrib.pop("title", None)  # it says what the link text says
+        square_tables(region)
+        blocks = []
+        for pre in list(region.iter("pre")):
+            if any(el.tag in ("pre", "table") for el in pre.iterancestors()):
+                continue
+            code, tail = pre.find("code"), pre.tail
+            name = re.fullmatch(r"language-(\S+)", (code.get("class") if code is not None else "") or "")
+            blocks.append((name[1] if name else "", unmark_code(pre.text_content()).strip("\n")))
+            pre.clear()
+            pre.tag, pre.tail, pre.text = "p", tail, f"\U00010103{len(blocks) - 1}\U00010103"
+        text = html_to_markdown(lxml.html.tostring(region, encoding="unicode", with_tail=False))
+        return _CODE_PLACE.sub(lambda m: _fenced(m[1], *blocks[int(m[2])]), text)
+    except Exception:
+        return ""
+
+
+_CODE_PLACE = re.compile("^([^\n\U00010103]*)\U00010103(\\d+)\U00010103", re.M)
+
+
+def _fenced(lead: str, language: str, code: str) -> str:
+    """A code block at its place in the text: under a list item it is indented like the item."""
+    fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`{3,}", code)), default=0))
+    indent = re.sub(r"[^\s>]", " ", lead)
+    lines = [fence + language, *code.split("\n"), fence]
+    return lead + "\n".join([lines[0], *((indent + line).rstrip() for line in lines[1:])])
 
 
 def is_private_ip(addr: str, fake_ip_ok: bool = False) -> bool:
@@ -519,6 +604,43 @@ def html_to_markdown(html: str) -> str:
     text = h.handle(html)
     text = re.sub(r"[ \t]+\n", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def square_tables(root) -> None:
+    """Give every row of a table the same columns: a Markdown table has no merged cells.
+
+    A merged cell keeps its text in its first column, the columns it covers stay empty."""
+    for table in root.iter("table"):
+        below: dict[int, int] = {}  # column -> rows still covered by a cell above
+        for row in table.xpath("./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr"):
+            column = 0
+            for cell in [c for c in row if c.tag in ("td", "th")]:
+                while below.get(column):
+                    below[column] -= 1
+                    cell.addprevious(cell.makeelement(cell.tag))
+                    column += 1
+                wide, high = (_span(cell, name) for name in ("colspan", "rowspan"))
+                for n in range(wide):
+                    if high > 1:
+                        below[column + n] = high - 1
+                    if n:
+                        cell.addnext(cell.makeelement(cell.tag))
+                column += wide
+                for paragraph in cell.findall("p")[1:]:  # they share one line
+                    paragraph.text = " " + (paragraph.text or "")
+                for el in cell.iter():  # a bar in the text is not the end of the column
+                    el.text = el.text and el.text.replace("|", "\\|")
+                    if el is not cell:
+                        el.tail = el.tail and el.tail.replace("|", "\\|")
+            while below.get(column):
+                below[column] -= 1
+                row.append(row.makeelement("td"))
+                column += 1
+
+
+def _span(cell, name: str) -> int:
+    value = cell.attrib.pop(name, "1").strip()
+    return min(max(int(value), 1), 100) if value.isdecimal() else 1
 
 
 _SKIP_LINK = re.compile(r"^\s*\[\s*_?skip (?:to|navigation)[^\]]*\]\([^)]*\)\s*\n?", re.I | re.M)
@@ -1084,6 +1206,7 @@ class Reader:
         self._last_browser_use = 0.0
         self._reaper: asyncio.Task | None = None
         # origin -> (fetched at, parser or None when robots.txt could not be read)
+        self._docs_hosts: set[str] = set()  # asked for HTML, see converted_with_menus()
         self._robots: OrderedDict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = OrderedDict()
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._host_last: dict[str, float] = {}
@@ -1215,7 +1338,8 @@ class Reader:
     def _to_page(res, mode: str, raw: bool, url: str | None = None,
                  html: str | None = None, selector: str | None = None,
                  found: list[dict] | None = None, keep_hidden: bool = False,
-                 notes: list[str] | None = None, drop_hidden: bool = False) -> Page:  # noqa: D401
+                 notes: list[str] | None = None, drop_hidden: bool = False,
+                 docs: bool = False) -> Page:  # noqa: D401
         md = res.markdown
         page_url = url or res.url
         html = html if html is not None else (res.html or "")
@@ -1225,6 +1349,8 @@ class Reader:
                         error=f"nothing on the page matches the selector {selector!r}")
         if raw or selector:
             text = raw_md.strip()
+        elif docs and (document := docs_markdown(html, page_url)):
+            text = document
         else:
             article = extract_main(html, page_url)
             text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
@@ -1333,7 +1459,16 @@ class Reader:
         raise last_error or RuntimeError("fetch failed")
 
     async def _fetch_http(self, url: str, want: Want, timeout: int) -> Page:
-        page = await self._fetch_http_once(url, want, timeout, html_only=False)
+        host = urlsplit(url).netloc.lower()
+        page = await self._fetch_http_once(url, want, timeout, html_only=bool(want.selector),
+                                           docs=host in self._docs_hosts)
+        if page.mode == "markdown" and page.ok and page.with_menus:
+            again = await self._fetch_http_once(url, want, timeout, docs=True)
+            if not again.ok or again.mode != "http":
+                return page
+            if len(self._docs_hosts) < MAX_CACHED_SITES:
+                self._docs_hosts.add(host)  # the site's next pages are asked for as HTML at once
+            return again
         # Some sites answer the Markdown request badly (a 404, or their raw MDX source as
         # plain text) while serving the page as HTML. Ask again for HTML only.
         path = urlsplit(url).path
@@ -1346,10 +1481,11 @@ class Reader:
                 return again
         return page
 
-    async def _fetch_http_once(self, url: str, want: Want, timeout: int, html_only: bool) -> Page:
+    async def _fetch_http_once(self, url: str, want: Want, timeout: int, html_only: bool = False,
+                               docs: bool = False) -> Page:
         raw = want.raw
         try:
-            r, body = await self._download(url, timeout, html_only=html_only)
+            r, body = await self._download(url, timeout, html_only=html_only or docs)
         except _Blocked:
             return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
         except Exception as e:
@@ -1372,6 +1508,9 @@ class Reader:
                             error="selector works only on web pages")
             page = await asyncio.to_thread(file_page, final, body, kind, _declared_charset(ctype))
             page.status = r.status_code
+            if kind == "markdown":
+                page.links = await asyncio.to_thread(markdown_links, page.markdown, final)
+                page.with_menus = converted_with_menus(r.headers, page.markdown)
             return page
         html = decode(body, _declared_charset(ctype))
         keep_all = want.raw or bool(want.selector)
@@ -1383,7 +1522,7 @@ class Reader:
         except Exception as e:
             return Page(url=final, ok=False, mode="http", error=_short_error(e))
         page = await asyncio.to_thread(self._to_page, res, "http", raw, final, html, want.selector,
-                                       found, want.keep_hidden, notes, want.drop_hidden)
+                                       found, want.keep_hidden, notes, want.drop_hidden, docs)
 
         page.status = r.status_code
         if not page.ok and page.status == 200 and "minimal_text" not in (page.error or ""):

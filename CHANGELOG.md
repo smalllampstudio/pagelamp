@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.8
+
+- **`pagelamp site` follows links on sites that answer with Markdown.** Read the Docs now serves Markdown to tools that accept it, and 0.1.7 found no links in it, so a docs site such as pytest's or pip's stopped after one page. MCP `list_site_pages` had the same fault.
+- Read the Docs makes that Markdown from the whole web page, side menu and footer included. PageLamp now reads the HTML of those pages and keeps the document only. The pip installation page went from 11,400 characters to 5,000 with the instructions intact. Markdown that a site wrote itself is used as before.
+- `--selector` works on sites that answer with Markdown. Before, it was ignored there.
+- `/guide`, `/guide.md` and `/guide/index.html` count as one page in `pagelamp site`.
+- Word tables with merged cells keep their columns. A merged header cell used to leave the header row shorter than the rows below, and its paragraphs ran together.
+
 ## 0.1.7
 
 - **Read one section of a long page.** `--outline` prints a page's headings, each with a number and the length of its section. `--section "Installation"` or `--section 12` then prints only the text under that heading, with its subsections, word for word as in a full read. MCP `read_page` and the HTTP API take `outline` and `section` too, and MCP mentions them when it cuts a long page. A few words of a heading are enough; when they fit several, PageLamp lists them with their numbers.
