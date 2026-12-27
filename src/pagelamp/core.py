@@ -832,34 +832,6 @@ def _article_lost(reading, article: str, marked: bool = True) -> bool:
     return all_of_it > (4 if marked and found >= 60 else 2) * found
 
 
-_LOST = .25  # share of the words of an article; with fewer missing, the article reader may well be right
-
-
-def _with_lost_parts(article: str, reading: str, title: str) -> str:
-    """The same stretch of the page as regions.py reads it, from the title to the last line of the article,
-    when the article reader left out much of that: old blogs have text that stands in no paragraph."""
-    def start(line: str) -> str:
-        return " ".join(_words(_LINK_TEXT.sub(r"\1", line)))[:50]
-
-    known = [s for s in map(start, article.split("\n")) if len(s) > 30]
-    lines = reading.split("\n")
-    starts = [start(line) for line in lines]
-    if not known or known[0] not in starts or known[-1] not in starts:
-        return article
-    first, last = starts.index(known[0]), len(starts) - 1 - starts[::-1].index(known[-1])
-    if last < first:
-        return article
-    named = " ".join(_words(title))
-    first = next((n for n in range(first - 1, -1, -1) if lines[n].startswith("#") and len(starts[n]) > 5
-                  and (lines[n].startswith("# ") or starts[n] in named)), first)
-    part = "\n".join(lines[first:last + 1])
-    if _prose(part) < (1 + _LOST) * _prose(article):
-        return article
-    words = Counter(_words(article))
-    return part if sum((words - Counter(_words(part))).values()) <= .05 * sum(words.values()) else article
-
-
-_LINK_TEXT = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _LINKS = re.compile(r"\[([^\]]*)\]\([^)]*\)|[ \t]+")
 
 
@@ -1368,8 +1340,6 @@ class Reader:
             text = tidy_markdown(text)
             if reading and _article_lost(reading, text, marked_story):
                 text = reading.markdown
-            elif reading:
-                text = _with_lost_parts(text, reading.markdown, page_title(html))
         left_out = _left_out(reading, text) if want.why and reading else [] if want.why else None
         title = page_title(html)
         hidden = None

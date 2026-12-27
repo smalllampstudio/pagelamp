@@ -764,21 +764,10 @@ def test_a_form_for_letters_behind_a_button_and_sidebars_with_a_price():
 
 
 async def test_posts_of_a_page_made_for_printing_stay():
-    posts = "".join(f'<li class="postbit blockbody" id="post_{n}"><div class="header"><span class="username">Reader {n}</span></div>'
-                    f'<blockquote>Answer number {n}: trim the wick before you light the lamp, and keep the glass clean.</blockquote></li>'
-                    for n in range(1, 9))
-    page = await _read(f"<title>How to trim a wick</title><body><h1>How to trim a wick</h1><ol>{posts}</ol></body>",
-                       "https://forum.example/printthread.php?t=10")
-    assert all(f"Answer number {n}:" in page.markdown for n in range(1, 9))
-
-
-async def test_an_old_blog_post_keeps_the_text_that_stands_in_no_paragraph():
-    told = " ".join(f"On evening {n} we carried the lamp up to the tower and wrote down how long the oil lasted." for n in range(6))
-    marked = "".join(f"<p>In week {n} the wind came from the north and the flame went out twice before midnight, which is noted.</p>"
-                     for n in range(12))
-    html = (f"<html><head><title>Lamps: A winter with one lamp</title></head><body><div id=menu><a href=/>Home</a></div>"
-            f"<h2 class='date-header'>Monday, November 1, 2010</h2><div class='post hentry'><h3 class='post-title entry-title'>A winter with one lamp</h3>"
-            f"<div class='post-body entry-content'>{told}<br><br><span>{told.replace('tower', 'attic')}</span><br><br>{marked}</div></div></body></html>")
-    page = await _read(html, "https://lamps.blogspot.example/2010/11/a-winter-with-one-lamp.html")
-    assert "A winter with one lamp" in page.markdown and "up to the tower" in page.markdown and "up to the attic" in page.markdown
-    assert "In week 11" in page.markdown
+    told = "And keep the glass clean, or it smokes. " * 3
+    posts = "".join(f'<li class="postbit blockbody" id="post_{n}"><div class="header"><div class="datetime">06-2{n}-2011, 05:56 PM</div>'
+                    f'<span class="username">Reader {n}</span></div><div class="title">A lamp that smokes</div><div class="content">'
+                    f'<blockquote class="restore">Answer {n}: trim the wick first. {told}</blockquote></div></li>' for n in range(1, 9))
+    page = await _read(f"<html><head><title>A lamp that smokes</title></head><body><div id='pagetitle'><h1><a href='showthread.php?10'>A lamp that smokes</a></h1>"
+                       f"<p class='description'>Printable View</p></div><ul id='postlist'>{posts}</ul></body></html>", "https://forum.example/printthread.php?t=10")
+    assert all(f"Answer {n}:" in page.markdown for n in range(1, 9))
