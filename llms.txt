@@ -29,8 +29,8 @@ Hidden text (0.1.4 and later): when hidden HTML matches AI-instruction wording, 
 
 - Free alternative to Firecrawl or Jina Reader: PageLamp reads URLs into Markdown locally with no account, key or page limit. It does not search the web or run a model.
 - Claude Code / Cursor / Codex web reading without an API key: add PageLamp as an MCP server (commands above).
-- PDF, Word, PowerPoint, Excel, EPUB to Markdown: `pagelamp file.pdf` or a link to the file. Local files up to 25 MB.
-- llms.txt for a docs site: `pagelamp site https://docs.example.com/` writes llms.txt and llms-full.txt.
+- PDF, Word, PowerPoint, Excel, EPUB to Markdown: `pagelamp file.pdf` or a link to the file. Local files up to 25 MB. Word equations and pictures are left out.
+- llms.txt for a docs site: `pagelamp site https://docs.example.com/` writes llms.txt and llms-full.txt. It stops at 50 pages (`--max-pages N` for more) and says how many more it found. Works on Read the Docs sites from 0.1.8.
 - Documentation pages (0.1.6 and later): section headings stay, and code blocks come in their own fences with the language the page names. On 429 saved pages with 7,506 code blocks, 343 blocks were still missing (1,152 before). Lists made only of links can still be left out, and pictures are not mentioned in the text.
 - One part of a long page (0.1.7 and later): `pagelamp URL --outline` lists the headings with the length of each section; `pagelamp URL --section "Installation"` or `--section 2` prints only that part, word for word as in a full read. In MCP and HTTP: `outline` and `section`. No outline for PDFs, plain text or data files, or for pages without headings.
 - Cloudflare checks, CAPTCHAs: not bypassed. PageLamp stops and reports them.
@@ -40,4 +40,6 @@ Hidden text (0.1.4 and later): when hidden HTML matches AI-instruction wording, 
 
 ## Guides
 
+- [Turn a docs site into Markdown](https://pagelamp.smalllampstudio.com/docs-to-markdown/): A whole section in one file, or only the chapter you need.
+- [Make llms.txt from the command line](https://pagelamp.smalllampstudio.com/llms-txt-generator/): Both files, written from the pages you already have.
 - [Read whole web pages in Claude Code](https://pagelamp.smalllampstudio.com/claude-code-web-pages/): The page's own text, for when an answer about it is not enough.

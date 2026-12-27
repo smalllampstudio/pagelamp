@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llms.txt generator for the command line | PageLamp</title>
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="description" content="Generate llms.txt and llms-full.txt from the pages of your site with one command. Free and open source, no account, no AI model, no page quota.">
+<link rel="canonical" href="https://pagelamp.smalllampstudio.com/llms-txt-generator/">
+<link rel="icon" href="../img/icon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PageLamp">
+<meta property="og:url" content="https://pagelamp.smalllampstudio.com/llms-txt-generator/">
+<meta property="og:title" content="Make llms.txt from the command line">
+<meta property="og:description" content="Generate llms.txt and llms-full.txt from the pages of your site with one command. Free and open source, no account, no AI model, no page quota.">
+<meta property="og:image" content="https://pagelamp.smalllampstudio.com/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PageLamp turning a web page into Markdown in a terminal">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/llms-txt-generator/#page","url":"https://pagelamp.smalllampstudio.com/llms-txt-generator/","name":"llms.txt generator for the command line | PageLamp","description":"Generate llms.txt and llms-full.txt from the pages of your site with one command. Free and open source, no account, no AI model, no page quota.","inLanguage":"en","dateModified":"2026-12-27","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Make llms.txt from the command line","item":"https://pagelamp.smalllampstudio.com/llms-txt-generator/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/llms-txt-generator/#faq","mainEntity":[{"@type":"Question","name":"I used Firecrawl's llms.txt endpoint. Does this replace it?","acceptedAnswer":{"@type":"Answer","text":"For making the two files, yes. Firecrawl removed that endpoint on 10 December 2026. PageLamp runs on your computer and does not use a model to write descriptions. It takes the ones on your pages."}},{"@type":"Question","name":"Is there an online version?","acceptedAnswer":{"@type":"Answer","text":"The command line version is the free one. PageLamp also runs on Apify, where it is paid per page."}},{"@type":"Question","name":"Does it work with WordPress or Shopify?","acceptedAnswer":{"@type":"Answer","text":"Yes, if the pages are public and not behind a bot check. If they need JavaScript, run pagelamp setup once first. You upload the finished files yourself, so check that your host lets you put a file at the root of the site."}},{"@type":"Question","name":"Where do the files go?","acceptedAnswer":{"@type":"Answer","text":"At the root of the site, so that https://example.com/llms.txt opens it."}},{"@type":"Question","name":"How do I keep it up to date?","acceptedAnswer":{"@type":"Answer","text":"Run the command again after you publish. It writes both files from scratch, so keep your hand-edited llms.txt under another name and copy over what is new."}},{"@type":"Question","name":"My robots.txt blocks crawlers. Will it still read my site?","acceptedAnswer":{"@type":"Answer","text":"Add --ignore-robots. That switch is only for sites you run."}}]}]}</script>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="../"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="shade" d="M10.5 4h11l4.5 11H6z"/><rect class="stand" x="15" y="15" width="2" height="9"/><rect class="stand" x="9.5" y="24" width="13" height="3" rx="1.5"/></svg><span>PageLamp</span></a>
+    <nav aria-label="Main">
+      <a class="wide-only" href="../#formats">Formats</a>
+      <a href="../#assistants">MCP</a>
+      <a class="wide-only" href="../#benchmark">Benchmark</a>
+      <a href="../#faq">FAQ</a>
+      <a href="https://github.com/smalllampstudio/pagelamp#readme">Docs</a>
+      <a class="gh" href="https://github.com/smalllampstudio/pagelamp" aria-label="PageLamp on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero wrap guide">
+  <div class="hero-text">
+    <h1>Make llms.txt from the command line</h1>
+    <p class="sub">PageLamp reads the pages of your site and writes <code>llms.txt</code> and <code>llms-full.txt</code>. Titles and descriptions come from the pages, so nothing in them is made up.</p>
+    <div class="install"><div class="code"><pre>uv tool install pagelamp</pre><button class="copy" type="button" data-copy="uv tool install pagelamp" aria-label="Copy install command">Copy</button></div><div class="code"><pre>pagelamp site https://example.com/docs/ --out public</pre><button class="copy" type="button" data-copy="pagelamp site https://example.com/docs/ --out public" aria-label="Copy command">Copy</button></div><p class="hint">Python 3.11 or later, macOS or Linux. With pipx: <code class="nb">pipx install pagelamp</code></p></div>
+    <a class="btn" href="https://github.com/smalllampstudio/pagelamp">View on GitHub</a>
+  </div>
+  <figure class="md"><div class="chrome"><span class="file">llms.txt</span><span class="size">26 pages</span></div><pre tabindex="0"><span class="h"># Astral Docs</span>
+
+&gt; Pages read from https://docs.astral.sh/uv/guides
+
+<span class="h">## Pages</span>
+
+- <span class="l">[Guides overview | uv]</span><span class="c">(https://docs.astral.sh/uv/guides/)</span>: uv is an extremely fast Python package and project manager, written in Rust.
+- <span class="l">[Installing and managing Python | uv]</span><span class="c">(https://docs.astral.sh/uv/guides/install-python/)</span>: A guide to using uv to install Python, including requesting specific versions, automatic installation, viewing installed versions, and more.
+- <span class="l">[Running scripts | uv]</span><span class="c">(https://docs.astral.sh/uv/guides/scripts/)</span>: A guide to using uv to run Python scripts, including support for inline dependency metadata, reproducible scripts, and more.
+- <span class="l">[Using tools | uv]</span><span class="c">(https://docs.astral.sh/uv/guides/tools/)</span>: A guide to using uv to run tools published as Python packages, including one-off invocations with uvx, requesting specific tool versions, installing tools, upgrading tools, and more.
+- <span class="l">[Working on projects | uv]</span><span class="c">(https://docs.astral.sh/uv/guides/projects/)</span>: A guide to using uv to create and manage Python projects, including adding dependencies, running commands, and building publishable distributions.
+- <span class="l">[Building and publishing a package | uv]</span><span class="c">(https://docs.astral.sh/uv/guides/package/)</span>: A guide to using uv to build and publish Python packages to a package index, like PyPI.
+[20 more pages]</pre></figure>
+</section>
+
+<section class="sect wrap" id="files">
+  <div class="head">
+    <h2>Two files, two uses</h2>
+  </div>
+  <table class="formats"><tr><th scope=row>llms.txt</th><td>A list of pages with a line about each. An assistant reads it to decide which page to open.</td></tr><tr><th scope=row>llms-full.txt</th><td>The text of all those pages in one file, for tools that take everything at once.</td></tr></table><p class="more">PageLamp stops at 50 pages and tells you if it found more. For a larger site add <code>--max-pages 300</code>. End the address with a slash, or the pages next to it are read too.</p>
+</section>
+
+<section class="sect wrap" id="edit">
+  <div class="head">
+    <h2>Then make it yours</h2>
+    <p>PageLamp gives you a flat list in the order it read the pages. Edit it before you publish.</p>
+  </div>
+  <ol class="plain"><li>Replace the line under the title with what your product is.</li><li>Delete pages nobody asks an assistant about.</li><li>Sort the rest under headings such as “Getting started” and “API”.</li><li>Same description on every line? Your pages share one meta description. Give each its own, and run the command again.</li></ol>
+</section>
+
+<section class="sect wrap" id="worth">
+  <div class="head">
+    <h2>Is it worth having?</h2>
+    <p>For Google Search, no. Google says <a class="arrowless" href="https://developers.google.com/search/docs/fundamentals/ai-optimization-guide">it ignores the file</a>. Ahrefs looked at 137,210 domains. About 38,000 had a valid file, and <a class="arrowless" href="https://ahrefs.com/blog/llmstxt-study/">97% of those got no requests</a> in May 2026.</p>
+  </div>
+  <p class="body narrow">It is useful when people point an assistant at your docs. They can paste one address, and the assistant finds the right page from there. If you run a docs site or an API, that is a good reason to have one. For a shop or a blog, we would skip it.</p>
+</section>
+
+<section class="sect wrap split faq-split" id="faq">
+  <div class="head">
+    <h2>Questions</h2>
+    <p>Not answered here? <a class="arrowless" href="https://github.com/smalllampstudio/pagelamp/issues">Ask on GitHub</a>.</p>
+  </div>
+  <div class="faq">
+    <details><summary><h3>I used Firecrawl's llms.txt endpoint. Does this replace it?</h3></summary><p>For making the two files, yes. Firecrawl <a class="arrowless" href="https://docs.firecrawl.dev/features/alpha/llmstxt">removed that endpoint on 10 December 2026</a>. PageLamp runs on your computer and does not use a model to write descriptions. It takes the ones on your pages.</p></details>
+    <details><summary><h3>Is there an online version?</h3></summary><p>The command line version is the free one. PageLamp also runs <a class="arrowless" href="https://apify.com/smalllampstudio/pagelamp">on Apify</a>, where it is paid per page.</p></details>
+    <details><summary><h3>Does it work with WordPress or Shopify?</h3></summary><p>Yes, if the pages are public and not behind a bot check. If they need JavaScript, run <code>pagelamp setup</code> once first. You upload the finished files yourself, so check that your host lets you put a file at the root of the site.</p></details>
+    <details><summary><h3>Where do the files go?</h3></summary><p>At the root of the site, so that <code>https://example.com/llms.txt</code> opens it.</p></details>
+    <details><summary><h3>How do I keep it up to date?</h3></summary><p>Run the command again after you publish. It writes both files from scratch, so keep your hand-edited <code>llms.txt</code> under another name and copy over what is new.</p></details>
+    <details><summary><h3>My robots.txt blocks crawlers. Will it still read my site?</h3></summary><p>Add <code>--ignore-robots</code>. That switch is only for sites you run.</p></details>
+  </div>
+</section>
+
+<section class="sect wrap" id="guides">
+  <div class="head"><h2>Also with PageLamp</h2></div>
+  <ul class="guides"><li><a href="../docs-to-markdown/"><b>Turn a docs site into Markdown</b><span>A whole section in one file, or only the chapter you need.</span></a></li><li><a href="../claude-code-web-pages/"><b>Read whole web pages in Claude Code</b><span>The page's own text, for when an answer about it is not enough.</span></a></li></ul>
+</section>
+</main>
+
+<footer class="foot wrap">
+  <span>© 2026 <a href="https://smalllampstudio.com/">Small Lamp Studio</a></span>
+  <nav aria-label="Elsewhere"><a href="https://github.com/smalllampstudio/pagelamp">GitHub</a><a href="https://pypi.org/project/pagelamp/">PyPI</a><a href="https://apify.com/smalllampstudio/pagelamp">Apify</a><a href="https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md">Changelog</a></nav>
+</footer>
+<script src="../app.js" defer></script>
+</body>
+</html>
