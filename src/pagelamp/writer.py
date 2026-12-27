@@ -22,6 +22,7 @@ NEVER = frozenset("script style noscript template svg iframe object embed canvas
 # The link to itself that a docs generator puts beside a heading.
 SELF_LINKS = frozenset("headerlink hash-link header-anchor sl-anchor-link td-heading-self-link anchor-link heading-anchor "
                        "anchorjs-link headline-anchor permalink heading-link octicon-link".split())
+_ICONS = re.compile("[\ue001-\uf8fe]")  # signs that only the icon font of the site can draw
 _SIGNS = re.compile(r"[\s#¶§🔗\u200b\ufeff]*$")
 _LINE = "\ue000"  # a line break inside running text
 
@@ -101,6 +102,11 @@ def _mathml(el) -> str:
     return " ".join(parts)
 
 
+def _two_links(before: str, after: str) -> bool:
+    """[Home](/)[Docs](/docs), but not type[T]."""
+    return after[:1] == "[" and before[-1:] == ")" and "](" in after and "](" in before
+
+
 class Writer:
     def __init__(self, url: str | None = None, base: str | None = None):
         self.url = url or ""
@@ -178,7 +184,7 @@ class Writer:
             if not part:
                 continue
             # "<a>Home</a><a>Docs</a>", "<span>Price</span><span>$5</span>": apart on the screen
-            if out and out[-1] == ")" and part[0] == "[" or out and out[-1].islower() and _MONEY.match(part):
+            if _two_links(out[-400:], part) or out and out[-1].islower() and _MONEY.match(part):
                 out += " "
             out += part
         return out
@@ -229,7 +235,7 @@ class Writer:
         return text
 
     def _link(self, el, text: str) -> str:
-        words = _SPACE.sub(" ", text.replace(_LINE, " ")).strip()
+        words = _SPACE.sub(" ", _ICONS.sub("", text).replace(_LINE, " ")).strip()
         href = el.get("href")
         if _classes(el) & SELF_LINKS and _SIGNS.match(words):
             return ""
@@ -257,7 +263,7 @@ class Writer:
 
     def _line(self, text: str) -> str:
         """Running text as one paragraph."""
-        lines = [_SPACE.sub(" ", line).strip() for line in text.replace("\xa0", " ").split(_LINE)]
+        lines = [_SPACE.sub(" ", line).strip() for line in _ICONS.sub("", text).replace("\xa0", " ").split(_LINE)]
         text = re.sub(r"\n{2,}", "\n\n", "\n".join(lines)).strip()
         return re.sub(r"^(?=(?:#{1,6}\s|```|~~~))", r"\\", text, flags=re.M)
 
@@ -279,7 +285,7 @@ class Writer:
                 out += self._block(child)
             else:
                 piece = self._inline(child)
-                if piece[:1] == "[" and next((part[-1] for part in reversed(run) if part), "") == ")":
+                if _two_links(next((part for part in reversed(run) if part), ""), piece):
                     run.append(" ")
                 run.append(piece)
             run.append(child.tail or "")

@@ -34,6 +34,14 @@ def test_links_stay_apart():
     assert read("<div><a href='/a'>One</a><a href='/b'>Two</a> text</div>") == "[One](https://x.test/a) [Two](https://x.test/b) text"
 
 
+def test_brackets_of_a_type_stay_at_its_name():
+    assert read("<p><a href='/t'>type</a><em>[T]</em> run()<a href='/s'>[source]</a></p>") == "[type](https://x.test/t)*[T]* run()[[source]](https://x.test/s)"
+
+
+def test_signs_of_an_icon_font():
+    assert read(f"<h2>Use<a class='headerlink' href='#use'>\uf0c1</a></h2>{P}<p>\uf015 Home <a href='/x'>\uf09b</a></p>") == "## Use\n\nTEXT\n\nHome"
+
+
 def test_a_picture_in_an_address_is_not_written():
     assert read(f"<p>Look <img src='data:image/svg+xml;base64,AAAA'> here <a href='data:image/png;base64,{'A' * 500}'>icon</a></p>") == "Look here icon"
 
