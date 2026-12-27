@@ -326,3 +326,56 @@ def test_a_long_side_bar_in_the_main_part():
     links = "".join(f"<a href='/{n}'>Page number {n}</a>" for n in range(200))
     html = f"<html><body><main><h1>Lamps</h1>{P * 4}<div class='sidebar'>{links}</div></main></body></html>"
     assert "Page number" not in read_page(html, "https://x.test/lamps").markdown
+
+
+@pytest.mark.parametrize("body, kept", [
+    ("<h3>Where is the manual?</h3><div class='faq-a' hidden><a href='/m.pdf'>Download the manual (PDF)</a></div>", "Download the manual"),
+    ("<div class='accordion-body' style='display:none'><ul><li><a href='/1'>Lecture one</a></li><li><a href='/2'>Lecture two</a></li></ul></div>", "Lecture two"),
+    ("<ul id='rest' hidden><li><a href='/1'>A chapter about rivers</a></li><li><a href='/2'>A chapter about lakes</a></li></ul><button>Show more</button>", "about lakes"),
+    ("<button>Show answer</button><div class='answer' style='display:none'>42</div>", "42"),
+    ("<h3>Is it dishwasher safe?</h3><div class='a' hidden>No</div>", "No"),
+    (f"<div style='visibility:hidden'><div role='region'><p>{TOLD}</p></div></div>", TOLD),
+    ("<dialog><h2>Size guide</h2><table><tr><th>Size</th><th>Width</th></tr><tr><td>Queen</td><td>90 in</td></tr><tr><td>King</td><td>108 in</td></tr></table></dialog>", "| King | 108 in |")])
+def test_what_a_click_opens(body, kept):
+    assert kept in read(body)
+
+
+@pytest.mark.parametrize("cover", ["aria-hidden='true'", "style='display:none'"])
+@pytest.mark.parametrize("part", [
+    "<ul class='marquee__content' {}><li>Free shipping on all orders</li><li>Made in Portugal</li></ul>",
+    "<div class='slide content' {}><p>Free shipping on all orders</p></div>",
+    "<table class='x' {}><tr><th>Size</th><th>Free shipping on all orders</th></tr><tr><td>Queen</td><td>90</td></tr><tr><td>King</td><td>108</td></tr></table>"])
+def test_a_hidden_copy_does_not_come_twice(part, cover):
+    assert read(part.format("") + part.format(cover)).count("Free shipping on all orders") == 1
+    assert read(part.format(cover) + part.format(cover)).count("Free shipping on all orders") < 2
+
+
+def test_stories_on_another_address_of_the_same_site():
+    links = "".join(f"<li><a href='https://www.example.com/{n}'>The story of the bridge, part {n}</a></li>" for n in range(9))
+    for title in ("Related stories", "Similar products", "Related links"):
+        html = f"<html><body><main><h1>Lamps</h1>{P * 4}<section><h2>{title}</h2><ul>{links}</ul></section></main></body></html>"
+        assert "part 3" not in read_page(html, "https://news.example.com/lamps").markdown
+
+
+def test_short_recommendations():
+    points = "".join(f"<li>Raise the budget by {n}0%</li>" for n in range(1, 6))
+    assert "by 40%" in read(f"<section><h2>Recommendations</h2><ul>{points}</ul></section>")
+
+
+def test_exercises_between_the_paragraphs():
+    parts = "".join(f"<p>{TOLD}</p><div class='problem-modal-container'><p>Find the root of x + {n}.</p></div>" for n in range(4))
+    assert "Find the root of x + 2." in read(f"{parts}<p>{TOLD}</p>")
+
+
+def test_code_over_the_field_to_edit_it():
+    code = "<Tabs>\n  <Tab>Home</Tab>\n</Tabs>".replace("<", "&lt;")
+    assert "<Tab>Home</Tab>" in read(f"<div><textarea>{code}</textarea><pre aria-hidden='true'>{code}</pre></div>")
+
+
+def test_a_box_of_source_code():
+    text = read("<div class='sourcecode' aria-hidden='true'>import a\n\ndef b():\n    return a.c\n</div>")
+    assert "```\nimport a\n\ndef b():\n    return a.c\n```" in text
+
+
+def test_names_of_icons():
+    assert read("<ul><li><i class='material-icons md-18'>co_present</i> Lecture videos</li></ul>") == "- Lecture videos"
