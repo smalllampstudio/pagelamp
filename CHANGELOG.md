@@ -4,9 +4,11 @@
 
 - **`pagelamp site` follows links on sites that answer with Markdown.** Read the Docs now serves Markdown to tools that accept it, and 0.1.7 found no links in it, so a docs site such as pytest's or pip's stopped after one page. MCP `list_site_pages` had the same fault.
 - Read the Docs makes that Markdown from the whole web page, side menu and footer included. PageLamp now reads the HTML of those pages and keeps the document only. The pip installation page went from 11,400 characters to 5,000 with the instructions intact. Markdown that a site wrote itself is used as before.
-- `--selector` works on sites that answer with Markdown. Before, it was ignored there.
-- `/guide`, `/guide.md` and `/guide/index.html` count as one page in `pagelamp site`.
-- Word tables with merged cells keep their columns. A merged header cell used to leave the header row shorter than the rows below, and its paragraphs ran together.
+- `--selector` works on sites that answer with Markdown. Before, it ended with an error there.
+- `/guide`, `/guide.md` and `/guide/index.html` count as one page in `pagelamp site`. When it stops at `--max-pages`, it now says how many more pages it had found, and a page that may need the browser is marked in the list.
+- Word: a title in the Title style is the document's first heading. Before, it came out as plain text and the first section heading was printed twice.
+- Word tables: merged cells keep their columns, several lines in one cell are separated by `<br>`, and a `|` inside a cell no longer starts a new column.
+- Not solved yet: Word equations are left out without a note.
 
 ## 0.1.7
 

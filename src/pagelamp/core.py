@@ -119,6 +119,8 @@ class Page:
 
     # The site made this Markdown from the whole page, see converted_with_menus(). Not part of the result.
     with_menus = False
+    # The text is the document a docs site marks in its HTML, see docs_markdown(). Not part of the result.
+    whole_document = False
 
     # How many headings a page has that was cut before its end. Not part of the result.
     headings_ahead = 0
@@ -361,14 +363,18 @@ def same_site_links(html: str, base_url: str) -> list[str]:
 _MD_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)
 _MD_CODE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
 _MD_IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)")
-_MD_LINK = re.compile(r"\]\(\s*<?((?:[^\s()<>]|\([^\s()<>]*\))+)|^ {0,3}\[[^\]\n]+\]:\s*<?([^\s>]+)", re.M)
+_MD_LINK = re.compile(r"\]\(\s*<?((?:[^\s()<>]|\([^\s()<>]*\))+)|^ {0,3}\[[^\]\n]+\]:\s*<?([^\s>]+)"
+                      r"|<(https?://[^\s<>]+)>", re.M)
 
 
 def markdown_links(text: str, base_url: str) -> list[str]:
     """same_site_links() for a page the site sent as Markdown. Links inside code are left out."""
+    from html import unescape
+
     for pattern in (_MD_FENCE, _MD_CODE, _MD_IMAGE):
         text = pattern.sub("", text)
-    return _on_same_site((a or b for a, b in _MD_LINK.findall(text)), base_url)
+    found = (next(filter(None, groups)) for groups in _MD_LINK.findall(text))
+    return _on_same_site((re.sub(r"\\([_*()~&#-])", r"\1", unescape(href)) for href in found), base_url)
 
 
 def _on_same_site(hrefs, base_url: str) -> list[str]:
@@ -418,12 +424,15 @@ def docs_markdown(html: str, url: str) -> str:
         else:
             return ""
         region = hits[0]
+        _name_tabs(region)
         for el in region.cssselect(_NOT_DOCUMENT):
             if el.getparent() is not None:
                 el.drop_tree()
         region.make_links_absolute(url, handle_failures="ignore")
         for link in region.iter("a"):
             link.attrib.pop("title", None)  # it says what the link text says
+        for formula in region.cssselect("img.math"):
+            formula.tag, formula.text = "span", formula.get("alt")
         square_tables(region)
         blocks = []
         for pre in list(region.iter("pre")):
@@ -435,11 +444,30 @@ def docs_markdown(html: str, url: str) -> str:
             pre.clear()
             pre.tag, pre.tail, pre.text = "p", tail, f"\U00010103{len(blocks) - 1}\U00010103"
         text = html_to_markdown(lxml.html.tostring(region, encoding="unicode", with_tail=False))
+        text = tidy_markdown(_CODE_MARKS.sub("", text))  # before the code comes back: that stays exact
         return _CODE_PLACE.sub(lambda m: _fenced(m[1], *blocks[int(m[2])]), text)
     except Exception:
         return ""
 
 
+def _name_tabs(region) -> None:
+    """Put the label of a tab above the text it opens."""
+    panels = {el.get("id"): el for el in region.xpath(".//*[@id]")}
+    for tab in region.xpath(".//button[@role='tab']"):
+        label = " ".join(tab.text_content().split())
+        panel = panels.get(tab.get("aria-controls"))
+        if panel is None or not label:
+            tab.tag = "p"
+            continue
+        name = panel.makeelement("p")
+        strong = name.makeelement("strong")
+        strong.text = label
+        name.append(strong)
+        name.tail, panel.text = panel.text, None
+        panel.insert(0, name)
+
+
+_CODE_MARKS = re.compile("[\U00010100-\U00010102\U00010104-\U0001013f]")  # what mark_code() left in the text
 _CODE_PLACE = re.compile("^([^\n\U00010103]*)\U00010103(\\d+)\U00010103", re.M)
 
 
@@ -602,45 +630,89 @@ def html_to_markdown(html: str) -> str:
     h.body_width = 0
     h.ignore_images = True
     text = h.handle(html)
+    text = text.replace(_TABLE_START, "")
+    if _CELL_LINE in text:  # one <br> between two lines of a cell, none at its ends
+        text = re.sub(rf"(?<!\\)\|[ {_CELL_LINE}]*{_CELL_LINE}[ {_CELL_LINE}]*", "| ", text)
+        text = re.sub(rf"[ {_CELL_LINE}]*{_CELL_LINE}[ {_CELL_LINE}]*\|", " |", text)
+        text = re.sub(rf"[ {_CELL_LINE}]*{_CELL_LINE}[ {_CELL_LINE}]*", "<br>", text)
     text = re.sub(r"[ \t]+\n", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def square_tables(root) -> None:
-    """Give every row of a table the same columns: a Markdown table has no merged cells.
+_CELL_LINE, _TABLE_START = "\U0001013e", "\U0001013f"  # written as <br> and as nothing by html_to_markdown()
+_LINES = ("p", "div", "li", "ul", "ol", "dl", "dt", "dd", "blockquote", "section", "figure", "figcaption",
+          "h1", "h2", "h3", "h4", "h5", "h6")
 
-    A merged cell keeps its text in its first column, the columns it covers stay empty."""
-    for table in root.iter("table"):
-        below: dict[int, int] = {}  # column -> rows still covered by a cell above
+
+def square_tables(root) -> None:
+    """Prepare tables for Markdown, where a row is one line and every row has the same columns.
+
+    A merged cell keeps its text in its first column, the columns it covers stay empty.
+    Lines, lists and code inside a cell are kept apart with <br>."""
+    for table in list(root.iter("table")):
+        if table.find(".//table") is not None:
+            continue  # it only places other tables
+        rows = []
         for row in table.xpath("./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr"):
+            cells = [c for c in row if c.tag in ("td", "th")]
+            if cells:
+                rows.append((row, cells))
+            else:
+                row.drop_tree()
+        spans = [[(_span(c, "colspan"), _span(c, "rowspan")) for c in cells] for _, cells in rows]
+        # colspan="99" means "the whole row"
+        width = max((sum(wide if wide <= 20 else 1 for wide, _ in row) for row in spans), default=0)
+        below: dict[int, int] = {}  # column -> rows still covered by a cell above
+        for (row, cells), sizes in zip(rows, spans):
             column = 0
-            for cell in [c for c in row if c.tag in ("td", "th")]:
+            for cell, (wide, high) in zip(cells, sizes):
                 while below.get(column):
                     below[column] -= 1
                     cell.addprevious(cell.makeelement(cell.tag))
                     column += 1
-                wide, high = (_span(cell, name) for name in ("colspan", "rowspan"))
-                for n in range(wide):
+                for n in range(min(wide, width)):
                     if high > 1:
-                        below[column + n] = high - 1
+                        below[column] = high - 1
                     if n:
                         cell.addnext(cell.makeelement(cell.tag))
-                column += wide
-                for paragraph in cell.findall("p")[1:]:  # they share one line
-                    paragraph.text = " " + (paragraph.text or "")
-                for el in cell.iter():  # a bar in the text is not the end of the column
-                    el.text = el.text and el.text.replace("|", "\\|")
-                    if el is not cell:
-                        el.tail = el.tail and el.tail.replace("|", "\\|")
+                    column += 1
+                _on_one_row(cell)
             while below.get(column):
                 below[column] -= 1
                 row.append(row.makeelement("td"))
                 column += 1
+        start = table.makeelement("p")  # keeps it apart from a table right above it
+        start.text = _TABLE_START
+        table.addprevious(start)
 
 
 def _span(cell, name: str) -> int:
     value = cell.attrib.pop(name, "1").strip()
-    return min(max(int(value), 1), 100) if value.isdecimal() else 1
+    return max(int(value[:5]), 1) if value.isdecimal() else 1
+
+
+def _on_one_row(cell) -> None:
+    for pre in cell.findall(".//pre"):
+        lines = [line for line in pre.text_content().split("\n") if line.strip()]
+        tail = pre.tail
+        pre.clear()
+        pre.tag, pre.tail = "div", tail
+        for line in lines:
+            code = pre.makeelement("code")
+            code.text, code.tail = line, _CELL_LINE
+            pre.append(code)
+    for el in list(cell.iter()):
+        if el.tag == "br":
+            el.tag, el.text = "span", _CELL_LINE
+        elif el.tag in _LINES:
+            el.tag = "span"
+            el.text = _CELL_LINE + (el.text or "")
+            el.tail = _CELL_LINE + (el.tail or "")
+    for el in cell.iter():  # a bar in the text does not end the column
+        if isinstance(el.tag, str):
+            el.text = el.text and el.text.replace("|", "\\|")
+        if el is not cell:
+            el.tail = el.tail and el.tail.replace("|", "\\|")
 
 
 _SKIP_LINK = re.compile(r"^\s*\[\s*_?skip (?:to|navigation)[^\]]*\]\([^)]*\)\s*\n?", re.I | re.M)
@@ -1347,10 +1419,11 @@ class Reader:
         if selector and not _selector_matches(html, selector):
             return Page(url=page_url, ok=False, mode=mode, status=res.status_code,
                         error=f"nothing on the page matches the selector {selector!r}")
-        if raw or selector:
-            text = raw_md.strip()
-        elif docs and (document := docs_markdown(html, page_url)):
+        document = docs_markdown(html, page_url) if docs else ""
+        if document:
             text = document
+        elif raw or selector:
+            text = raw_md.strip()
         else:
             article = extract_main(html, page_url)
             text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
@@ -1361,7 +1434,8 @@ class Reader:
                     text = restore_headings(text, html)
                 except Exception:
                     pass  # the text without its headings is still right
-        text = tidy_markdown(text)
+        if not document:
+            text = tidy_markdown(text)
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
         hidden = None
@@ -1399,7 +1473,7 @@ class Reader:
                     text = "\n\n".join([text, *(item["passage"] for item in found or [])]).strip()
                 hidden = {"notes": [SKIPPED]}
         links = same_site_links(html, page_url)
-        return Page(
+        page = Page(
             links=links, **meta, hidden=hidden,
             url=page_url, ok=bool(res.success and text), markdown=text, title=title, mode=mode,
             status=res.status_code, chars=len(text),
@@ -1407,6 +1481,8 @@ class Reader:
             "the page has no readable text" if res.success else
             _short_error(Exception(res.error_message or "fetch failed")),
         )
+        page.whole_document = bool(document)
+        return page
 
     def _make_client(self) -> httpx.AsyncClient:
         ctx = ssl.create_default_context(cafile=certifi.where())
@@ -1460,14 +1536,22 @@ class Reader:
 
     async def _fetch_http(self, url: str, want: Want, timeout: int) -> Page:
         host = urlsplit(url).netloc.lower()
-        page = await self._fetch_http_once(url, want, timeout, html_only=bool(want.selector),
-                                           docs=host in self._docs_hosts)
-        if page.mode == "markdown" and page.ok and page.with_menus:
-            again = await self._fetch_http_once(url, want, timeout, docs=True)
-            if not again.ok or again.mode != "http":
+        docs = not want.raw and not want.selector
+        if docs and host in self._docs_hosts:  # its HTML is what we want, see converted_with_menus()
+            page = await self._fetch_http_once(url, want, timeout, docs=True)
+            if page.whole_document or page.mode == "blocked" or page.status == 429:
                 return page
+            await self._wait_turn(url)
+            again = await self._fetch_http_once(url, want, timeout)
+            return again if again.ok else page
+        page = await self._fetch_http_once(url, want, timeout, html_only=bool(want.selector))
+        if docs and page.ok and page.with_menus:
+            await self._wait_turn(url)
+            again = await self._fetch_http_once(url, want, timeout, docs=True)
+            if not again.ok or not again.whole_document:
+                return page  # the Markdown has menus in it, but it is complete
             if len(self._docs_hosts) < MAX_CACHED_SITES:
-                self._docs_hosts.add(host)  # the site's next pages are asked for as HTML at once
+                self._docs_hosts.add(host)
             return again
         # Some sites answer the Markdown request badly (a 404, or their raw MDX source as
         # plain text) while serving the page as HTML. Ask again for HTML only.

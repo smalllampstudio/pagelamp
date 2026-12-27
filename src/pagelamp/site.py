@@ -24,7 +24,7 @@ def canonical(url: str) -> str:
 def _page_key(url: str) -> str:
     """The same for /guide, /guide/index.html and /guide.md, the Markdown twin docs sites link to."""
     p = urlsplit(canonical(url))
-    path = re.sub(r"(?:/index\.html?|\.md)$", "", p.path) or "/"
+    path = re.sub(r"(?:/index)?\.md$|/index\.html?$", "", p.path) or "/"
     return urlunsplit((p.scheme, p.netloc, path, p.query, ""))
 
 
@@ -110,6 +110,7 @@ class SiteResult:
     name: str
     pages: list[Page] = field(default_factory=list)
     failed: list[Page] = field(default_factory=list)
+    left: int = 0  # pages found but not read, because max_pages was reached
 
     @property
     def llms_txt(self) -> str:
@@ -157,6 +158,7 @@ async def read_site(reader: Reader, start: str, max_pages: int = 50, *, batch: i
                 stop = True
             if stop or len(result.pages) >= max_pages:
                 break
+    result.left = len(queue)
     first = result.pages[0] if result.pages else None
     result.name = (first.site_name or first.title if first else "") or scope[0]
     return result

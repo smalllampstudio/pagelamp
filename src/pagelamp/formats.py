@@ -300,7 +300,9 @@ def _strip_tags(html: str) -> str:
 def _docx(body: bytes) -> tuple[str, str]:
     import mammoth
 
-    result = mammoth.convert_to_html(io.BytesIO(body))
+    # Pictures are not in the text, and one large one would be too much for the HTML parser.
+    result = mammoth.convert_to_html(io.BytesIO(body), convert_image=lambda image: [],
+                                     style_map="p[style-name='Title'] => h1:fresh")
     from .core import html_to_markdown, square_tables
 
     html = result.value

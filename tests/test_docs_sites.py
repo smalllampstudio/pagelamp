@@ -49,9 +49,9 @@ async def reader(monkeypatch):
 
 def test_markdown_links():
     text = ("[a](/a) [b](b.md \"Title\") <https://docs.example.test/c> ![logo](/logo.png) [d][ref] [mail](mailto:x@y.z)\n\n"
-            "[ref]: https://docs.example.test/d\n\n`[no](/inline)`\n\n```\n[no](/fenced)\n```\n[out](https://other.test/x)\n")
+            "[ref]: https://docs.example.test/d\n\n[q](/q?a=1&amp;b=2) [u](/snake\\_case)\n\n`[no](/inline)`\n\n```\n[no](/fenced)\n```\n[out](https://other.test/x)\n")
     links = core.markdown_links(text, HOST + "/guide/")
-    assert {HOST + "/a", HOST + "/guide/b.md", HOST + "/d"} <= set(links)
+    assert {HOST + path for path in ("/a", "/guide/b.md", "/c", "/d", "/q?a=1&b=2", "/snake_case")} <= set(links)
     assert not [u for u in links if "inline" in u or "fenced" in u or "logo" in u or "other.test" in u or "mailto" in u]
 
 
@@ -85,6 +85,28 @@ async def test_markdown_kept_when_the_html_fails(reader):
     assert page.ok and page.mode == "markdown" and "# Welcome" in page.markdown
 
 
+async def test_markdown_kept_when_the_document_is_not_marked(reader):
+    page = "<html><body><h1>Theme</h1><ul><li><a href='https://a.test'>Example</a></li></ul></body></html>"
+    host = reader.serve(Host({"/en/latest/": page}, {"/en/latest/": with_menus("Theme")}, {"x-rtd-project": "example"}))
+    page = await reader.read(HOST + "/en/latest/", mode="http")
+    assert page.mode == "markdown" and "# Theme" in page.markdown and len(host.asked) == 2
+
+
+async def test_markdown_when_a_later_html_page_fails(reader):
+    reader.serve(Host({"/en/latest/": manual("Welcome")}, {p: with_menus(p) for p in ("/en/latest/", "/en/latest/b")},
+                      {"x-rtd-project": "example"}))
+    assert (await reader.read(HOST + "/en/latest/", mode="http")).mode == "http"
+    page = await reader.read(HOST + "/en/latest/b", mode="http")
+    assert page.ok and page.mode == "markdown"
+
+
+async def test_full_page_takes_what_the_site_sends(reader):
+    host = reader.serve(Host({"/en/latest/": manual("Welcome")}, {"/en/latest/": with_menus("Welcome")},
+                             {"x-rtd-project": "example"}))
+    page = await reader.read(HOST + "/en/latest/", mode="http", raw=True)
+    assert "API menu entry" in page.markdown and len(host.asked) == 1
+
+
 async def test_written_markdown_is_kept(reader):
     host = reader.serve(Host({"/guide": manual("Guide")}, {"/guide": f"# Guide\n\n{SENTENCE * 6}"}))
     page = await reader.read(HOST + "/guide", mode="http")
@@ -113,13 +135,57 @@ def test_docs_markdown_keeps_the_whole_document():
     assert core.docs_markdown("<html><body><p>No region marked.</p></body></html>", HOST) == ""
 
 
-def test_merged_cells_keep_their_columns():
-    root = lxml.html.fragment_fromstring(
-        "<table><tr><td rowspan='2'>tall</td><td colspan='2'><p>wide</p><p>more</p></td></tr>"
-        "<tr><td>11</td><td rowspan='2'>right</td></tr><tr><td>20</td><td>21</td></tr></table>", create_parent="div")
+def test_docs_code_stays_exact():
+    code = "a = 1\n\n\n\n[tip](#here)\nb = 2"
+    text = core.docs_markdown(manual("M", f"<p>Run this:</p><pre><code class='language-python'>{code}</code></pre>"
+                                          f"<p>And again:</p><pre>{code}</pre>"), HOST)
+    assert text.count(code) == 2 and "Run this:\n" in text
+    assert not [c for c in text if 0x10100 <= ord(c) <= 0x1013F]
+
+
+def test_docs_tabs_keep_their_names():
+    text = core.docs_markdown(manual("M", """<div role="tablist"><button role="tab" aria-controls="p0">Apples</button>
+<button role="tab" aria-controls="p1">Pears</button></div><div id="p0" role="tabpanel">Red fruit.</div>
+<div id="p1" role="tabpanel"><p>Green fruit.</p></div><button>Copy</button>
+<p>So <img class="math" src="x.png" alt="E = mc^2">.</p>"""), HOST)
+    assert "**Apples**\n\nRed fruit." in text and "**Pears**\n\nGreen fruit." in text and "Copy" not in text
+    assert text.count("Apples") == 1 and "So E = mc^2." in text
+
+
+def table_text(html):
+    root = lxml.html.fragment_fromstring(html, create_parent="div")
     core.square_tables(root)
-    text = core.html_to_markdown(lxml.html.tostring(root, encoding="unicode"))
-    assert text.splitlines() == ["| tall | wide more |  |", "| --- | --- | --- |", "|  | 11 | right |", "| 20 | 21 |  |"]
+    return core.html_to_markdown(lxml.html.tostring(root, encoding="unicode"))
+
+
+@pytest.mark.parametrize("cell, expected", [
+    ("one<br>two", "one<br>two"),
+    ("<p>one</p>\n<p>two</p>", "one<br>two"),
+    ("<p>Pick:</p><ul>\n<li>one</li>\n<li><p><b>two</b> x</p></li>\n</ul>", "Pick:<br>one<br>**two** x"),
+    ("<div class='highlight'><pre>a = 1\n\nb | c</pre></div>", "`a = 1`<br>`b \\| c`"),
+    ("<p></p>", ""),
+    ("a <em>b</em> c", "a _b_ c"),
+])
+def test_a_cell_stays_on_its_row(cell, expected):
+    text = table_text(f"<table><tr><th>K</th><th>V</th></tr><tr><td>{cell}</td><td>end</td></tr></table>")
+    lines = text.replace("| | end", "|  | end").splitlines()
+    assert lines == ["| K | V |", "| --- | --- |", f"| {expected} | end |"]
+
+
+def test_odd_tables():
+    row = "<tr><td>a</td><td>b</td></tr>"
+    assert table_text(f"<table><tr></tr><tr><td colspan='99'>all</td></tr>{row}</table>").splitlines() == [
+        "| all |  |", "| --- | --- |", "| a | b |"]
+    assert "|\n\n|" in table_text(f"<table>{row}{row}</table><table>{row}{row}</table>")
+    nested = table_text(f"<table><tr><td><table>{row}{row}</table></td><td>side</td></tr></table>")
+    assert "| a | b |" in nested and "side" in nested
+
+
+def test_merged_cells_keep_their_columns():
+    text = table_text(
+        "<table><tr><td rowspan='2'>tall</td><td colspan='2'><p>wide</p><p>more</p></td></tr>"
+        "<tr><td>11</td><td rowspan='2'>right</td></tr><tr><td>20</td><td>21</td></tr></table>")
+    assert text.splitlines() == ["| tall | wide<br>more |  |", "| --- | --- | --- |", "|  | 11 | right |", "| 20 | 21 |  |"]
 
 
 def test_word_merged_header():
@@ -130,3 +196,24 @@ def test_word_merged_header():
              + cell.format("", "L") + cell.format("", "R") + "</w:tr></w:tbl><w:p><w:r><w:t>After")
     text, _ = convert("docx", make_docx(table))
     assert "| Both |  |\n| --- | --- |\n| L | R |" in text and "After" in text
+
+
+def test_word_large_picture_and_title(monkeypatch):
+    """One inline picture of 8 MB made the HTML parser drop the rest of the document."""
+    import mammoth
+
+    from pagelamp import formats
+
+    seen = {}
+    real = mammoth.convert_to_html
+    monkeypatch.setattr(mammoth, "convert_to_html", lambda f, **kw: seen.update(kw) or real(f, **kw))
+    formats.convert("docx", make_docx())
+    assert seen["convert_image"](object()) == [] and "Title" in seen["style_map"]
+
+
+async def test_site_says_how_many_pages_are_left(reader):
+    links = " ".join(f"[{n}](/docs/{n})" for n in range(9))
+    reader.serve(Host(markdown={"/docs/start": f"# Start\n\n{SENTENCE * 6}\n\n{links}",
+                                **{f"/docs/{n}": f"# {n}\n\n{SENTENCE * 6}" for n in range(9)}}))
+    result = await read_site(reader, HOST + "/docs/start", max_pages=4, use_sitemap=False, mode="http")
+    assert len(result.pages) == 4 and result.left == 6
