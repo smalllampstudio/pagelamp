@@ -88,6 +88,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
+        include_images: Annotated[bool, Field(description="Put the page's pictures back in the text "
+                                              "where they stood, as ![description](address), when the page "
+                                              "describes them (alt text or a caption). HTML pages only.")] = False,
         drop_hidden: Annotated[bool, Field(description="Omit small hidden HTML matches. Keep structured blocks and file lines.")] = False,
         keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
                                              "Cannot be combined with drop_hidden.")] = False,
@@ -121,7 +124,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
                                      start=max(0, int(start_index or 0)), selector=selector or None,
                                      links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden,
-                                     section=section.strip() or None, outline=outline)
+                                     section=section.strip() or None, outline=outline, images=include_images)
         except ValueError as e:
             return f"Error: {e}"
         return _format(page, include_links and not outline and not page.section)
@@ -136,11 +139,14 @@ def build_server(settings: Settings | None = None) -> MCPServer:
                                              "to get the rest of a cut page.")] = 15000,
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text. When "
                                              "false, links are shown as plain text.")] = False,
+        include_images: Annotated[bool, Field(description="Put the page's pictures back in the text "
+                                              "where they stood, as ![description](address), when the page "
+                                              "describes them (alt text or a caption). HTML pages only.")] = False,
         drop_hidden: Annotated[bool, Field(description="Omit small hidden HTML matches. Keep structured blocks and file lines.")] = False,
         keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
                                              "Cannot be combined with drop_hidden.")] = False,
     ) -> str:
-        """Read 2 to 10 web pages or files in one call and return each one's Markdown.
+        """Read up to 10 web pages or files in one call and return each one's Markdown.
 
         Use it when you already have several addresses, for example to compare pages or read
         the ones picked from list_site_pages. For one address, a CSS selector or the rest of
@@ -161,7 +167,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         if len(urls) > 10:
             return "Error: read_pages takes at most 10 URLs per call."
         pages = await reader.read_many(urls, mode=_mode(mode), max_chars=_clamp(max_chars_each),
-                                       links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
+                                       links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden,
+                                       images=include_images)
         return "\n\n---\n\n".join(_format(p) for p in pages)
 
     @server.tool(title="List pages of a docs site", annotations=HINTS)

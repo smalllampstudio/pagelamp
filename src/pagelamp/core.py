@@ -47,6 +47,7 @@ from . import __version__  # noqa: E402
 from .codeblocks import mark_code, unmark_code  # noqa: E402
 from .formats import convert, decode, kind_of  # noqa: E402
 from .headings import restore_headings  # noqa: E402
+from .images import place_images  # noqa: E402
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,  # noqa: E402
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
@@ -195,6 +196,7 @@ class Want:
     wait_for: str | None = None  # browser: CSS selector to wait for before reading
     keep_hidden: bool = False  # bypass checks
     drop_hidden: bool = False  # omit matches instead of quoting them
+    images: bool = False  # put the page's pictures back where they were, as ![words](address)
 
     def __post_init__(self):
         if self.keep_hidden and self.drop_hidden:
@@ -1068,9 +1070,10 @@ def short_page_kind(html: str, text: str) -> str:
     return "complete" if _PARAGRAPH.search(html) else "unsure"
 
 
-def drop_link_targets(md: str) -> str:
+def drop_link_targets(md: str, keep_images: bool = False) -> str:
     """Markdown with links reduced to their text ("[a](https://x)" -> "a") and images to
-    their alt text. Code, escaped brackets and other uses of brackets stay as they are."""
+    their alt text, unless keep_images. Code, escaped brackets and other uses of brackets
+    stay as they are."""
     out: list[str] = []
     fence = ""
     for line in md.split("\n"):
@@ -1083,7 +1086,7 @@ def drop_link_targets(md: str) -> str:
             fence = mark.group(1)
             out.append(line)
         else:
-            out.append(_drop_targets_in_line(line) if "](" in line else line)
+            out.append(_drop_targets_in_line(line, keep_images) if "](" in line else line)
     return "\n".join(out)
 
 
@@ -1103,7 +1106,7 @@ def _target_end(line: str, i: int) -> int:
     return -1
 
 
-def _drop_targets_in_line(line: str) -> str:
+def _drop_targets_in_line(line: str, keep_images: bool = False) -> str:
     out: list[str] = []
     opened: list[int] = []  # positions in out of "[" and "![" not closed yet
     last_tick: dict[int, int] = {}  # run length -> where the last such run of backticks starts
@@ -1134,7 +1137,10 @@ def _drop_targets_in_line(line: str) -> str:
         elif c == "]" and opened:
             start = opened.pop()
             end = _target_end(line, i + 1) if line[i + 1:i + 2] == "(" else -1
-            if end > 0:
+            if end > 0 and keep_images and out[start] == "![":
+                out.append(line[i:end])
+                i = end
+            elif end > 0:
                 out[start] = ""
                 i = end
                 if line[i:i + 1] == "[":
@@ -1411,7 +1417,7 @@ class Reader:
                  html: str | None = None, selector: str | None = None,
                  found: list[dict] | None = None, keep_hidden: bool = False,
                  notes: list[str] | None = None, drop_hidden: bool = False,
-                 docs: bool = False) -> Page:  # noqa: D401
+                 docs: bool = False, images: bool = False) -> Page:  # noqa: D401
         md = res.markdown
         page_url = url or res.url
         html = html if html is not None else (res.html or "")
@@ -1436,6 +1442,11 @@ class Reader:
                     pass  # the text without its headings is still right
         if not document:
             text = tidy_markdown(text)
+        if images and text:
+            try:
+                text, _ = place_images(text, html, page_url)
+            except Exception:
+                pass  # the text without its pictures is still right
         title = ((res.metadata or {}).get("title") or "").strip()
         meta = page_metadata(html, page_url)
         hidden = None
@@ -1606,7 +1617,8 @@ class Reader:
         except Exception as e:
             return Page(url=final, ok=False, mode="http", error=_short_error(e))
         page = await asyncio.to_thread(self._to_page, res, "http", raw, final, html, want.selector,
-                                       found, want.keep_hidden, notes, want.drop_hidden, docs)
+                                       found, want.keep_hidden, notes, want.drop_hidden, docs,
+                                       want.images)
 
         page.status = r.status_code
         if not page.ok and page.status == 200 and "minimal_text" not in (page.error or ""):
@@ -1665,7 +1677,8 @@ class Reader:
                         return Page(url=url, mode="browser", ok=False,
                                     error="could not convert filtered HTML to Markdown")
                 page = await asyncio.to_thread(self._to_page, res, "browser", raw, None, html,
-                                               want.selector, found, want.keep_hidden, notes, want.drop_hidden)
+                                               want.selector, found, want.keep_hidden, notes, want.drop_hidden,
+                                               False, want.images)
                 if before and not raw and not want.selector and _body_chars(page) < SHORT_AFTER_CLEANUP:
                     page = await self._restore_main(res, before, page, want, timeout)
                 return page
@@ -1701,7 +1714,7 @@ class Reader:
                 return page
             again.status_code = res.status_code
             full = await asyncio.to_thread(self._to_page, again, "browser", False, res.url, html, None,
-                                           found, want.keep_hidden, notes, want.drop_hidden)
+                                           found, want.keep_hidden, notes, want.drop_hidden, False, want.images)
             if not full.ok or _body_chars(full) <= _body_chars(page):
                 return page
             short = page.markdown[:_body_chars(page)]
@@ -1723,7 +1736,7 @@ class Reader:
                    max_chars: int | None = None, timeout: int = 30, *, start: int = 0,
                    selector: str | None = None, wait_for: str | None = None,
                    fresh: bool = False, links: bool = True, keep_hidden: bool = False, drop_hidden: bool = False,
-                   section: str | None = None, outline: bool = False) -> Page:
+                   section: str | None = None, outline: bool = False, images: bool = False) -> Page:
         """Read one page. fresh=True skips the cache (the result still refreshes it).
 
         HTML and file matches stay in place with copies at the end. Set
@@ -1735,6 +1748,8 @@ class Reader:
         is fetched once. selector keeps only the part of the page matching a CSS
         selector; wait_for makes the browser wait for a CSS selector first.
         links=False keeps the text of links and leaves out their addresses.
+        images=True puts the page's pictures back in the text as ![words](address), where
+        they stood, when they have alt text or a caption; this works for HTML pages.
 
         outline=True returns the page's headings instead of its text, each with a number and
         a length. section="Installation" (or that number) returns only the text under one
@@ -1755,7 +1770,7 @@ class Reader:
                 raise ValueError(f"{name} must be a CSS selector of at most 500 characters")
         want = Want(raw=raw, selector=(selector or "").strip() or None,
                     wait_for=(wait_for or "").strip() or None, keep_hidden=bool(keep_hidden),
-                    drop_hidden=bool(drop_hidden))
+                    drop_hidden=bool(drop_hidden), images=bool(images))
         key = (url.strip(), mode, want)
         page = None if fresh else self._cache_get(key)
         if page is None:
@@ -1767,7 +1782,7 @@ class Reader:
                 self._cache_put(key, page)
         if not links and page.ok:
             from dataclasses import replace
-            text = await asyncio.to_thread(drop_link_targets, page.markdown)
+            text = await asyncio.to_thread(drop_link_targets, page.markdown, want.images)
             page = replace(page, markdown=text, chars=len(text), total_chars=len(text))
         if section or outline:
             page = await asyncio.to_thread(_by_section, page, section, outline)

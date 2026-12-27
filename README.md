@@ -85,6 +85,7 @@ pagelamp URL --show-hidden                        # inspect samples of matching 
 pagelamp URL --drop-hidden                        # omit small, unstructured hidden HTML matches
 pagelamp URL --keep-hidden                        # bypass hidden checks and character cleanup
 pagelamp URL --full-page                          # keep menus, footers and sidebars
+pagelamp URL --images                             # put the pictures back where they stood
 pagelamp URL --mode browser                       # always render JavaScript
 pagelamp URL --mode browser --wait-for ".prices"  # wait for this element before reading
 pagelamp URL --mode http                          # never open a browser
@@ -391,8 +392,8 @@ It adds three tools:
 
 | Tool | What it does |
 |---|---|
-| `read_page(url, mode, full_page, max_chars, start_index, selector, outline, section, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. `outline` lists the headings of a long page, and `section` returns the text under one of them. The next piece or section comes from memory for 10 minutes, so the page is fetched once. Links are plain text unless `include_links` is true. |
-| `read_pages(urls, mode, max_chars_each, include_links)` | Up to 10 pages in one call, 15,000 characters each by default. |
+| `read_page(url, mode, full_page, max_chars, start_index, selector, outline, section, include_links, include_images)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. `outline` lists the headings of a long page, and `section` returns the text under one of them. The next piece or section comes from memory for 10 minutes, so the page is fetched once. Links are plain text unless `include_links` is true. With `include_images`, pictures that stand in the text come back as `![description](address)`. |
+| `read_pages(urls, mode, max_chars_each, include_links, include_images)` | Up to 10 pages in one call, 15,000 characters each by default. |
 | `list_site_pages(url, max_pages)` | The pages of a docs site or section, with titles, so the assistant can pick one to read. |
 
 When a page is refused (robots.txt, a private address, a CAPTCHA, 401, 403 or 429), the tool says so in plain words, so the assistant moves on to another source instead of retrying.
@@ -482,7 +483,7 @@ Yes, from a link or from your disk: `pagelamp paper.pdf slides.pptx`. EPUB, CSV,
 `pagelamp site https://docs.example.com/` writes `llms.txt` and `llms-full.txt`.
 
 **Does it keep headings and code blocks from documentation pages?**
-Headings, yes, and most code blocks. Each one gets its own fence, with its line breaks, indentation and the language the page names. We checked 429 saved documentation pages with 7,506 code blocks: 343 blocks were still missing, against 1,152 with the version before. Lists made only of links can still be left out, and pictures are not mentioned in the text.
+Headings, yes, and most code blocks. Each one gets its own fence, with its line breaks, indentation and the language the page names. We checked 429 saved documentation pages with 7,506 code blocks: 343 blocks were still missing, against 1,152 with the version before. Lists made only of links can still be left out. Pictures are left out unless you add `--images` (MCP `include_images`).
 
 **Can it read just one part of a long page?**
 Yes. `pagelamp URL --outline` lists the headings of a page with the length of each section, and `pagelamp URL --section "Installation"` prints only that part, word for word as in a full read. Assistants get the same through `read_page`. On 65 long pages we tested, the outline plus one section came to about 9% of the page (median). It needs headings: PDFs, plain text and data files have no outline, and 18 of 84 long pages had too few headings for a useful one.

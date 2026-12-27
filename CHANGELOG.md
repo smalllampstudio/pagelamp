@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Pictures, when you ask for them.** `--images` (MCP `include_images`, HTTP `images=true`) puts a web page's pictures back in the text where they stood, as `![description](address)`. The description is the alt text, or the caption or title when there is no alt text. Only pictures among the words that were read come back, so logos, menus, sidebars and ads stay out, and so do pictures marked as decoration (`alt=""`), tiny icons and inline data. A picture never lands inside a code block. Without the option nothing changes. Pictures in PDFs and Office files are not covered yet.
+- Windows: Markdown is written as UTF-8 when it goes to a file or a pipe, where Windows would otherwise use the system code page and fail on characters outside it. Paths such as `C:\notes\page.html` are recognized as files. The test suite now also runs on Windows.
+- MCP `read_pages` says "up to 10" pages, as its address list does.
+
 ## 0.1.8
 
 - **`pagelamp site` follows links on sites that answer with Markdown.** Read the Docs now serves Markdown to tools that accept it, and 0.1.7 found no links in it, so a docs site such as pytest's or pip's stopped after one page. MCP `list_site_pages` had the same fault.

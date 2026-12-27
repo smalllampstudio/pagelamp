@@ -16,6 +16,17 @@ CREDIT = ("This product includes software developed by UncleCode (https://x.com/
           "as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).")
 
 
+def _utf8_output() -> None:
+    """Markdown goes out as UTF-8 everywhere. On Windows, output sent to a file or a pipe
+    would otherwise use the system code page and fail on characters outside it."""
+    for stream in (sys.stdout, sys.stderr):
+        if (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8":
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError):
+                pass
+
+
 def _be_nice() -> None:
     try:
         os.nice(10)  # give the rest of the machine priority
@@ -96,7 +107,8 @@ async def _read(args) -> int:
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
                                          wait_for=args.wait_for, section=args.section, outline=args.outline,
-                                         keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden) if web else []
+                                         keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
+                                         images=args.images) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
             try:
@@ -339,6 +351,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--mode", choices=MODES, default="auto",
                    help="auto: plain request first, browser only when needed (default)")
     r.add_argument("--full-page", action="store_true", help="keep menus, footers and sidebars")
+    r.add_argument("--images", action="store_true",
+                   help="put the page's pictures back in the text as ![description](address), "
+                        "where the page describes them (alt text or a caption)")
     r.add_argument("--max-chars", type=_positive, help="cut each page at this many characters")
     r.add_argument("--timeout", type=_positive, default=30, help="seconds per page (default 30, at most 300)")
     r.add_argument("--start", type=int, default=0,
@@ -413,14 +428,15 @@ def _is_local_file(arg: str) -> bool:
     """A path to a file, not a bare domain that happens to match a file in this folder."""
     if "://" in arg or not os.path.isfile(arg):
         return False
-    return os.sep in arg or arg.lower().endswith(_FILE_EXT)
+    return any(sep and sep in arg for sep in (os.sep, os.altsep)) or arg.lower().endswith(_FILE_EXT)
 
 
 def _looks_like_missing_file(arg: str) -> bool:
     """'notes.html' or './x.pdf' that is not on disk: a mistyped file, not a web address."""
     if "://" in arg:
         return False
-    return arg.startswith((".", "/", "~")) or arg.lower().endswith(_FILE_EXT)
+    return (arg.startswith((".", "/", "~", "\\")) or (len(arg) > 2 and arg[1] == ":" and arg[2] in "\\/")
+            or arg.lower().endswith(_FILE_EXT))
 
 
 def _looks_like_url(arg: str) -> bool:
@@ -431,6 +447,7 @@ def _looks_like_url(arg: str) -> bool:
 
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
+    _utf8_output()
     # `pagelamp https://...` is short for `pagelamp read https://...`
     if argv and _looks_like_url(argv[0]):
         argv.insert(0, "read")

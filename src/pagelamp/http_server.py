@@ -89,6 +89,7 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
             if selector is not None and (not isinstance(selector, str) or len(selector) > 500):
                 raise BadRequest("selector must be a CSS selector of at most 500 characters")
             outline = str(params.get("outline", False)).lower() in ("1", "true", "yes")
+            images = str(params.get("images", False)).lower() in ("1", "true", "yes")
             section = params.get("section")
             if type(section) is int:
                 section = str(section)
@@ -100,7 +101,7 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
             page = await reader.read(url, mode=mode, raw=raw, max_chars=max_chars, timeout=timeout,
                                      start=start, selector=selector or None,
                                      section=(section or "").strip() or None, outline=outline,
-                                     keep_hidden=keep_hidden, drop_hidden=drop_hidden)
+                                     keep_hidden=keep_hidden, drop_hidden=drop_hidden, images=images)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
         status = _status_for(page)
