@@ -300,10 +300,19 @@ def _strip_tags(html: str) -> str:
 def _docx(body: bytes) -> tuple[str, str]:
     import mammoth
 
-    result = mammoth.convert_to_html(io.BytesIO(body))
-    from .core import html_to_markdown
+    # Pictures are not in the text, and one large one would be too much for the HTML parser.
+    result = mammoth.convert_to_html(io.BytesIO(body), convert_image=lambda image: [],
+                                     style_map="p[style-name='Title'] => h1:fresh")
+    from .core import html_to_markdown, square_tables
 
-    md = html_to_markdown(result.value)
+    html = result.value
+    if "<table" in html:
+        import lxml.html
+
+        root = lxml.html.fragment_fromstring(html, create_parent="div")
+        square_tables(root)
+        html = lxml.html.tostring(root, encoding="unicode")
+    md = html_to_markdown(html)
     m = re.search(r"^#\s+(.+)$", md, re.M)
     return md, m.group(1).strip() if m else ""
 

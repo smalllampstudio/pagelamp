@@ -155,7 +155,8 @@ async def _read(args) -> int:
                 length += " · section: " + p.section.replace("--", "- -")
             head = f"<!-- {p.url} · {p.mode} · {length}{_hidden_note(p)} -->\n"
             first = p.markdown.lstrip().split("\n", 1)[0]
-            show_title = p.title and not first.startswith("# ") and not p.section
+            show_title = p.title and not first.startswith("# ") and not p.section \
+                and not (p.mode == "docx" and f"\n# {p.title}\n" in p.markdown)  # its title is its first heading
             parts.append(head + (f"# {p.title}\n\n" if show_title else "") + p.markdown)
     text = ("\n" if args.json else "\n\n---\n\n").join(parts)
     if args.output:
@@ -226,7 +227,8 @@ async def _site(args) -> int:
 
     def progress(page) -> None:
         mark = "ok " if page.ok else "-- "
-        print(f"{mark}{page.url}" + ("" if page.ok else f"  ({page.error})"), file=sys.stderr)
+        why = page.note if page.ok else page.error
+        print(f"{mark}{page.url}" + (f"  ({why})" if why else ""), file=sys.stderr)
 
     async with Reader(_settings(args)) as reader:
         result = await read_site(reader, args.url, args.max_pages,
@@ -243,6 +245,9 @@ async def _site(args) -> int:
         return 1
     print(f"Read {len(result.pages)} pages ({len(result.failed)} failed). "
           f"Wrote {out / 'llms.txt'} and {out / 'llms-full.txt'}.", file=sys.stderr)
+    if result.left:
+        print(f"pagelamp: stopped at --max-pages {args.max_pages}; at least {result.left} more pages were found",
+              file=sys.stderr)
     return 0
 
 

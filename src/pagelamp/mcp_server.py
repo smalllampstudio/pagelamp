@@ -193,7 +193,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         if not result.pages:
             reasons = "; ".join(f"{p.url}: {p.error}" for p in result.failed[:3])
             return f"Could not read any page under {url}. {reasons}"
-        return result.llms_txt
+        more = f"\nAt least {result.left} more pages were found; max_pages can be up to 100.\n" if result.left else ""
+        return result.llms_txt + more
 
     server._pagelamp_reader = reader  # for tests
     return server
