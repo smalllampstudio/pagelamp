@@ -20,6 +20,7 @@ import re
 import socket
 import ssl
 import time
+import warnings
 from collections import Counter, OrderedDict
 from dataclasses import asdict, dataclass, field, replace
 from html import unescape as html_unescape
@@ -60,6 +61,9 @@ MIN_CHARS = 400  # below this, auto mode tries the browser unless the page looks
 NO_TEXT = "the page has no readable text"
 MAX_ROBOTS_BYTES = 512_000
 MAX_LINKS = 500
+# trafilatura asks urllib3 for SOCKS on import; it fetches nothing here
+warnings.filterwarnings("ignore", message="SOCKS support in urllib3")
+
 CHALLENGE_HINTS = re.compile(
     r"just a moment\.\.\.|checking your browser|verify you are human|"
     r"are you a robot|whether (or not )?you are a human|captcha|attention required|"

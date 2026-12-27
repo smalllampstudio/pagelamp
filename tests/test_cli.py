@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import pytest
 
 from pagelamp.cli import _looks_like_url, build_parser, main
@@ -107,3 +109,11 @@ def test_paths_as_windows_writes_them():
 
     assert _looks_like_missing_file(r"C:\notes\page") and _looks_like_missing_file(r"\\server\page")
     assert not _looks_like_missing_file("docs.python.org/3") and not _looks_like_missing_file("a:b")
+
+
+def test_nothing_is_said_about_a_package_that_is_not_needed(tmp_path):
+    told = "<p>Last winter we carried the lamp up to the tower and wrote down every evening how long the oil lasted.</p>" * 6
+    page = tmp_path / "story.html"
+    page.write_text(f"<html><head><title>A lamp</title></head><body><article><h1>A lamp</h1>{told}</article></body></html>", encoding="utf-8")
+    done = subprocess.run([sys.executable, "-m", "pagelamp", str(page)], capture_output=True, encoding="utf-8", timeout=60)
+    assert "up to the tower" in done.stdout and not done.stderr

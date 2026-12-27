@@ -3,16 +3,16 @@
 Dataset: [Zyte article-extraction benchmark](https://github.com/scrapinghub/article-extraction-benchmark),
 181 real news and blog pages with hand-checked article text. Score: F1 over word shingles, as in
 the benchmark's own `evaluate.py` (1,000 bootstrap rounds). Measured 2026-12-20,
-PageLamp again on 2026-12-22 with 0.1.5.
+PageLamp again on 2026-12-27 with 0.2.0.
 
 | Tool | F1 | Precision | Recall | Notes |
 |---|---|---|---|---|
 | Zyte AutoExtract (paid API) | 0.970 | 0.984 | 0.956 | from the benchmark repo |
-| **PageLamp 0.1.5** | **0.958** | 0.945 | 0.972 | `benchmarks/run.py` (0.1.4: 0.955) |
+| **PageLamp 0.2.0** | **0.959** | 0.946 | 0.972 | `benchmarks/run.py` (0.1.5: 0.958) |
 | trafilatura 2.0 | 0.958 | 0.938 | 0.978 | from the benchmark repo |
 | Diffbot (paid API) | 0.951 | 0.958 | 0.944 | from the benchmark repo |
 | Readability.js (Firefox reader view) | 0.947 | 0.914 | 0.982 | from the benchmark repo |
-| Crawl4AI 0.9.6, PruningContentFilter | 0.795 | 0.672 | 0.975 | `benchmarks/run.py` |
+| Crawl4AI 0.9.6, PruningContentFilter | 0.795 | 0.672 | 0.975 | measured with PageLamp 0.1 |
 | MarkItDown | 0.665 | 0.501 | 0.988 | same text normalisation, run separately |
 | html2text | 0.662 | 0.499 | 0.983 | from the benchmark repo |
 
@@ -20,23 +20,34 @@ PageLamp uses trafilatura for article pages, so on this dataset it scores about 
 trafilatura. What PageLamp adds is around the extractor: fetching, JavaScript pages, PDFs,
 robots.txt, rate limits, an MCP server and a local API.
 
-This dataset has articles only. On other pages (docs indexes, app store listings, product pages)
-PageLamp keeps Crawl4AI's pruned page when it holds clearly more text than the article extract,
-because article extractors drop link lists and side facts there.
+This dataset has articles only. Other pages (documentation, forums, shops, front pages) go through
+PageLamp's own reader, because article extractors drop link lists, tables and side facts there.
 
-## Other sets
+## Other kinds of pages
 
-F1 over words on saved pages with a human-made answer, 0.1.4 against 0.1.5:
+F1 over words on saved pages with a hand-made answer, 0.1.8 against 0.2.0, from
+[WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) by Murrough Foley (CC BY 4.0).
+The rules were written with its "dev" pages. Its "test" pages were scored once, after the last change to
+the rules. (They had been scored once before for 0.1.5, as a total only.)
 
-| Set | Pages | 0.1.4 | 0.1.5 |
-|---|---|---|---|
-| [WebMainBench](https://github.com/opendatalab/WebMainBench), random pages from the full set, not used to set the rules | 805 | 0.748 | 0.749 |
-| [WCXB](https://github.com/Murrough-Foley/web-content-extraction-benchmark) test pages, by Murrough Foley (CC BY 4.0) | 505 | 0.845 | 0.851 |
+| Page type | Test pages | 0.1.8 | 0.2.0 | Dev pages | 0.1.8 | 0.2.0 |
+|---|---|---|---|---|---|---|
+| Article | 256 | 0.949 | 0.956 | 197 | 0.927 | 0.946 |
+| Documentation | 42 | 0.946 | 0.956 | 91 | 0.917 | 0.939 |
+| Service | 57 | 0.805 | 0.838 | 165 | 0.817 | 0.864 |
+| Product | 27 | 0.735 | 0.783 | 112 | 0.557 | 0.618 |
+| Forum | 51 | 0.689 | 0.765 | 112 | 0.630 | 0.742 |
+| Listing | 39 | 0.716 | 0.763 | 96 | 0.684 | 0.744 |
+| Collection | 33 | 0.631 | 0.727 | 112 | 0.640 | 0.726 |
+| Average of the types | 505 | 0.782 | 0.827 | 885 | 0.739 | 0.797 |
 
-0.1.5 changes few pages: 19 of the 805. 9 scored better by more than 0.02 and 4 worse, all four because
-unrelated text came along. The average difference there is within chance (95% range -0.002 to 0.004).
-PageLamp uses trafilatura's wider reading only when it adds whole paragraphs and keeps at least 98% of
-the strict one's words, plus its links, table rows, quotes, paragraph breaks and code fences.
-WCXB by page type: `benchmarks/run_types.py`.
-A bolder set of rules scored higher on such sets, but on real pages it dropped links, prices
-and forum posts that 0.1.4 kept, so it was not used.
+Over all 505 test pages the average went from 0.856 to 0.884 (95% range of the difference 0.016 to 0.041).
+116 pages scored better by more than 0.02 and 52 worse. The gain on the test pages is about three
+quarters of the gain on the pages the rules were written with, so expect the smaller one.
+
+On 1,262 random pages of [WebMainBench](https://github.com/opendatalab/WebMainBench), from sites not used
+for the rules, the score went from 0.773 to 0.797 (95% range 0.016 to 0.033), and the share of the
+hand-marked text that comes through from 92% to 96%. Half of these pages were looked at while a few
+general faults were fixed. On the other half, which nobody looked at, it went from 0.776 to 0.803.
+
+By page type: `benchmarks/run_types.py`.
