@@ -1073,12 +1073,12 @@ def long_document_share(html: str, article_md: str) -> bool:
     return False
 
 
-def read_page(html: str, url: str):
+def read_page(html: str, url: str, hidden: bool = False):
     """The content of the page as regions.py finds it; None when too little is left."""
     import lxml.html
 
     try:
-        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url)
+        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url, hidden)
     except (Exception, RecursionError):
         return None
     return reading if len(reading.markdown) >= regions.LEAST else None
@@ -1223,8 +1223,10 @@ def _drop_targets_in_line(line: str) -> str:
 
 
 def _cut_point(text: str, max_chars: int) -> int:
-    cut = text.rfind("\n", 0, max_chars)
-    return cut if cut > max_chars * 0.8 else max_chars
+    """Where to cut: before a line, else before a word. The white space opens the next piece."""
+    cut = next((at for at in (text.rfind("\n", 0, max_chars), text.rfind(" ", 0, max_chars)) if at > max_chars * 0.8), max_chars)
+    kept = len(text[:cut].rstrip())
+    return kept or cut
 
 
 def truncate(text: str, max_chars: int | None) -> tuple[str, bool]:
@@ -1493,7 +1495,8 @@ class Reader:
         if selector and not _selector_matches(html, selector):
             return Page(url=page_url, ok=False, mode=mode, status=res.status_code,
                         error=f"nothing on the page matches the selector {selector!r}")
-        reading = None if raw or selector else read_page(html, page_url)
+        reading = None if raw or selector else read_page(
+            html, page_url, hidden=keep_hidden or any(note.startswith("Kept") for note in notes or []))
         document = bool(reading and reading.marked and (docs or reading.manual))
         if reading and (document or reading.listing or not looks_like_article(html)):
             text = reading.markdown

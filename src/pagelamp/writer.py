@@ -23,7 +23,7 @@ SELF_LINKS = frozenset("headerlink hash-link header-anchor sl-anchor-link td-hea
 _SIGNS = re.compile(r"[\s#¶§🔗\u200b\ufeff]*$")
 _LINE = "\ue000"  # a line break inside running text
 _CELL = "\U0001013e"  # square_tables() puts it between the lines of a cell
-_SPACE = re.compile(r"[ \t\r\n\f\u200b\ufeff]+")
+_SPACE = re.compile(r"[ \t\r\n\f]+")
 _READER_ONLY = re.compile(r"(?:^|\s)(?:sr-only|visually-?hidden|screen-?reader(?:-text|-only)?|a-offscreen|u-hiddenVisually"
                           r"|hidden-visually|assistive-text)(?:\s|$)", re.I)
 _MONEY = re.compile(r"[$€£¥₹₽₩]|\b(?:USD|EUR|GBP|CHF|JPY|kr)\b", re.I)
@@ -145,6 +145,9 @@ class Writer:
         if tag == "button":
             return not (el.get("aria-expanded") or el.get("aria-controls") or el.find("..") is not None
                         and any(a.tag in HEADINGS or a.tag == "summary" for a in el.iterancestors()))
+        before = el.getprevious()
+        if tag == "a" and before is not None and before.tag in HEADINGS and before.get("id") and el.get("href") == "#" + before.get("id"):
+            return True  # "Section titled ..."
         beside = [k for k in (el.getprevious(), el.getnext()) if k is not None and isinstance(k.tag, str)]
         if el.get("aria-hidden") == "true" and tag in ("span", "i", "a", "b", "sup"):
             text = el.text_content().strip()
@@ -201,6 +204,8 @@ class Writer:
         if tag in ("strong", "b"):
             return _wrap(text, "**")
         if tag in ("em", "i", "cite", "dfn"):
+            if "sig-param" in _classes(el) or any(up.tag == "dt" for up in el.iterancestors("dt", "p")):
+                return text  # f(name=None), not f(*name=None*)
             return _wrap(text, "*")
         if tag in ("del", "s", "strike"):
             return _wrap(text, "~~")
@@ -224,6 +229,12 @@ class Writer:
             words = " ".join(image.get("alt").split()) if image is not None else ""
             if not words or href in self.named:
                 return ""
+        if (href or "").startswith("#") and any(up.tag in HEADINGS for up in el.iterancestors()):
+            title = next(up for up in el.iterancestors() if up.tag in HEADINGS).text_content()
+            if words.lower() in ("toc", "top") and title.strip() != words:
+                return ""
+            if 2 * len(words) > len(title.strip()):
+                return text  # the title links to itself
         address = self._address(href)
         if not address or "](" in words:
             return text

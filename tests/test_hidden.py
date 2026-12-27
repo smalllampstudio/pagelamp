@@ -130,7 +130,10 @@ async def test_browser_leaves_out_what_people_cannot_see(site):
     # The browser removes the absolutely positioned sixth marker. The
     # pre-removal group is longer than the 300-character copy budget.
     body, _, quote = default.markdown.partition(copy_label(default.hidden))
-    assert default.ok and kept.ok and body.rstrip() == strip_invisible(kept.markdown)[0]
+    assert default.ok and kept.ok and "HiddenThree" in kept.markdown
+    # What the page hides is only in the labelled copy; everything else is in both.
+    shown = [line for line in strip_invisible(kept.markdown)[0].split("\n") if "HiddenOne" not in line and "HiddenTwo" not in line]
+    assert "HiddenOne" not in body and body.split() == "\n".join(shown).split()
     assert "HiddenOne" in quote and "more characters)" in quote
     assert default.hidden["copies"] == 1 and default.hidden["copied_chars"] == 300
     assert page.ok, page.error

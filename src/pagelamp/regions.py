@@ -275,7 +275,7 @@ def _names(el) -> str:
     return f"{el.get('class') or ''} {el.get('id') or ''}".strip()
 
 
-def _by_kind(page: _Page):
+def _by_kind(page: _Page, hidden: bool = False):
     """Reasons that the element itself states: its tag, its role, that it is not shown."""
     inside = set()
     for el in page.body.iter("main", "article"):
@@ -295,12 +295,12 @@ def _by_kind(page: _Page):
             return "pop-up"
         if role == "tabpanel" or el in page.opened:
             return None  # a reader opens it
-        if el.get("aria-hidden") == "true" and tag not in ("span", "a", "i", "b", "sup", "math", "code"):
+        if not hidden and el.get("aria-hidden") == "true" and tag not in ("span", "a", "i", "b", "sup", "math", "code"):
             return "hidden"
         if tag in ("span", "a", "b", "i", "em", "strong", "code", "td", "tr", "p", "li") and el.get("hidden") is None \
                 and not el.get("style"):
             return None
-        if el.get("hidden") is not None or _CSS_HIDDEN.search(el.get("style") or ""):
+        if not hidden and (el.get("hidden") is not None or _CSS_HIDDEN.search(el.get("style") or "")):
             if role == "region" or _PANEL.search(_names(el)):
                 return None
             return "hidden"
@@ -445,13 +445,15 @@ def _lists_pages(region) -> bool:
     return linked >= 5 and linked > .6 * len(titles)
 
 
-def read(doc, url: str | None = None) -> Reading:
-    """The content of a parsed page as Markdown. Changes the document."""
+def read(doc, url: str | None = None, hidden: bool = False) -> Reading:
+    """The content of a parsed page as Markdown. Changes the document.
+
+    hidden=True keeps the parts that the page itself does not show."""
     base = doc.find(".//base[@href]")
     base = base.get("href") if base is not None else None
     page = _Page(doc, url or "")
-    for rule in (_by_kind, _by_name, _by_title):
-        page.sweep(rule(page))
+    for judge in (_by_kind(page, hidden), _by_name(page), _by_title(page)):
+        page.sweep(judge)
     region = _region(page)
     page.sweep(_menus(page), region, share=.35)
     page.sweep(_controls(page), region, share=.05)
