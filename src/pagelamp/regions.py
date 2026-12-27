@@ -598,6 +598,30 @@ def _by_title(page: _Page):
     return judge
 
 
+_COMMENTS = re.compile(r"(?!(?:no|has|with|hide|show|is|allow)-)(?:[a-z]+[-_]+){0,3}comments?(?:[-_]*(?:list|section|area|thread|wrapper|wrap|container|"
+                       r"block|box|content|feed|root|app|holder))?|respond|disqus\w*|livefyre\w*|viafoura\w*|fb-comments", re.I)
+
+
+def _after_the_story(page: _Page):
+    """On the page of one story: what readers wrote under it, and the stories that follow."""
+    own = next((up for up in page.heading.iterancestors("article")), None) if page.heading is not None else None
+    said = [el for el in page.order if el not in page.above and el not in page.before and isinstance(el.tag, str)
+            and el.tag in _PARTS and page.size.get(el) and any(_COMMENTS.fullmatch(n) for n in [el.get("id") or "", *_classes(el)])]
+    outer = set(said)
+    said = {el for el in said if not any(up in outer for up in el.iterancestors())}
+    if page.size[page.body] - sum(page.size[el] for el in said) < 600:
+        said = set()  # the page is a discussion
+
+    def judge(el) -> str | None:
+        if el in said:
+            return "comments"
+        if own is not None and el.tag == "article" and el not in page.before and own not in set(el.iterancestors()):
+            return "another story"
+        return None
+
+    return judge
+
+
 def _more_outside(page: _Page, region) -> bool:
     """True when the page goes on after the part it marks, with titles and text of its own."""
     if page.size[region] > .6 * page.size[page.body]:
@@ -628,7 +652,7 @@ def _lists_pages(region) -> bool:
     return linked >= 5 and linked > .6 * len(titles)
 
 
-def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...] = ()) -> Reading:
+def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...] = (), story: bool = False) -> Reading:
     """The content of a parsed page as Markdown. Changes the document.
 
     hidden=True keeps the parts that the page itself does not show. keep=("footer",) keeps the
@@ -638,6 +662,8 @@ def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...
     page = _Page(doc, url or "", keep)
     for judge in (_by_kind(page, hidden), _by_name(page), _by_title(page)):
         page.sweep(judge)
+    if story:
+        page.sweep(_after_the_story(page), share=1)
     region = page.body if any(word in "outside the main part" for word in page.keep) else _region(page)
     page.sweep(_menus(page), region, share=.35)
     page.sweep(_controls(page), region, share=.05)

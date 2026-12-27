@@ -31,6 +31,7 @@ def md_to_text(md: str) -> str:
 
 
 async def main(bench: Path) -> None:
+    truth = json.loads((bench / "ground-truth.json").read_text())
     pages = {f.name.split(".")[0]: gzip.decompress(f.read_bytes()).decode("utf-8", "replace")
              for f in sorted((bench / "html").glob("*.html.gz"))}
     reader = Reader()
@@ -38,7 +39,7 @@ async def main(bench: Path) -> None:
     ours, pruning = {}, {}
     for key, html in pages.items():
         res = await crawler.arun("raw:" + html, config=_run_config(30, browser=False))
-        ours[key] = {"articleBody": md_to_text(Reader._to_page(res, "http", False).markdown)}
+        ours[key] = {"articleBody": md_to_text(Reader._to_page(res, "http", False, url=truth[key].get("url"), html=html).markdown)}
         pruning[key] = {"articleBody": md_to_text(res.markdown.fit_markdown or "")}
     await reader.close()
     out = bench / "output"

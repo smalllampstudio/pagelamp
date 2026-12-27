@@ -870,6 +870,52 @@ def looks_like_article(html: str) -> bool:
     return kind == "article" or bool(re.search(r'"@type"\s*:\s*"(News)?Article|"BlogPosting"', html[:400_000]))
 
 
+# https://example.com/2026/12/27/name, /blog/name-of-the-story, https://news.example.com/name-of-the-story
+_STORY_ADDRESS = re.compile(
+    r"/(?:19|20)\d\d[/-](?:0?[1-9]|1[012])\b|/(?:blogs?|news|articles?|posts?|story|stories|magazine|insights|guides?|opinion|press"
+    r"|recipes?)/[^/?#]{12,}|//(?:blog|news)\.[^/]+/.{12,}", re.I)
+
+
+# The front page of a site, a category, a shop: many stories or things, whatever the page calls itself.
+_INDEX_ADDRESS = re.compile(
+    r"https?://[^/?#]+/?(?:[?#]|$)|https?://[^?#]*/(?:categor(?:y|ies)|tags?|genres?|collections?|archives?|search|shop)(?:/[^?#]*)?(?:[?#]|$)"
+    r"|https?://[^?#]*/(?:blogs?|news|articles|stories|posts)/?(?:[?#]|$)", re.I)
+_PRODUCT = re.compile(r"^https?://[^?#]*/products?/[^/?#]|<meta[^>]{0,80}[\"'](?:product|og):price:amount[\"']", re.I)
+_FORUM_ADDRESS = re.compile(
+    r"//[^/]*forum|//(?:[\w-]+\.)?(?:community|discuss|answers|boards?)\.|/(?:forums?|threads?|topics?|t|comments|discussions?|questions?|showthread|viewtopic"
+    r"|community|answers)(?:[/.?-]|$)", re.I)
+_FORUM_PAGE = re.compile(
+    r"""["'/](?:DiscussionForumPosting|QAPage)["']|content=["'](?:Discourse|phpBB|vBulletin|XenForo|NodeBB|Flarum|MyBB|Invision|Vanilla|Question2Answer)\b""", re.I)
+
+
+def looks_like_forum(html: str, url: str) -> bool:
+    """Forums date and sign their pages like articles, but the replies are content too."""
+    return bool(_FORUM_ADDRESS.search(url) or _FORUM_PAGE.search(html[:400_000]))
+
+
+_PRICE = re.compile(r"[$€£¥]\s?\d[\d.,]*|\d[\d.,]*\s?(?:€|EUR|USD|kr\b|zł)")
+
+
+def _facts(text: str) -> set[str]:
+    """Prices, rows of tables and lines of code."""
+    fences = re.findall(r"^\s*```[^\n]*\n(.*?)^\s*```", text, re.M | re.S)
+    lines = [line for line in text.split("\n") if line.lstrip().startswith("|")] + [line for f in fences for line in f.split("\n")]
+    return {re.sub(r"\W+", "", found) for found in _PRICE.findall(text) + lines} - {""}
+
+
+def _article_lost(reading, article: str, marked: bool = True) -> bool:
+    """True when the article reader kept too little of a page that calls itself an article: a page
+    of links to stories, a gallery, a story set in cards."""
+    if not marked and (reading.listing or _facts(reading.markdown) - _facts(article)):
+        return True  # only the address speaks of a story
+    found, all_of_it = _prose(article), _prose(reading.markdown)
+    if reading.listing:
+        blocks = [b.split() for b in article.split("\n\n") if not b.startswith(("|", "-", "#", "```"))]
+        titles = len(re.findall(r"^#", reading.markdown, re.M))
+        return sum(len(b) for b in blocks if len(b) > 19) < 5 * titles  # a story has more to say under each title
+    return all_of_it > (4 if marked and found >= 60 else 2) * found
+
+
 _LINKS = re.compile(r"\[([^\]]*)\]\([^)]*\)|[ \t]+")
 
 
@@ -897,12 +943,12 @@ def long_document_share(html: str, article_md: str) -> bool:
     return False
 
 
-def read_page(html: str, url: str, hidden: bool = False, keep: tuple[str, ...] = ()):
+def read_page(html: str, url: str, hidden: bool = False, keep: tuple[str, ...] = (), story: bool = False):
     """The content of the page as regions.py finds it; None when the page cannot be read that way."""
     import lxml.html
 
     try:
-        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url, hidden, keep)
+        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url, hidden, keep, story)
     except (Exception, RecursionError):
         return None
     return reading if reading.markdown else None
@@ -1340,17 +1386,23 @@ class Reader:
         md = res.markdown
         page_url = url or res.url
         html = html if html is not None else (res.html or "")
-        base = "" if page_url.startswith("file://") else page_url  # links in a file stay as they are
+        base = page_url if page_url.startswith(("http://", "https://")) else ""  # links in a file stay as they are
         raw_md = getattr(md, "raw_markdown", None) or str(md or "")
         if selector and not _selector_matches(html, selector):
             return Page(url=page_url, ok=False, mode=mode, status=res.status_code,
                         error=f"nothing on the page matches the selector {selector!r}")
+        meta = page_metadata(html, page_url)
+        # Several stories, a discussion or a thing for sale: the article reader would drop most of it.
+        many = looks_like_forum(html, base) or bool(base and _INDEX_ADDRESS.match(base))
+        many = many or bool(_PRODUCT.search(base) or _PRODUCT.search(html[:200_000]))
+        marked_story = looks_like_article(html) and not many
+        story = marked_story or not many and bool(_STORY_ADDRESS.search(base))
         reading = None if raw or selector else read_page(
-            html, base, hidden=keep_hidden or any(note.startswith("Kept") for note in notes or []), keep=keep)
+            html, base, hidden=keep_hidden or any(note.startswith("Kept") for note in notes or []), keep=keep, story=story)
         if reading and not keep and len(reading.markdown) < regions.LEAST and _prose(raw_md) > 1.5 * _prose(reading.markdown):
             reading = None  # a short page, or the wrong part of a long one: show all of it
         document = bool(reading and reading.marked and (docs or reading.manual))
-        if reading and (keep or document or reading.listing or not looks_like_article(html)):
+        if reading and (keep or document or many or not story):
             text = reading.markdown
         elif selector:
             try:
@@ -1362,7 +1414,7 @@ class Reader:
         else:
             article = extract_main(html, base)
             text = choose_content(article, getattr(md, "fit_markdown", None) or "", raw_md,
-                                  looks_like_article(html), long_document_share(html, article))
+                                  marked_story or reading is not None, long_document_share(html, article))
             if text == article.strip():
                 text = fuller_reading(text, extract_main(html, base, wide=True).strip())
                 try:
@@ -1370,11 +1422,10 @@ class Reader:
                 except Exception:
                     pass  # the text without its headings is still right
             text = tidy_markdown(text)
-            if reading and _prose(reading.markdown) > 2 * _prose(text):  # the article reader lost most of it
+            if reading and _article_lost(reading, text, marked_story):
                 text = reading.markdown
         left_out = _left_out(reading, text) if why and reading else [] if why else None
         title = ((res.metadata or {}).get("title") or "").strip()
-        meta = page_metadata(html, page_url)
         hidden = None
         if notes and SKIPPED in notes:
             hidden = {"notes": notes}
