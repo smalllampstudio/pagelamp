@@ -103,7 +103,8 @@ class Page:
     links: list[str] = field(default_factory=list)  # same-site links found on the page
     description: str = ""
     author: str = ""
-    published: str = ""  # date as the page gives it, usually YYYY-MM-DD
+    published: str = ""  # YYYY-MM-DD, only when the page states it
+    updated: str = ""  # day of the last change, when the page states it
     site_name: str = ""
     language: str = ""
     start: int = 0  # where this piece of the Markdown begins (see read(start=...))
@@ -406,15 +407,24 @@ def converted_with_menus(headers, text: str) -> bool:
 
 # Sphinx themes mark the document with role="main"; MkDocs has one <article>.
 _DOCS_REGIONS = ('[role="main"] article', '[role="main"]', "main article", "article", "main")
-_NOT_DOCUMENT = "nav,footer,form,button,script,style,noscript,template,.headerlink,.viewcode-link"
+# The link to itself that a docs generator puts on every heading: Sphinx and MkDocs, Docusaurus, VitePress, Starlight, Docsy.
+_HEADING_LINKS = ("headerlink", "hash-link", "header-anchor", "sl-anchor-link", "td-heading-self-link")
+_HEADING_LINK = re.compile(rf"""<a [^>]*class=["']?(?:[^"'>]*\s)?(?:{"|".join(_HEADING_LINKS)})(?=["'\s>])""")
+_NOT_DOCUMENT = ("nav,footer,form,button,script,style,noscript,template,.viewcode-link,"
+                 ".theme-doc-toc-mobile,.theme-doc-footer,.theme-doc-breadcrumbs,.md-source-file,.md-content__button,"
+                 + ",".join("." + name for name in _HEADING_LINKS))
 
 
-def docs_markdown(html: str, url: str) -> str:
+def docs_markdown(html: str, url: str, known: bool = True) -> str:
     """The whole document of a docs page, without the menus around it; "" when it is not marked.
+
+    With known=False it is not sure that this is a docs page: then its headings must say so.
 
     The article extractor is made for news pages and leaves out sections of a manual."""
     import lxml.html
 
+    if not known and len(_HEADING_LINK.findall(html)) < 2:
+        return ""
     try:
         doc = lxml.html.fromstring(_fix_code_lines(mark_code(html)))
         for selector in _DOCS_REGIONS:
@@ -431,6 +441,8 @@ def docs_markdown(html: str, url: str) -> str:
         region.make_links_absolute(url, handle_failures="ignore")
         for link in region.iter("a"):
             link.attrib.pop("title", None)  # it says what the link text says
+        for el in region.cssselect("abbr, dt em, em.sig-param"):  # a footnote for every "UI"; f(_name=None_ , _size=1_)
+            el.drop_tag()
         for formula in region.cssselect("img.math"):
             formula.tag, formula.text = "span", formula.get("alt")
         square_tables(region)
@@ -650,10 +662,12 @@ def square_tables(root) -> None:
     A merged cell keeps its text in its first column, the columns it covers stay empty.
     Lines, lists and code inside a cell are kept apart with <br>."""
     for table in list(root.iter("table")):
-        if table.find(".//table") is not None:
-            continue  # it only places other tables
+        if table.getparent() is None:
+            continue
+        if table.find(".//table") is not None and not _unpack(table):
+            continue  # it only placed other things
         rows = []
-        for row in table.xpath("./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr"):
+        for row in _rows(table):
             cells = [c for c in row if c.tag in ("td", "th")]
             if cells:
                 rows.append((row, cells))
@@ -686,6 +700,39 @@ def square_tables(root) -> None:
         table.addprevious(start)
 
 
+def _rows(table) -> list:
+    return table.xpath("./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr")
+
+
+def _unpack(table) -> bool:
+    """Handle a table with tables in its cells. False: it had one row or one column and only
+    placed its contents, which now stand below each other. True: it is still a table, and the
+    tables inside are lines in their cells, with " · " between the columns."""
+    rows = [[c for c in row if c.tag in ("td", "th")] for row in _rows(table)]
+    rows = [cells for cells in rows if cells]
+    if len(rows) < 2 or all(len(cells) == 1 for cells in rows):
+        for el in [table, *table.xpath("./thead | ./tbody | ./tfoot"), *_rows(table)]:
+            el.tag = "div"
+        for cells in rows:
+            for cell in cells:
+                cell.tag = "div"
+        return False
+    for inner in table.findall(".//table"):
+        for row in _rows(inner):
+            cells = [c for c in row if c.tag in ("td", "th")]
+            for n, cell in enumerate(cells):
+                cell.tag = "span"
+                if n and cell.text_content().strip():
+                    cell.text = " · " + (cell.text or "")
+                for el in cell.iter("p", "div"):
+                    el.tag = "span"
+                    el.tail = " " + (el.tail or "")
+            row.tag = "div"
+        for el in [inner, *inner.xpath("./thead | ./tbody | ./tfoot")]:
+            el.tag = "div"
+    return True
+
+
 def _span(cell, name: str) -> int:
     value = cell.attrib.pop(name, "1").strip()
     return max(int(value[:5]), 1) if value.isdecimal() else 1
@@ -708,6 +755,9 @@ def _on_one_row(cell) -> None:
             el.tag = "span"
             el.text = _CELL_LINE + (el.text or "")
             el.tail = _CELL_LINE + (el.tail or "")
+    for link in cell.iter("a"):
+        if "|" in (link.get("href") or ""):
+            link.set("href", link.get("href").replace("|", "%7C"))
     for el in cell.iter():  # a bar in the text does not end the column
         if isinstance(el.tag, str):
             el.text = el.text and el.text.replace("|", "\\|")
@@ -797,8 +847,8 @@ def _selector_matches(html: str, selector: str) -> bool:
 
 
 def page_metadata(html: str, url: str | None = None) -> dict:
-    """Description, author, date, site name and language, when the page states them."""
-    out = {"description": "", "author": "", "published": "", "site_name": "", "language": ""}
+    """Description, author, dates, site name and language, when the page states them."""
+    out = {"description": "", "author": "", "published": "", "updated": "", "site_name": "", "language": ""}
     if not html.strip():
         return out
     try:
@@ -815,6 +865,10 @@ def page_metadata(html: str, url: str | None = None) -> dict:
             author = "" if wiki else (meta.author or "")
             out.update(description=(meta.description or "")[:500], author=author[:200],
                        published=meta.date or "", site_name=(meta.sitename or "")[:200])
+            from .metadata import stated
+
+            facts = stated(html, url, author, out["published"])
+            out.update(facts, author="" if wiki else facts["author"][:200])
     except Exception:
         pass
     m = re.search(r"<html[^>]*\slang\s*=\s*[\"']?([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?)", html[:5000], re.I)
@@ -1419,7 +1473,7 @@ class Reader:
         if selector and not _selector_matches(html, selector):
             return Page(url=page_url, ok=False, mode=mode, status=res.status_code,
                         error=f"nothing on the page matches the selector {selector!r}")
-        document = docs_markdown(html, page_url) if docs else ""
+        document = "" if raw or selector else docs_markdown(html, page_url, known=docs)
         if document:
             text = document
         elif raw or selector:

@@ -234,7 +234,8 @@ def _format(page, include_links: bool = False) -> str:
     head = f"Source: {page.url}\n"
     part = bool(page.section) or page.sections is not None  # the caller knows the page by now
     for label, value in (("Title", page.title), ("Description", page.description),
-                         ("Author", page.author), ("Published", page.published)):
+                         ("Author", page.author), ("Published", page.published),
+                         ("Updated", page.updated)):
         if value and (label == "Title" or not part):
             head += f"{label}: {value}\n"
     if page.note:

@@ -300,6 +300,12 @@ def _strip_tags(html: str) -> str:
 def _docx(body: bytes) -> tuple[str, str]:
     import mammoth
 
+    from .equations import mark_equations, put_equations
+
+    try:
+        body, equations = mark_equations(body)
+    except Exception:
+        equations = []  # the text without its equations is still right
     # Pictures are not in the text, and one large one would be too much for the HTML parser.
     result = mammoth.convert_to_html(io.BytesIO(body), convert_image=lambda image: [],
                                      style_map="p[style-name='Title'] => h1:fresh")
@@ -312,7 +318,7 @@ def _docx(body: bytes) -> tuple[str, str]:
         root = lxml.html.fragment_fromstring(html, create_parent="div")
         square_tables(root)
         html = lxml.html.tostring(root, encoding="unicode")
-    md = html_to_markdown(html)
+    md = put_equations(html_to_markdown(html), equations)
     m = re.search(r"^#\s+(.+)$", md, re.M)
     return md, m.group(1).strip() if m else ""
 

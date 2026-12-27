@@ -23,7 +23,7 @@ def make_docx(text="Hello from Word") -> bytes:
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>""")
         z.writestr("word/document.xml", f"""<?xml version="1.0"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>
 <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Report Title</w:t></w:r></w:p>
 <w:p><w:r><w:t>{text}</w:t></w:r></w:p>
 <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Cell B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
@@ -271,3 +271,34 @@ def test_comments_before_the_root_element_are_skipped():
     notes = b"<!-- one -->\n<!-- two\n - lines -->\n"
     assert kind_of(b'<?xml version="1.0"?>' + notes + b"<rss></rss>", "text/xml", "https://a.test/x") == "feed"
     assert kind_of(notes + b"<html></html>", "", "https://a.test/x") == "html"
+
+
+def run(text):
+    return f"<m:r><m:t>{text}</m:t></m:r>"
+
+
+ROOT = (f"<m:oMath>{run('x=')}<m:f><m:num>{run('-b±')}<m:rad><m:radPr><m:degHide m:val='1'/></m:radPr><m:deg/><m:e><m:sSup>"
+        f"<m:e>{run('b')}</m:e><m:sup>{run('2')}</m:sup></m:sSup>{run('-4ac')}</m:e></m:rad></m:num><m:den>{run('2a')}</m:den></m:f></m:oMath>")
+SUM = (f"<m:oMath><m:nary><m:naryPr><m:chr m:val='∑'/></m:naryPr><m:sub>{run('i=1')}</m:sub><m:sup>{run('n')}</m:sup>"
+       f"<m:e><m:sSub><m:e>{run('x')}</m:e><m:sub>{run('i')}</m:sub></m:sSub></m:e></m:nary></m:oMath>")
+
+
+def test_word_equations_become_latex():
+    md, _ = convert("docx", make_docx(f"The sum </w:t></w:r>{SUM}<w:r><w:t> is even.</w:t></w:r></w:p><w:p><m:oMathPara>{ROOT}</m:oMathPara><w:r><w:t>"))
+    flat = md.replace(" ", "")
+    assert r"Thesum$\sum_{i=1}^{n}x_{i}$iseven." in flat, md
+    assert r"$$x=\frac{-b\pm\sqrt{b^{2}-4ac}}{2a}$$" in flat, md
+
+
+def test_word_equation_in_a_table_keeps_its_row():
+    size = "<m:oMath><m:d><m:dPr><m:begChr m:val='|'/><m:endChr m:val='|'/></m:dPr><m:e>" + run("a") + "</m:e></m:d></m:oMath>"
+    row = "<w:tr><w:tc><w:p>{}</w:p></w:tc><w:tc><w:p><w:r><w:t>end</w:t></w:r></w:p></w:tc></w:tr>"
+    md, _ = convert("docx", make_docx("T</w:t></w:r></w:p><w:tbl>" + row.format("<w:r><w:t>K</w:t></w:r>") + row.format(size)
+                                      + "</w:tbl><w:p><w:r><w:t>after"))
+    line = next(x for x in md.splitlines() if "vert" in x)
+    assert line.count("|") == 3 and line.endswith("| end |") and "$" in line
+
+
+def test_a_broken_equation_leaves_the_text():
+    md, _ = convert("docx", make_docx("Before</w:t></w:r><m:oMath><m:f/></m:oMath><w:r><w:t> after"))
+    assert "Before" in md and "after" in md and not [c for c in md if ord(c) >= 0x100000]

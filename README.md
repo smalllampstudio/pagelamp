@@ -67,7 +67,7 @@ Prices and limits checked 2026-12-20 on each service's pricing page. Firecrawl r
 | Articles, blogs, news | The article only, without menus or sidebars (F1 0.958 on the Zyte benchmark, see below) |
 | Docs sites | The site's own Markdown when it offers it; section headings stay, and code blocks keep their line breaks and language |
 | Pages built with JavaScript | Headless Chromium, only when the plain request comes back nearly empty and the page looks like it needs JavaScript |
-| PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, slide notes |
+| PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, Word equations (as LaTeX), slide notes |
 | JSON, CSV/TSV, RSS/Atom feeds, XML, Markdown, plain text | Pretty JSON, Markdown tables, a list of feed items |
 | GitHub file links | The raw file instead of the GitHub page around it |
 | Local files | `pagelamp notes.docx` (command line only, up to 25 MB) |
@@ -108,7 +108,7 @@ When a site can send Markdown itself (many docs sites can, when asked with `Acce
 
 `pagelamp site` reads the section's `sitemap.xml` first, then follows links that stay under the same folder, up to `--max-pages` (default 50), and writes `llms.txt` (a linked index) and `llms-full.txt` (every page's text) to the current folder or `--out`.
 
-`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`, `pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links` (links to other pages on the same site), `description`, `author`, `published`, `site_name`, `language`, `start`, `total_chars`, `next_start` and `hidden`. The dates and names come only from what the page states in its markup.
+`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`, `pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links` (links to other pages on the same site), `description`, `author`, `published`, `updated`, `site_name`, `language`, `start`, `total_chars`, `next_start` and `hidden`. The dates and names come only from what the page states in its markup.
 
 The exit code is 1 only when every page failed.
 

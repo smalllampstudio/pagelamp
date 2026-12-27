@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.9
+
+- **Documentation pages come through whole.** The article reader is made for news and left out steps, notes, terms and whole sections of a manual. When a page's headings carry the link that Sphinx, MkDocs, Docusaurus, VitePress, Starlight or Docsy puts there, PageLamp now converts the document region that the page marks. Django's page on database queries gains about 1,600 words, scikit-learn's page on support vector machines gets its formulas back, and headings are no longer printed twice. Other pages are read as before.
+- **Word equations become LaTeX**, `$…$` in a sentence and `$$…$$` on their own line. Before, they were left out without a note.
+- A table inside another table's cell stays in that cell, one line for each of its rows. A one-row table that only places others side by side is taken apart, so its tables stay whole. A `|` in a link's address no longer starts a new column.
+- **Author and date come from what the page states.** Before, a "last updated" line, the day a manual was built or a date in a code example could be given as the day of publication, and an author could be a login or an address. A page that names no author or date now has none.
+- New field `updated`: the day of the last change, in JSON, the HTTP API and the MCP header.
+
 ## 0.1.8
 
 - **`pagelamp site` follows links on sites that answer with Markdown.** Read the Docs now serves Markdown to tools that accept it, and 0.1.7 found no links in it, so a docs site such as pytest's or pip's stopped after one page. MCP `list_site_pages` had the same fault.
@@ -8,7 +16,7 @@
 - `/guide`, `/guide.md` and `/guide/index.html` count as one page in `pagelamp site`. When it stops at `--max-pages`, it now says how many more pages it had found, and a page that may need the browser is marked in the list.
 - Word: a title in the Title style is the document's first heading. Before, it came out as plain text and the first section heading was printed twice.
 - Word tables: merged cells keep their columns, several lines in one cell are separated by `<br>`, and a `|` inside a cell no longer starts a new column.
-- Not solved yet: Word equations are left out without a note, and a table inside another table's cell still breaks the outer table's rows.
+- Not solved yet: Word equations are left out without a note, and a table inside another table's cell still breaks the outer table's rows. Both are fixed in 0.1.9.
 
 ## 0.1.7
 
