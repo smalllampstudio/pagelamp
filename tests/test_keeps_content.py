@@ -379,3 +379,35 @@ def test_a_box_of_source_code():
 
 def test_names_of_icons():
     assert read("<ul><li><i class='material-icons md-18'>co_present</i> Lecture videos</li></ul>") == "- Lecture videos"
+
+
+def test_a_tick_or_a_cross_from_an_icon_font():
+    icon = "<i class='material-icons'>{}</i>"
+    text = read(f"<table><tr><th>Plan</th><th>Phone</th><th>Mail</th></tr><tr><td>Basic</td><td>{icon.format('close')}</td><td>{icon.format('check')}</td></tr></table>"
+                f"<ul><li>{icon.format('close')} Phone support</li></ul><p><a href='/x'>{icon.format('close')} Leave</a></p>")
+    assert "| Basic | ✗ | ✓ |" in text and "- ✗ Phone support" in text and "✗ Leave" not in text
+
+
+def test_the_same_answer_to_two_questions():
+    asked = "".join(f"<div class='faq'><h3>Can I return item {n}?</h3><div class='faq-answer' hidden><p>Yes, within thirty days.</p></div></div>" for n in range(4))
+    assert read(asked).count("within thirty days") == 4
+    flat = "".join(f"<h3>Can I return item {n}?</h3><div class='faq-answer' hidden><p>Yes, within thirty days.</p></div>" for n in range(4))
+    assert read(flat).count("within thirty days") == 4
+
+
+def test_an_answer_that_stands_in_a_part_left_out():
+    text = read(f"<div class='accordion'><button aria-expanded='false'>Shipping</button><div class='accordion-panel' hidden><p>{TOLD}</p></div></div>"
+                f"<div class='modal'><p>{TOLD}</p></div><aside><p>{TOLD}</p></aside>")
+    assert text.count(TOLD) == 1
+
+
+@pytest.mark.parametrize("title", ["Recommended readings", "Related work", "Related software", "Related Issues", "Similar apps", "Recommended textbooks", "Related articles"])
+def test_what_an_author_recommends(title):
+    links = "".join(f"<li><a href='https://books.test/{n}'>About bridges, part {n}</a></li>" for n in range(9))
+    assert read(f"<section><h2>{title}</h2><ul>{links}</ul></section>").count("](https://books.test/") == 9
+
+
+def test_answers_in_a_vue_page():
+    text = read("<accordion><template #button><label>Can I cancel my order?</label></template><template #content>No, not once it is placed.</template></accordion>"
+                "<list><template #item='{ x }'>{{ x.name }}</template></list>")
+    assert "Can I cancel my order?" in text and "No, not once it is placed." in text and "x.name" not in text

@@ -93,7 +93,7 @@ _MORE = re.compile(
 _MORE_LIKELY = re.compile(
     r"\W*(?:related|similar|recommended|recommendations|popular|trending|most (?:popular|read|viewed)|more (?:in|on|posts|articles|products|stories)|also in|"
     r"latest (?:news|posts|articles|stories)|recent posts|table of contents|on this page|in this article|quick links|auf dieser seite)\b", re.I)
-_AUTHORS_CHOICE = re.compile(r"\W*(?:(?:related|similar|recommended|popular) (?:books?|projects?|links|resources|reading|tools|sites|websites|courses|topics|games|content)|quick links)\b", re.I)
+_ADVERTS = re.compile(r"\W*(?:more (?:from|like)\b|.*\b(?:you|customers|people|sponsored|promoted|partners?|web)\b|(?:popular|trending|most \w+|latest|recent) (?:stories|articles|posts|news|videos|products|items))", re.I)
 _COULD_BE_ADVICE = re.compile(r"\W*(?:recommend(?:ed|ations)|(?:most )?popular(?: now)?|trending(?: now)?|most (?:read|viewed))\W*", re.I)
 _ASKS = re.compile(
     r"\W*(?:share(?: (?:this|on|via|it))?(?: (?:post|article|page|story|product|with friends))?|sign up(?: (?:for|to) (?:our|the|get|receive)\b.*)?|"
@@ -112,6 +112,8 @@ _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _CSS_HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
 _UNSEEN_WORDS = ".//*[contains(@class,'only') or contains(@class,'hidden') or contains(@class,'Hidden') or contains(@class,'reader')]"
 _TICK = re.compile(r"(?:^|[-_/#\s])(?:check(?:ed|mark)?|tick|yes|included|available)(?:$|[-_.\s])", re.I)
+_TICK_ICON = re.compile(r"check|done|done all|check (?:circle|box|small)(?: outline)?|task alt|verified")
+_CROSS_ICON = re.compile(r"close|cancel|clear|remove|block|highlight off|not interested|do not disturb(?: on)?")
 _CROSS = re.compile(r"(?:^|[-_/#\s])(?:x-?mark|cross|times|close|no|not-?(?:included|available)|unavailable|minus|dash)(?:$|[-_.\s])", re.I)
 _FIELDS = {"text", "email", "tel", "password", "search", "url", "date", "number"}
 
@@ -153,18 +155,21 @@ class _Page:
         self.code: set = set()  # code, names of functions, and all in them
         self.index: set = set()  # lists of links that are the page, and all in them
         self.clean: set = set()  # covered parts that were looked through and stay
-        self.open_text: str | None = None  # all words that are not covered
-        self.copies: set = set()
-        self.compared = 0
+        self.open_text: dict = {}  # part -> its words that are not covered
         self._open_templates()
         self._free_what_a_drawing_swallowed()
         self._name_the_marks_in_tables()
         self._put_streamed_parts_in_place()
         self._texts_from_noscript()
         for el in self.body.xpath(".//*[contains(@class, 'material-icons') or contains(@class, 'material-symbols')][not(*)]"):
-            _remove(el)  # "content_copy", the name of a picture
+            words, block = _plain(el.text or "").replace("_", " "), next((up for up in el.iterancestors() if up.tag in _BLOCKY or up.tag in ("a", "button")), None)
+            mark = "✓" if _TICK_ICON.fullmatch(words) else "✗" if _CROSS_ICON.fullmatch(words) else ""
+            if mark and block is not None and block.tag in ("td", "th", "li", "dd", "dt", "p", "div"):
+                el.tag, el.text = "span", mark  # a plan has this or has it not
+            else:
+                _remove(el)  # "content_copy", the name of a picture
         for el in self.body.xpath(".//div[contains(@class, 'sourcecode') or contains(@class, 'source-code')][not(*)]"):
-            if (el.text or "").strip().count("\n") > 1:
+            if (el.text or "").strip().count("\n") > 1 and (re.search(r"\n(?: {2}|\t)\s*\S", el.text) or len(re.findall(r"[{}();=<>]", el.text)) > 3):
                 el.tag = "pre"
         self.panels: set = set()  # what a tab shows
         self._name_the_panels()
@@ -190,26 +195,17 @@ class _Page:
                     self.before.add(el)
 
     def is_a_copy(self, el, text: str) -> bool:
-        """The slides of a banner once more, the table for small screens: the same words stand open on the page, or stayed before."""
-        text = "".join(text.split())
+        """The slides of a banner once more, the table for small screens: the same words stand open right beside it,
+        or in the covered part before it. The same answer to another question is not a copy."""
+        text, up = "".join(text.split()), el.getparent()
         if len(text) < 12:
             return False
-        if self.open_text is None:
-            shut: set = set()
-            words = []
-            for part in self.body.iter():
-                if part.getparent() in shut or part.tag in ("textarea", "select", "button") or part is not self.body and _covered(part) and (_unseen(part) or part.tag not in _INLINE):
-                    shut.add(part)
-                else:
-                    words.append(part.text or "")
-                if part.getparent() not in shut:
-                    words.append(part.tail or "")
-            self.open_text = "".join("".join(words).split())
-        self.compared += 1  # looking for the same text elsewhere takes time
-        if text in self.copies or self.compared < 2000 and text in self.open_text:
+        before = el.getprevious()
+        if before is not None and before.tag == el.tag and before.get("class") == el.get("class") and "".join(before.text_content().split()) == text:
             return True
-        self.copies.add(text)
-        return False
+        if up not in self.open_text:
+            self.open_text[up] = _open_words(up) if len(self.open_text) < 500 else ""  # each look takes time
+        return text in self.open_text[up]
 
     def _opened(self) -> set:
         """Parts that a button or a tab on the page opens, except pop-ups and menus."""
@@ -226,7 +222,8 @@ class _Page:
         """The inside of a web component stands in a <template>; some shops keep the whole product in one."""
         titled = any(not any(up.tag == "template" for up in el.iterancestors()) for el in self.body.iter("h1", "main"))
         for el in list(self.body.iter("template")):
-            if el.get("shadowrootmode") or not titled and el.find(".//h1") is not None and el.find(".//main") is not None:
+            slot = any(str(k).startswith(("#", "v-slot")) for k in el.keys()) and "{{" not in el.text_content()  # an answer in a Vue page
+            if slot or el.get("shadowrootmode") or not titled and el.find(".//h1") is not None and el.find(".//main") is not None:
                 el.tag = "div"
 
     def _free_what_a_drawing_swallowed(self) -> None:
@@ -501,11 +498,16 @@ def _joined(url: str, href: str) -> str:
         return ""
 
 
+_SHARED_HOSTS = re.compile(r"(?:github|gitlab|readthedocs|bitbucket)\.io|(?:blogspot|wordpress|substack|tumblr|medium|squarespace|wixsite|weebly|neocities)\.\w+|(?:pages|workers)\.dev|"
+                           r"(?:netlify|vercel|web|herokuapp|firebaseapp)\.(?:app|com)")
+
+
 def _host(href: str | None) -> str:
     """example.com for news.example.com, example.co.uk for www.example.co.uk"""
     found = re.match(r"\s*(?:https?:)?//([^/?#:]+)", href or "", re.I)
     parts = found[1].lower().split(".") if found else []
-    return ".".join(parts[-3 if len(parts) > 2 and len(parts[-1]) == 2 and len(parts[-2]) < 4 else -2:])
+    shared = len(parts) > 2 and (len(parts[-1]) == 2 and len(parts[-2]) < 4 or parts[-1] == "gov" and len(parts[-2]) == 2 or _SHARED_HOSTS.fullmatch(".".join(parts[-2:])))
+    return ".".join(parts[-3 if shared else -2:])
 
 
 def _letters(text: str | None) -> int:
@@ -625,6 +627,21 @@ def _worth_a_click(page: _Page, el, alone: bool, size: int, names: str, up) -> b
     return bool(opener) and (asked or page.link_share(el) < .5 or bool(_UNFOLD.match(above) or _UNFOLD.match(below)))
 
 
+def _open_words(whole) -> str:
+    shut: set = set()
+    words = []
+    for el in whole.iter():
+        if el is not whole and (el.getparent() in shut or el.tag in ("textarea", "select", "button", "dialog", "aside", "nav", "footer")
+                                or el.get("class") and _BESIDE.search(el.get("class"))
+                                or _covered(el) and (_unseen(el) or el.tag not in _INLINE)):
+            shut.add(el)
+        else:
+            words.append(el.text or "")
+        if el is not whole and el.getparent() not in shut:
+            words.append(el.tail or "")
+    return "".join("".join(words).split())
+
+
 def _unseen(el) -> bool:
     return el.get("hidden") is not None or bool(_CSS_HIDDEN.search(el.get("style") or ""))
 
@@ -634,7 +651,7 @@ def _holds_a_table(el) -> bool:
     for table in el.iter("table"):
         rows = [row for row in table.iter("tr") if len(row) > 1 and _letters(row.text_content())]
         if len(rows) > 2:
-            return table.get("role") != "grid" and not re.search(r"cookie|consent|tracker|tracking|subtotal", el.text_content(), re.I) \
+            return not re.search(r"cookie|consent|trackers|subtotal|\bmon?\W+tue?\b|\bsun?\W+mon?\b", el.text_content(), re.I) \
                 and not any((f.get("type") or "text").lower() in _FIELDS for f in table.iter("input"))
     return False
 
@@ -867,7 +884,7 @@ def _by_title(page: _Page):
             found = page.size[el] < 800 and (not sentences or next(el.iter("a", "form", "button", "input"), None) is not None)
         else:
             found = bool(_MORE_LIKELY.match(text)) and not sentences
-        if found and _AUTHORS_CHOICE.match(text) and elsewhere(el):
+        if found and not _ADVERTS.match(text) and elsewhere(el):
             return None
         return f"titled {text[:40]!r}" if found else None
 
