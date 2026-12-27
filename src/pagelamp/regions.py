@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from itertools import islice
 from urllib.parse import urljoin
 
 from .hidden import looks_like_instruction
@@ -29,7 +30,7 @@ _BESIDE = re.compile(_WORD % (
     r"also-?(?:like|bought|viewed)\w*|up-?sells?|cross-?sells?|similar(?:[-_]\w+)?|recently-?viewed|"
     r"cookies?(?:[-_]\w+)?|modals?|pop-?ups?|lightbox|drawer|off-?canvas|toasts?|snackbar|newsletters?|subscri(?:be|ption-?form)|"
     r"share|sharing|share[-_](?:\w+)|social(?![-_]?proof)(?:-?\w+)?|sharedaddy|breadcrumbs?|mega-?menu|nav-?bar|site-?(?:header|footer|nav)|"
-    r"widget-?area|mini-?cart|cart-?drawer|skip-?links?|login|sign-?in|sign-?up|announcement\w*|top-?bar|promo-?bar|"
+    r"widget-?area|mini-?cart|cart-?drawer|skip-?links?|login|sign-?in|sign-?up|announcement(?!s)\w*|top-?bar|promo-?bar|"
     r"back-?to-?top|advert(?:s|ising|isements?)?|ad-?(?:slot|unit|container|wrapper)|sponsored|outbrain|taboola|"
     r"pagination|pager|prev-?next|post-?navigation|feedback|edit-?this-?page|page-?edit|author-?(?:box|bio)")
     + r"|(?:^|\s)(?:ads?|(?:site|page|main|global|app|wrapper)?[-_]?footer(?:[-_]\w+)*)(?:\s|$)", re.I)
@@ -54,7 +55,7 @@ _POST = re.compile(r"post|message|comment|reply|topic|thread", re.I)
 _BACK = r"(?:prev(?:ious)?|older|newer|zurück|vorherige[rs]?|précédent|anterior)"
 _ON = r"(?:next|weiter|nächste[rs]?|suivant|siguiente|próximo|seguinte)"
 # "Previous: Pods Next: Ingress", "Next page", "← Pods"; not "Next steps", a link of the text
-_TURN = re.compile(rf"\s*(?:[«‹←]\s*\w|{_BACK}\b.*\b{_ON}\b|(?:{_BACK}|{_ON})\s*(?:[:→»›]|(?:page|post|article|chapter|topic)\b))", re.I | re.S)
+_TURN = re.compile(rf"\s*(?:(?:[‹←]|«(?![^«]*»))\s*\w|{_BACK}\b.*\b{_ON}\b|(?:{_BACK}|{_ON})\s*(?:[:→»›]|(?:page|post|article|chapter|topic)\b))", re.I | re.S)
 _TITLE_TOO = ("form", "a control", "named 'feedback'")
 _PRESSED = re.compile(r"btn|button|share|social|copy|toggle|action|trigger|cta|tool", re.I)
 # Words to press that are as often the name of a function, a key or a command.
@@ -147,6 +148,7 @@ class _Page:
         self.kept: set = set()  # parts that the caller asked for by name, and all in them
         self.kept_parts: list = []
         self.code: set = set()  # code, names of functions, and all in them
+        self.front = bool(re.fullmatch(r"https?://[^/?#]+/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?){0,2}", self.url, re.I))
         self.index: set = set()  # lists of links that are the page, and all in them
         self.clean: set = set()  # covered parts that were looked through and stay
         self.open_text: dict = {}  # part -> its words that are not covered
@@ -498,7 +500,8 @@ class _Page:
                 size = self.size[el]
                 self.drop(el, reason)
                 # A title that has nothing under it any more goes too.
-                if size and reason in _TITLE_TOO and above is not None and above.tag in HEADINGS and above not in self.above and not _letters(above.tail) \
+                on = up.getnext()  # "Our bestsellers", "See more", and the books in the next box
+                if size and reason in _TITLE_TOO and not (below is None and reason == "a control" and on is not None and self.size.get(on) and on.tag not in HEADINGS) and above is not None and above.tag in HEADINGS and above not in self.above and not _letters(above.tail) \
                         and (below is None or below.tag in HEADINGS and below.tag <= above.tag):
                     gone.add(above)
                     self.drop(above, reason)
@@ -558,6 +561,8 @@ def _names(el) -> str:
     names = el.get("class") or ""
     if ":" in names:  # "tablet:mt-4" is a rule of style, not a name
         names = " ".join(name for name in names.split() if ":" not in name)
+    if "hentry" in names or "type-post" in names or "status-publish" in names:  # WordPress names the topics of a story
+        names = " ".join(name for name in names.split() if not name.startswith(("tag-", "category-")))
     return f"{names} {el.get('id') or ''}".strip()
 
 
@@ -578,7 +583,7 @@ def _by_kind(page: _Page, hidden: bool = False):
             return "form"
         if tag == "nav":
             return "menu"
-        if tag == "dialog" and not _holds_a_table(el):
+        if tag == "dialog" and not _holds_a_table(el) and not _about_the_thing(page, el):
             return "pop-up"
         if role == "tabpanel" or el in page.opened:
             return None  # a reader opens it
@@ -591,7 +596,7 @@ def _by_kind(page: _Page, hidden: bool = False):
             return None
         if not hidden and (el.get("hidden") is not None or _CSS_HIDDEN.search(el.get("style") or "")):
             return None if _to_open(page, el, el.getparent() not in crowded) else "hidden"
-        if role == "dialog" and _holds_a_table(el):
+        if role == "dialog" and (_holds_a_table(el) or _about_the_thing(page, el)):
             return None
         if role in _ROLES and not (role == "complementary" and el in inside) and not (role == "banner" and el in inside):
             return _ROLES[role]
@@ -637,6 +642,8 @@ def _worth_a_click(page: _Page, el, alone: bool, size: int, names: str, up) -> b
         return False  # the name of another plan, there to keep a space
     if _holds_a_table(el) or el.get("aria-hidden") == "true" and not _unseen(el) and (el.tag == "pre" or el.find(".//pre") is not None):
         return True
+    if (_POPUP.search(names) or el.get("role") == "dialog") and _about_the_thing(page, el):
+        return True
     if (el.get("role") or "").lower() in _ROLES or not size or _POPUP.search(names) or _BESIDE.search(names) or _MENU.search(names):
         return False
     before, after = (el.getprevious(), el.getnext()) if alone else (None, None)
@@ -678,12 +685,25 @@ def _unseen(el) -> bool:
     return el.get("hidden") is not None or bool(_CSS_HIDDEN.search(el.get("style") or ""))
 
 
+_ABOUT = re.compile(r"\W*(?:(?:close|schließen|fermer|cerrar|chiudi|sluiten)\b\W*)?(?:(?:product|technical|more|full|key|all) )?(?:information|details|specifications?|specs|materials?|features|description|"
+                    r"what.s (?:included|in the box)|(?:results )?includes?|how (?:it|your|this|we|does|to (?!find us|contact))|ingredients|composition|care\b|fit (?:guide|&|and)|siz(?:e|ing) (?:guide|chart)|dimensions|"
+                    r"measurements|warranty|(?:shipping|delivery) (?:&|and|information|options|times|costs)|returns?(?: policy| &| and)|produkt(?:details|information)|größentabelle|material|versand|lieferung|"
+                    r"caractéristiques|composition|livraison|guide des tailles|detalles|características|envío|guía de tallas|dettagli|materiali|spedizione)", re.I)
+
+
+def _about_the_thing(page: _Page, el) -> bool:
+    """A box that opens over a page and tells more about what the page is about: "What's included", "Materials and care"."""
+    if not 60 < page.size.get(el, 0) < 8000 or page.link_share(el) > .3 or not _ABOUT.match(" ".join(" ".join(islice(el.itertext(), 40)).split())):
+        return False
+    return not any((f.get("type") or "text").lower() in _FIELDS for f in el.iter("input")) and _CONSENT.search(_names(el)) is None
+
+
 def _holds_a_table(el) -> bool:
     """Sizes or measures in a box that a button opens. A table of cookies is not one."""
     for table in [*el.iter("table"), *([el] if el.find(".//div[@role='row']") is not None else [])]:
         rows = [row for row in table.iter("tr", "div") if (row.tag == "tr" or row.get("role") == "row") and len(row) > 1 and _letters(row.text_content())]
-        days = [cell for row in rows for cell in row if len(row) == 7 and (cell.text_content().strip().isdigit() or len(cell.text_content().strip()) < 3)]
-        if len(rows) > 2 and len(days) > 4 * len(rows):
+        days = [int(text) for row in rows if len(row) == 7 for cell in row for text in [cell.text_content().strip()] if re.fullmatch(r"[0-9]{1,2}", text)]
+        if len(days) > 14 and sum(b - a == 1 for a, b in zip(days, days[1:])) > .8 * len(days):
             continue  # a calendar to pick a date from
         if len(rows) > 2:
             return not re.search(r"cookie|consent|trackers|subtotal", el.text_content(), re.I) \
@@ -747,11 +767,13 @@ def _by_name(page: _Page):
         if found and "pag" in found[0].lower() and page.size[el] > 400:
             return None
         up = el.getparent()
-        if found and _POPUP.search(found[0]) and (up.get("role") == "tabpanel" or up in page.opened or _holds_a_table(el)):
+        if found and _POPUP.search(found[0]) and (up.get("role") == "tabpanel" or up in page.opened or _holds_a_table(el) or _about_the_thing(page, el)):
             return None  # what a tab shows, on a phone in a box of its own
         if found and _POPUP.search(found[0]) and "cart" not in names.lower() and page.link_share(el) < .3 \
                 and len(_MONEY.findall(el.text_content()[:2000])) > 2:
             return None  # the prices for larger amounts
+        if found and page.front and re.search(r"related|recommend|popular", found[0], re.I):
+            return None  # the front page of a site has nothing that it could be related to
         if found and "recommend" in found[0].lower() and page.size[el] < 6000 and (
                 _is_a_plan(page, el) or _no_things(el) and len(re.findall(r"[^\W\d_]{3,}", el.text_content())) > 3):
             return None
@@ -830,14 +852,18 @@ def _tells(el) -> bool:
     return len(labels) > 1 or bool(_MONEY.search(el.text_content()))
 
 
-def _has_a_title(el) -> bool:
+def _has_a_title(el, seen: dict) -> bool:
     """A list of things with pictures under a small title of its own: "Best books of the year" on the front page of a shop."""
-    if sum(1 for _ in el.getparent().iter("img")) < 3:
-        return False
-    for part in (el, el.getparent()):
-        if any(True for _ in part.iter("h2", "h3", "h4")) or any(k.tag in ("h2", "h3", "h4") for k in part.itersiblings(preceding=True)):
-            return True
-    return False
+    small = ("h2", "h3", "h4")
+
+    def titled(part):
+        return any(True for _ in part.iter(*small)) or any(True for _ in part.itersiblings(*small, preceding=True))
+
+    up = el.getparent()
+    if up not in seen:  # three pictures, a title
+        seen[up] = len(list(islice(up.iter("img"), 3))) == 3, titled(up)
+    pictures, title = seen[up]
+    return pictures and (title or titled(el))
 
 
 def _menus(page: _Page):
@@ -850,6 +876,7 @@ def _menus(page: _Page):
                 and _joined(page.url, el.get("href")) == page.url:
             own.update((el, el.getparent()))
     main = {el for box in page.body.xpath(".//main | .//*[@role='main']") for el in box.iter()}
+    seen: dict = {}
     alike: dict = {}  # class -> letters in all parts of that class
     for el in page.order:
         if el.get("class") and el.tag in _PARTS and links.get(el, 0) > 2:
@@ -871,7 +898,7 @@ def _menus(page: _Page):
             return None  # an index: one list for every letter
         if found and not _tells(el):
             return f"named {found[0].strip(' -_')!r}, only links"
-        if el in page.before and links[el] > 3 and not (el in main and _has_a_title(el)):
+        if el in page.before and links[el] > 3 and not (el in main and _has_a_title(el, seen)):
             return BEFORE_TITLE
         return None
 
@@ -932,7 +959,7 @@ def _by_title(page: _Page, story: bool = False):
         if page.manual and page.link_share(el) < .5:
             return None
         text = " ".join(title.text_content().split())
-        if lists and _NEWEST.fullmatch(text) or _BADGE.fullmatch(text) and page.size[el] < 6000 and (_is_a_plan(page, el) or _no_things(el)):
+        if lists and _NEWEST.fullmatch(text) or page.front and not re.search(r"\byou\b|viewed", text, re.I) and not _ASKS.fullmatch(text) or _BADGE.fullmatch(text) and page.size[el] < 6000 and (_is_a_plan(page, el) or _no_things(el)):
             return None
         if title.tag not in HEADINGS and len(text.split()) < 2:
             return None  # "Recommended" on a price card

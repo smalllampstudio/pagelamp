@@ -516,3 +516,50 @@ def test_lists_of_books_before_the_title():
     lists = "".join(f"<div><h3>Best books of list {n}</h3><div class='col'>" + "".join(f"<a href='/b/{n}{k}'><img src='{k}.jpg' alt=''>Book {n}{k}</a>" for k in range(6)) + "</div></div>" for n in range(4))
     html = f"<html><body><header><a href='/a'>Sign in</a><a href='/b'>Help</a></header><main>{lists}<h1>Buy books here</h1>{P * 3}</main></body></html>"
     assert "Book 23" in read_page(html, "https://books.test/").markdown
+
+
+@pytest.mark.parametrize("asked", ["Is this covered by the warranty?", "Need help choosing a size?", "Have a question about shipping?", "Was this lamp made in Portugal?"])
+def test_questions_that_begin_like_a_call_for_help(asked):
+    assert asked in read(f"<div><button>{asked}</button><div><p>{TOLD}</p></div></div>")
+
+
+def test_a_title_on_a_button_named_like_a_control():
+    assert "### Search" in read(f"<h3><button aria-expanded='false'>Search</button></h3><div><p>{TOLD}</p></div>")
+
+
+def test_sizes_in_seven_columns():
+    sizes = "".join(f"<tr><td>{name}</td>" + "".join(f"<td>{at + 2 * k}</td>" for k in range(6)) + "</tr>" for name, at in (("Chest", 34), ("Waist", 28), ("Hips", 35)))
+    table = f"<table><tr><th>Size</th><th>XS</th><th>S</th><th>M</th><th>L</th><th>XL</th><th>XXL</th></tr>{sizes}</table>"
+    for body in (f"<div class='modal'>{table}</div>", f"<dialog>{table}</dialog>", f"<div class='x' hidden>{table}</div>"):
+        assert "| Waist | 28 | 30 |" in read(body)
+
+
+def test_a_french_title_in_quotation_marks():
+    text = read("<div><a href='/a'>« La Promesse de l'Aube » : dix ans plus tard</a></div><div><a href='/b'>« Article précédent</a></div>")
+    assert "La Promesse" in text and "précédent" not in text
+
+
+def test_a_title_beside_see_more():
+    books = "".join(f"<div><h3><a href='/b/{n}'>Book number {n}</a></h3></div>" for n in range(4))
+    text = read(f"<section><div class='top'><h2>Signed editions</h2><a class='button' href='#'>See more</a></div><div class='list'>{books}</div></section>")
+    assert "## Signed editions" in text and "See more" not in text
+
+
+def test_topics_of_a_wordpress_story():
+    story = f"<div class='post-12 type-post status-publish hentry category-newsletter tag-social-media tag-sponsored'><h2>Rivers</h2><p>{TOLD}</p></div>"
+    assert TOLD in read(story)
+
+
+@pytest.mark.parametrize("name", ["public-announcements", "related-content"])
+def test_news_on_a_front_page(name):
+    news = f"<div class='{name}'><h2>News</h2><p>Schools are closed from the first of January.</p></div><div><h2>More from the world</h2>" + "".join(
+        f"<h3><a href='/{n}'>Story number {n}</a></h3>" for n in range(5)) + "</div>"
+    text = read_page(f"<html><body><main><h1>Schools</h1>{P * 3}{news}</main></body></html>", "https://schools.test/").markdown
+    assert "Schools are closed" in text and "Story number 3" in text
+
+
+@pytest.mark.parametrize("box", ["<dialog>{}</dialog>", "<div class='modal fade' role='dialog' aria-hidden='true'>{}</div>", "<div class='cmp-modal__wrapper'>{}</div>"])
+def test_more_about_the_thing_in_a_box(box):
+    text = read(box.format("<button>Close</button><h2>What's included</h2><ul><li>One kit for a sample</li><li>A report on where your family came from</li><li>Access to the site for a month</li></ul>")
+                + box.format("<h2>Stay in touch</h2><p>Leave your address and get ten per cent off your first order with us.</p><input type='email'>"))
+    assert "One kit for a sample" in text and "ten per cent" not in text
