@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read whole web pages in Claude Code, no API key | PageLamp</title>
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="description" content="Claude Code&#x27;s WebFetch usually returns an answer about a page. Add PageLamp as an MCP server and Claude gets the page&#x27;s own text, whole or by section.">
+<link rel="canonical" href="https://pagelamp.smalllampstudio.com/claude-code-web-pages/">
+<link rel="icon" href="../img/icon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PageLamp">
+<meta property="og:url" content="https://pagelamp.smalllampstudio.com/claude-code-web-pages/">
+<meta property="og:title" content="Read whole web pages in Claude Code">
+<meta property="og:description" content="Claude Code&#x27;s WebFetch usually returns an answer about a page. Add PageLamp as an MCP server and Claude gets the page&#x27;s own text, whole or by section.">
+<meta property="og:image" content="https://pagelamp.smalllampstudio.com/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PageLamp turning a web page into Markdown in a terminal">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/#page","url":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/","name":"Read whole web pages in Claude Code, no API key | PageLamp","description":"Claude Code's WebFetch usually returns an answer about a page. Add PageLamp as an MCP server and Claude gets the page's own text, whole or by section.","inLanguage":"en","dateModified":"2026-12-27","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Read whole web pages in Claude Code","item":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/#faq","mainEntity":[{"@type":"Question","name":"Can Claude Code read websites without this?","acceptedAnswer":{"@type":"Answer","text":"Yes, WebFetch is built in. You can also ask Claude to run curl, which brings in the raw HTML with its menus and scripts."}},{"@type":"Question","name":"Does it fix “403” errors from WebFetch?","acceptedAnswer":{"@type":"Answer","text":"Usually not. When a site answers 403 or shows a CAPTCHA, PageLamp stops and says so. It does not try to get around the block."}},{"@type":"Question","name":"Will it use more tokens?","acceptedAnswer":{"@type":"Answer","text":"Often, yes, because Claude reads the text and not a short answer. Going by section keeps it down: on 65 long pages we tested, the outline plus one section came to about 9% of the page (median)."}},{"@type":"Question","name":"Can it read pages behind a login?","acceptedAnswer":{"@type":"Answer","text":"No. It does not use your browser's cookies or accounts."}},{"@type":"Question","name":"Does it work in Claude Desktop, Cursor or Codex?","acceptedAnswer":{"@type":"Answer","text":"Yes, and in other MCP clients. The commands are on the project page."}},{"@type":"Question","name":"Is PageLamp made by Anthropic?","acceptedAnswer":{"@type":"Answer","text":"No. It is an open-source tool by Small Lamp Studio. Claude Code is a product of Anthropic."}}]}]}</script>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="../"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="shade" d="M10.5 4h11l4.5 11H6z"/><rect class="stand" x="15" y="15" width="2" height="9"/><rect class="stand" x="9.5" y="24" width="13" height="3" rx="1.5"/></svg><span>PageLamp</span></a>
+    <nav aria-label="Main">
+      <a class="wide-only" href="../#formats">Formats</a>
+      <a href="../#assistants">MCP</a>
+      <a class="wide-only" href="../#benchmark">Benchmark</a>
+      <a href="../#faq">FAQ</a>
+      <a href="https://github.com/smalllampstudio/pagelamp#readme">Docs</a>
+      <a class="gh" href="https://github.com/smalllampstudio/pagelamp" aria-label="PageLamp on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero wrap guide">
+  <div class="hero-text">
+    <h1>Read whole web pages in Claude Code</h1>
+    <p class="sub">Claude Code's own WebFetch usually hands Claude an answer about the page. PageLamp hands it the page's text, all of it or the one section it needs.</p>
+    <div class="install"><div class="code"><pre>claude mcp add --scope user pagelamp -- uvx pagelamp mcp</pre><button class="copy" type="button" data-copy="claude mcp add --scope user pagelamp -- uvx pagelamp mcp" aria-label="Copy command">Copy</button></div><p class="hint">Run once in your terminal. It needs <a href="https://docs.astral.sh/uv/">uv</a>, and no account or API key. <code class=nb>--scope user</code> turns it on in all your projects.</p></div>
+    <a class="btn" href="https://github.com/smalllampstudio/pagelamp">View on GitHub</a>
+  </div>
+  <div class="term solo" aria-label="Two calls to PageLamp"><div class="term-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">What Claude asks for, and gets</span></div><div class="term-body"><pre tabindex="0"><span class="cmd-line">read_page</span><span class="c">("https://docs.python.org/3/library/subprocess.html", outline=true)</span>
+
+1. subprocess — Subprocess management (57,105)
+  2. Using the subprocess Module (29,040)
+    3. Frequently Used Arguments (4,027)
+    4. Popen Constructor (16,064)
+    5. Exceptions (1,093)
+  6. Security Considerations (991)
+[16 more headings]
+
+<span class="cmd-line">read_page</span><span class="c">("https://docs.python.org/3/library/subprocess.html", section="Security Considerations")</span>
+
+<span class="h">## Security Considerations</span>
+
+Unlike some other popen functions, this library will not
+implicitly choose to call a system shell.  This means that all characters,
+including shell metacharacters, can safely be passed to child processes.
+If the shell is invoked explicitly, via `shell=True`, it is the application’s
+responsibility to ensure that all whitespace and metacharacters are
+quoted appropriately to avoid
+shell injection
+vulnerabilities.</pre></div><p class="term-note">Real replies from PageLamp 0.1.7, shortened. The page is 57,105 characters; this section is 991.</p></div>
+</section>
+
+<section class="sect wrap" id="difference">
+  <div class="head">
+    <h2>What Claude sees</h2>
+    <p>“For most pages, Claude doesn't see the full text,” say the <a class="arrowless" href="https://code.claude.com/docs/en/tools-reference#webfetch-tool-behavior">Claude Code docs</a>. A separate model call reads the page and answers a question about it.</p>
+  </div>
+  <div class="tscroll"><table class="cmp two"><thead><tr><th class="corner" scope="col"><span class="vh">Question</span></th><th class="us" scope="col">PageLamp</th><th scope="col">Built-in WebFetch</th></tr></thead><tbody><tr><th scope="row">What Claude gets</th><td class="us">The page's text as Markdown</td><td>For most pages, an answer about it</td></tr><tr><th scope="row">Long pages</th><td class="us">20,000 characters at a time, until the end</td><td>The first 100,000 characters (about 48,000 through the web-fetch subagent), then the next part if you ask</td></tr><tr><th scope="row">One section by its heading</th><td class="us">Yes</td><td>Ask for it in the question</td></tr><tr><th scope="row">Room it takes in the conversation</th><td class="us">The text you asked for</td><td>Only the answer</td></tr><tr><th scope="row">Setup</th><td class="us">One command</td><td>None</td></tr></tbody></table></div><p class="more">WebFetch figures are from the Claude Code docs, checked on 27 December 2026.</p>
+</section>
+
+<section class="sect wrap duo">
+  <div>
+    <h2>Use PageLamp for</h2><ul class="plain"><li>Code samples and command options that must be exact.</li><li>API parameters, limits and version notes.</li><li>Licences, policies and anything you will quote.</li><li>Word, PowerPoint, Excel and PDF links.</li></ul>
+  </div>
+  <div>
+    <h2>Stay with WebFetch for</h2><ul class="plain"><li>A quick fact from a page.</li><li>Skimming many pages where the gist is enough.</li><li>Keeping a long conversation small.</li></ul>
+  </div>
+</section>
+
+<section class="sect wrap split" id="tell">
+  <div class="head">
+    <h2>Tell Claude when to use it</h2>
+    <p>Claude picks between the two by itself. To make it reach for the page text, add this line to your <code>CLAUDE.md</code>.</p>
+  </div>
+  <div class="steps"><div class="code"><pre>When exact wording, code or numbers from a web page matter, read it with the pagelamp read_page tool, not WebFetch. For a long page, get the outline first and then the section.</pre><button class="copy" type="button" data-copy="When exact wording, code or numbers from a web page matter, read it with the pagelamp read_page tool, not WebFetch. For a long page, get the outline first and then the section." aria-label="Copy line">Copy</button></div><p class="hint">Check that it is connected: run <code>/mcp</code> in Claude Code and look for pagelamp.</p><p class="hint">Pages that need JavaScript: run <code>uvx pagelamp setup</code> once. It downloads a browser.</p></div>
+</section>
+
+<section class="sect wrap split faq-split" id="faq">
+  <div class="head">
+    <h2>Questions</h2>
+    <p>Not answered here? <a class="arrowless" href="https://github.com/smalllampstudio/pagelamp/issues">Ask on GitHub</a>.</p>
+  </div>
+  <div class="faq">
+    <details><summary><h3>Can Claude Code read websites without this?</h3></summary><p>Yes, WebFetch is built in. You can also ask Claude to run <code>curl</code>, which brings in the raw HTML with its menus and scripts.</p></details>
+    <details><summary><h3>Does it fix “403” errors from WebFetch?</h3></summary><p>Usually not. When a site answers 403 or shows a CAPTCHA, PageLamp stops and says so. It does not try to get around the block.</p></details>
+    <details><summary><h3>Will it use more tokens?</h3></summary><p>Often, yes, because Claude reads the text and not a short answer. Going by section keeps it down: on 65 long pages we tested, the outline plus one section came to about 9% of the page (median).</p></details>
+    <details><summary><h3>Can it read pages behind a login?</h3></summary><p>No. It does not use your browser's cookies or accounts.</p></details>
+    <details><summary><h3>Does it work in Claude Desktop, Cursor or Codex?</h3></summary><p>Yes, and in other MCP clients. The commands are <a class="arrowless" href="../#assistants">on the project page</a>.</p></details>
+    <details><summary><h3>Is PageLamp made by Anthropic?</h3></summary><p>No. It is an open-source tool by Small Lamp Studio. Claude Code is a product of Anthropic.</p></details>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot wrap">
+  <span>© 2026 <a href="https://smalllampstudio.com/">Small Lamp Studio</a></span>
+  <nav aria-label="Elsewhere"><a href="https://github.com/smalllampstudio/pagelamp">GitHub</a><a href="https://pypi.org/project/pagelamp/">PyPI</a><a href="https://apify.com/smalllampstudio/pagelamp">Apify</a><a href="https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md">Changelog</a></nav>
+</footer>
+<script src="../app.js" defer></script>
+</body>
+</html>

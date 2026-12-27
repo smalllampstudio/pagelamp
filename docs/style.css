@@ -268,3 +268,37 @@ h2 { font-size: clamp(1.5rem, 2.6vw, 2rem); line-height: 1.15; letter-spacing: -
 /* not found */
 .lost { padding-top: var(--space-xxxl); padding-bottom: var(--space-xxxl); }
 .lost .sub { margin-bottom: var(--space-xl); }
+
+/* guide pages */
+.guide .install .code + .code { margin-top: var(--space-s); }
+.hint .nb, td .nb { white-space: nowrap; }
+ol.plain { max-width: 44rem; }
+.solo .term-body pre { height: auto; max-height: 34rem; }
+.guide > .md { margin: 0; border: 1px solid var(--line-hairline); border-radius: var(--radius-card); overflow: hidden; }
+.guide > .md pre { height: auto; max-height: 34rem; }
+.pair .paper { display: block; width: 100%; height: auto; background: #ffffff; }
+.pair.even .md pre { height: auto; }
+.pair.even figure { background: var(--bg-base); }
+.steps { display: grid; gap: var(--space-m); max-width: 44rem; }
+.steps .hint { margin: 0; }
+.guides { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-hairline); }
+.guides li { border-bottom: 1px solid var(--line-hairline); }
+.guides a { display: grid; grid-template-columns: 34% minmax(0, 1fr); gap: var(--space-l); padding: var(--space-m) 0; min-height: 3rem; text-decoration: none; }
+.guides b { font-weight: 600; }
+.guides span { color: var(--text-secondary); }
+.guides a:hover b { color: var(--accent-text); }
+.body + .more, .plain + .more { margin-top: var(--space-m); }
+@media (max-width: 40rem) {
+  .guides a { grid-template-columns: minmax(0, 1fr); gap: var(--space-xs); }
+}
+.stack { display: grid; gap: var(--space-m); min-width: 0; }
+.stack figure { margin: 0; border: 1px solid var(--line-hairline); border-radius: var(--radius-card); overflow: hidden; }
+.stack .browser .paper { height: auto; object-fit: contain; background: #ffffff; }
+.stack .md pre { height: auto; max-height: none; }
+#result .md { margin: 0; border: 1px solid var(--line-hairline); border-radius: var(--radius-card); overflow: hidden; }
+#result .md pre { height: auto; }
+.narrow { max-width: 44rem; }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.copy { min-height: 2.25rem; top: .5rem; right: .5rem; }
+@media (max-width: 40rem) { .copy { min-height: 2.75rem; min-width: 4.25rem; top: .3rem; right: .3rem; } .code pre { padding-right: 5.5rem; } }
+@media (max-width: 40rem) { .cmp.two tr { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cmp td .nb { white-space: normal; } }
