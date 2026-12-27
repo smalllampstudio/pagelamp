@@ -661,3 +661,16 @@ def test_an_essay_in_a_box_named_advertisement():
     essay = f"<h2>What it is about</h2><p>{TOLD * 6}</p><h2>And then</h2><p>{TOLD * 6}</p>"
     assert "## And then" in read(f"<div class='advertisement'>{essay}</div>")
     assert "Buy our lamps" not in read("<div class='advertisement'><p>Buy our lamps today, they are the best in the world.</p></div>")
+
+
+def test_a_page_in_a_box_named_for_adverts():
+    stories = "".join(f"<div><h3><a href='/s{n}'>A long headline for the story number {n} of the day</a></h3><p>What happened, in a line.</p></div>" for n in range(20))
+    page = f"<html><body><div class='layout-ad-wrapper'><div class='ad-slot'>Buy our lamps</div><h1>Business</h1>{stories}</div></body></html>"
+    text = read_page(page, "https://paper.test/business").markdown
+    assert "story number 7" in text and "Buy our lamps" not in text
+
+
+def test_headlines_with_the_name_of_the_section():
+    stories = "".join(f"<li><a href='/economia'>Economia</a><a href='/s{n}'>A long headline for the story number {n} of the day, with what came of it</a></li>" for n in range(10))
+    text = read_page(f"<html><body><main><h1>Economia</h1><p>{TOLD}</p><ul class='x'>{stories}</ul></main></body></html>", "https://paper.test/economia").markdown
+    assert "story number 7" in text

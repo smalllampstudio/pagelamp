@@ -1981,7 +1981,7 @@ class Reader:
                                            found, keep_hidden, notes, drop_hidden, False, want.keep, want.why)
             page.links = []
             if "about:blank" not in html:  # a link without an address
-                page.markdown = re.sub(r"\[([^\[\]]*)\]\(about:blank\)", r"\1", page.markdown)
+                page.markdown = re.sub(r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\(about:blank(?: \"[^\"]*\")?\)", r"\1", page.markdown)
             page.ok = bool(page.markdown)
             page.error = None if page.ok else page.error if selector else "the file has no readable text"
         else:

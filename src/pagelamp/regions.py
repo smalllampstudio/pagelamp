@@ -793,8 +793,9 @@ def _by_name(page: _Page):
             return None  # the news of a course; a line across the page has no title
         if found and page.front and (re.search(r"related|recommend|popular|sell", found[0], re.I) or "advert" in found[0].lower() and page.size[el] > 200):
             return None  # the front page of a site has nothing that it could be related to
-        if found and "advert" in found[0].lower() and page.size[el] > 1000 and page.link_share(el) < .3:
-            return None  # an essay in a box with that name
+        if found and re.match(r"[-_\s]*(?:advert|ads?\b|ad[-_])", found[0], re.I) and page.size[el] > 1000 and (
+                page.link_share(el) < .3 or sum(1 for _ in el.iter("h1", "h2", "h3")) > 5):
+            return None  # an essay, or the whole page, in a box with that name
         if found and "recommend" in found[0].lower() and page.size[el] < 6000 and (
                 _is_a_plan(page, el) or _no_things(el) and len(re.findall(r"[^\W\d_]{3,}", el.text_content())) > 3):
             return None
@@ -909,7 +910,7 @@ def _menus(page: _Page):
             return "links to the pages before and after"
         if el.tag not in _PARTS or el.tag == "article" or links[el] < 3 or page.link_share(el) < .6:
             return None
-        if el in own and links[el] > 7 and page.link_share(el) > .9:
+        if el in own and links[el] > 7 and page.link_share(el) > .9 and page.linked[el] / links[el] <= MENU_WORDS:
             return OWN_MENU
         if page.linked[el] / links[el] > MENU_WORDS:
             return None
