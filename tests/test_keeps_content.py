@@ -484,3 +484,35 @@ def test_a_plan_without_a_price():
     text = read("<section>" + card.format("", "Most popular", "Free", "Write without mistakes") + card.format("recommended", "For teams", "Pro", "Reach your goals")
                 + card.format("", "For companies", "Enterprise", "Help for everybody") + "</section>")
     assert "Write without mistakes" in text and "Reach your goals" in text and "Help for everybody" in text
+
+
+def test_plans_and_names_of_rows_on_buttons():
+    text = read("<div><button role='radio'>6 Months $6.99/mo</button><button role='radio'>2 Years $2.19/mo</button><button>Get the deal</button></div>"
+                "<table><tr><th></th><th>Basic</th></tr><tr><td><button>Keywords to track</button></td><td>5</td></tr><tr><td>Users</td><td><button>Share</button></td></tr></table>"
+                "<button>Was this helpful?</button><button>Forgot your password?</button>")
+    assert "$6.99/mo" in text and "$2.19/mo" in text and "| Keywords to track | 5 |" in text
+    assert "helpful" not in text and "Forgot" not in text and "Share" not in text
+
+
+@pytest.mark.parametrize("badge", ["Popular choice", "Recommended plan", "Best value", "Most popular"])
+def test_a_package_with_one_price(badge):
+    card = "<div class='card'>{}<h3>{}</h3><p>${}</p><ul><li>{} photos</li><li>Prints</li></ul><a href='/book?p={}'>Book now</a></div>"
+    assert "$499" in read(card.format("", "Small", 199, 10, 1) + card.format(f"<p>{badge}</p>", "Middle", 499, 30, 2) + card.format("", "Large", 899, 60, 3))
+
+
+@pytest.mark.parametrize("title, price", [("Similar jobs", "$20 an hour"), ("You may also like", "or $42/mo. with a card"), ("Recommended", ""), ("Most read", "")])
+def test_other_things_that_name_a_price_a_month(title, price):
+    cards = "".join(f"<div><h3>Thing number {n}</h3><p>{price}</p><a href='/thing/{n}'>Read more</a></div>" for n in range(5))
+    assert "Thing number 3" not in read(f"{P}<section><h2>{title}</h2>{cards}</section>")
+
+
+def test_a_calendar_behind_a_button():
+    days = "".join("<div role='row'>" + "".join(f"<div>{w * 7 + d + 1}</div>" for d in range(7)) + "</div>" for w in range(4))
+    head = "<div role='row'>" + "".join(f"<div>{d}</div>" for d in "SMTWTFS") + "</div>"
+    assert "27" not in read(f"<div hidden class='x'>{head}{days}</div>")
+
+
+def test_lists_of_books_before_the_title():
+    lists = "".join(f"<div><h3>Best books of list {n}</h3><div class='col'>" + "".join(f"<a href='/b/{n}{k}'><img src='{k}.jpg' alt=''>Book {n}{k}</a>" for k in range(6)) + "</div></div>" for n in range(4))
+    html = f"<html><body><header><a href='/a'>Sign in</a><a href='/b'>Help</a></header><main>{lists}<h1>Buy books here</h1>{P * 3}</main></body></html>"
+    assert "Book 23" in read_page(html, "https://books.test/").markdown

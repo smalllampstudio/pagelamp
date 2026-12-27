@@ -30,6 +30,18 @@ _LINE = "\ue000"  # a line break inside running text
 _SPACE = re.compile(r"[ \t\r\n\f]+")
 _READER_ONLY = re.compile(r"(?:^|\s)(?:sr-only|visually-?hidden|screen-?reader(?:-text|-only)?|a-offscreen|u-hiddenVisually"
                           r"|hidden-visually|assistive-text)(?:\s|$)", re.I)
+# What a reader presses. A part that says only this is not content.
+CONTROL = re.compile(
+    r"\W*(?:share|share (?:this|on|via|to|on other sites|this (?:post|answer|question|page)|link)|link to (?:post|comment)|copy(?: link| code| page)?|"
+    r"copied!?|reply(?: with quote)?|quote|report(?: (?:post|this|abuse))?|like|follow|following|save|print|edit|flag|top|back to top|"
+    r"go to top|add a comment|improve this (?:answer|question)|cite|permalink|parent|skip to (?:main )?content|skip to (?:footer|navigation)|"
+    r"add to (?:cart|bag|basket|wish ?list|favou?rites|compare|list)|quick (?:view|look|shop|add)|compare|buy now|notify me|"
+    r"show (?:more|less)|view (?:more|less)|see (?:more|less)|read less|load more|expand|collapse|close|open|menu|search|login|log in|sign in|"
+    r"sign up|register|previous|prev|next|loading|submit|cancel|apply|clear(?: all)?|reset|filter|sort(?: by)?|advertisement|anzeige|werbung|publicité|publicidad|pubblicità|advertentie|"
+    r"in den warenkorb|merken|teilen|drucken|antworten|zitieren|ajouter au panier|partager|imprimer|répondre|añadir al carrito|"
+    r"compartir|responder|aggiungi al carrello|condividi|adicionar ao carrinho|compartilhar)\W*", re.I)
+_MORE_HELP = re.compile(r"was this|did (?:this|you find)|is this|need (?:more )?help|forgot|have (?:a|any) (?:question|coupon|promo|code)|still have|not a member|new here", re.I)
+_ROW_NAMES = frozenset(("td", "th", "dt"))
 _MONEY_ONLY = re.compile(r"~*(?:[$€£¥₹₽₩]|[A-Z]{3}\b)?\s?\d[\d.,' ^~]*[-–]*\s?(?:[$€£¥₹₽₩]|[A-Z]{3}\b|kr\b)?\s?\*?")
 _MONEY = re.compile(r"[$€£¥₹₽₩]|\b(?:USD|EUR|GBP|CHF|JPY|kr)\b", re.I)
 _FLAT_LIST = 5  # headings h1 to h5 in an item: the list only places cards or posts
@@ -160,9 +172,14 @@ class Writer:
         if "katex-html" in names or "MathJax_Preview" in names or tag in ("mjx-math", "rp"):
             return True
         if tag == "button":
-            words = el.text_content().strip()
-            if words.endswith(("?", "？")) and len(words) > 9 or any(True for _ in el.iter(*HEADINGS)):
-                return False  # a question, with its answer below
+            words = " ".join(el.text_content().split())
+            if _MORE_HELP.match(words) or CONTROL.fullmatch(words):
+                return True
+            if words.endswith(("?", "？")) and len(words) > 9 or _MONEY.search(words) and re.search(r"\d", words) or any(True for _ in el.iter(*HEADINGS)):
+                return False  # a question with its answer below, a plan to choose
+            cell = next((up for up in el.iterancestors() if up.tag in _ROW_NAMES), None)
+            if cell is not None and " ".join(cell.text_content().split()) == words:
+                return False  # the name of a row
             return not (el.get("aria-expanded") or el.get("aria-controls") or el.find("..") is not None
                         and any(a.tag in HEADINGS or a.tag == "summary" for a in el.iterancestors()))
         before = el.getprevious()

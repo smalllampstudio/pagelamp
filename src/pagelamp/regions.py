@@ -13,7 +13,7 @@ from urllib.parse import urljoin
 
 from .hidden import looks_like_instruction
 from .tables import code_tables, square_tables
-from .writer import HEADINGS, NEVER, SELF_LINKS, Writer, _MONEY, _READER_ONLY, _classes
+from .writer import CONTROL as _CONTROL, HEADINGS, NEVER, SELF_LINKS, Writer, _MONEY, _READER_ONLY, _classes
 
 LARGE = 0.45  # a part with this share of the text is content, whatever its name
 REGION = .35  # share of the text a <main> or <article> must hold to stand for the page
@@ -28,7 +28,7 @@ _BESIDE = re.compile(_WORD % (
     r"related(?:[-_]\w+)?|related(?:products|posts|articles|items|content|topics)|recommend(?:ed|ations?|er)?|"
     r"also-?(?:like|bought|viewed)\w*|up-?sells?|cross-?sells?|similar(?:[-_]\w+)?|recently-?viewed|"
     r"cookies?(?:[-_]\w+)?|modals?|pop-?ups?|lightbox|drawer|off-?canvas|toasts?|snackbar|newsletters?|subscri(?:be|ption-?form)|"
-    r"share|sharing|share[-_](?:\w+)|social|social-?(?!proof)(?:\w+)|sharedaddy|breadcrumbs?|mega-?menu|nav-?bar|site-?(?:header|footer|nav)|"
+    r"share|sharing|share[-_](?:\w+)|social(?![-_]?proof)(?:-?\w+)?|sharedaddy|breadcrumbs?|mega-?menu|nav-?bar|site-?(?:header|footer|nav)|"
     r"widget-?area|mini-?cart|cart-?drawer|skip-?links?|login|sign-?in|sign-?up|announcement\w*|top-?bar|promo-?bar|"
     r"back-?to-?top|advert(?:s|ising|isements?)?|ad-?(?:slot|unit|container|wrapper)|sponsored|outbrain|taboola|"
     r"pagination|pager|prev-?next|post-?navigation|feedback|edit-?this-?page|page-?edit|author-?(?:box|bio)")
@@ -51,16 +51,6 @@ _POSTER = re.compile(r"(?:^|\s)(?:signature|message-signature|sig|-flair|postpro
                      r"message-avatar|userBanner|cAuthorPane_info|ipsComment_badges|user-?(?:stats|extras|badges?)|author-?stats|"
                      r"poster_info|postbit_?(?:userinfo|postcount|stats)?|user-gravatar\d+|gravatar-wrapper-\d+|post-menu)(?:\s|$)", re.I)
 _POST = re.compile(r"post|message|comment|reply|topic|thread", re.I)
-# What a reader presses. A part that says only this is not content.
-_CONTROL = re.compile(
-    r"\W*(?:share|share (?:this|on|via|to|on other sites|this (?:post|answer|question|page)|link)|link to (?:post|comment)|copy(?: link| code| page)?|"
-    r"copied!?|reply(?: with quote)?|quote|report(?: (?:post|this|abuse))?|like|follow|following|save|print|edit|flag|top|back to top|"
-    r"go to top|add a comment|improve this (?:answer|question)|cite|permalink|parent|skip to (?:main )?content|skip to (?:footer|navigation)|"
-    r"add to (?:cart|bag|basket|wish ?list|favou?rites|compare|list)|quick (?:view|look|shop|add)|compare|buy now|notify me|"
-    r"show (?:more|less)|view (?:more|less)|see (?:more|less)|read less|load more|expand|collapse|close|open|menu|search|login|log in|sign in|"
-    r"sign up|register|previous|prev|next|loading|submit|cancel|apply|clear(?: all)?|reset|filter|sort(?: by)?|advertisement|anzeige|werbung|publicité|publicidad|pubblicità|advertentie|"
-    r"in den warenkorb|merken|teilen|drucken|antworten|zitieren|ajouter au panier|partager|imprimer|répondre|añadir al carrito|"
-    r"compartir|responder|aggiungi al carrello|condividi|adicionar ao carrinho|compartilhar)\W*", re.I)
 _BACK = r"(?:prev(?:ious)?|older|newer|zurück|vorherige[rs]?|précédent|anterior)"
 _ON = r"(?:next|weiter|nächste[rs]?|suivant|siguiente|próximo|seguinte)"
 # "Previous: Pods Next: Ingress", "Next page", "← Pods"; not "Next steps", a link of the text
@@ -94,7 +84,7 @@ _MORE_LIKELY = re.compile(
     r"\W*(?:related|similar|recommended|recommendations|popular|trending|most (?:popular|read|viewed)|more (?:in|on|posts|articles|products|stories)|also in|"
     r"latest (?:news|posts|articles|stories)|recent posts|table of contents|on this page|in this article|quick links|auf dieser seite)\b", re.I)
 _ADVERTS = re.compile(r"\W*(?:more (?:from|like)\b|about the author|leave a |was this |.*\b(?:you|customers|people (?:also|who)|sponsored|promoted|partners?|web)\b|(?:popular|trending|most \w+|latest|recent) (?:stories|articles|posts|news|videos|products|items))", re.I)
-_COULD_BE_ADVICE = re.compile(r"\W*(?:recommend(?:ed|ations)|(?:most )?popular(?: now)?|trending(?: now)?|most (?:read|viewed))\W*", re.I)
+_BADGE = re.compile(r"\W*(?:our |most )?(?:recommend(?:ed|ations)|popular|trending|most (?:read|viewed)|best ?sellers?|best value)(?: (?:plan|choice|package|option|tier|pick|deal|bundle|offer))?\W*", re.I)
 _PER_MONTH = re.compile(r"[$€£¥₹]\s?\d.{0,40}?(?:/|\bper\b|\ban?\b|\beach\b)\s?(?:mo\b|month|year|yr\b|user|seat|member|editor|hour|hr\b|week|person|agent)"
                         r"|\bbilled (?:monthly|annually|yearly)|\bper (?:month|year|user|seat)\b|pro (?:monat|jahr|nutzer)|par (?:mois|an|utilisateur)\b"
                         r"|(?:al|por|/) ?(?:mes|mês|año|ano|mese|usuario)\b|[/／]\s?(?:月|年)|月額|每月|월", re.I | re.S)
@@ -692,8 +682,11 @@ def _holds_a_table(el) -> bool:
     """Sizes or measures in a box that a button opens. A table of cookies is not one."""
     for table in [*el.iter("table"), *([el] if el.find(".//div[@role='row']") is not None else [])]:
         rows = [row for row in table.iter("tr", "div") if (row.tag == "tr" or row.get("role") == "row") and len(row) > 1 and _letters(row.text_content())]
+        days = [cell for row in rows for cell in row if len(row) == 7 and (cell.text_content().strip().isdigit() or len(cell.text_content().strip()) < 3)]
+        if len(rows) > 2 and len(days) > 4 * len(rows):
+            continue  # a calendar to pick a date from
         if len(rows) > 2:
-            return not re.search(r"cookie|consent|trackers|subtotal|\bmon?\W*tue?\W*wed?\b", el.text_content(), re.I) \
+            return not re.search(r"cookie|consent|trackers|subtotal", el.text_content(), re.I) \
                 and not any((f.get("type") or "text").lower() in _FIELDS for f in table.iter("input"))
     return False
 
@@ -759,7 +752,7 @@ def _by_name(page: _Page):
         if found and _POPUP.search(found[0]) and "cart" not in names.lower() and page.link_share(el) < .3 \
                 and len(_MONEY.findall(el.text_content()[:2000])) > 2:
             return None  # the prices for larger amounts
-        if found and "recommend" in found[0].lower() and (
+        if found and "recommend" in found[0].lower() and page.size[el] < 6000 and (
                 _is_a_plan(page, el) or _no_things(el) and len(re.findall(r"[^\W\d_]{3,}", el.text_content())) > 3):
             return None
         if found and _POPUP.search(found[0]) and boxes.count(el.get("class")) > 2 and _between_paragraphs(el):
@@ -837,6 +830,16 @@ def _tells(el) -> bool:
     return len(labels) > 1 or bool(_MONEY.search(el.text_content()))
 
 
+def _has_a_title(el) -> bool:
+    """A list of things with pictures under a small title of its own: "Best books of the year" on the front page of a shop."""
+    if sum(1 for _ in el.getparent().iter("img")) < 3:
+        return False
+    for part in (el, el.getparent()):
+        if any(True for _ in part.iter("h2", "h3", "h4")) or any(k.tag in ("h2", "h3", "h4") for k in part.itersiblings(preceding=True)):
+            return True
+    return False
+
+
 def _menus(page: _Page):
     """Lists of short links: named as a menu, or standing before the title of the page."""
     links: dict = {}
@@ -846,6 +849,7 @@ def _menus(page: _Page):
         if el in own or el.tag == "a" and "#" not in (el.get("href") or "#") and page.url \
                 and _joined(page.url, el.get("href")) == page.url:
             own.update((el, el.getparent()))
+    main = {el for box in page.body.xpath(".//main | .//*[@role='main']") for el in box.iter()}
     alike: dict = {}  # class -> letters in all parts of that class
     for el in page.order:
         if el.get("class") and el.tag in _PARTS and links.get(el, 0) > 2:
@@ -867,7 +871,7 @@ def _menus(page: _Page):
             return None  # an index: one list for every letter
         if found and not _tells(el):
             return f"named {found[0].strip(' -_')!r}, only links"
-        if el in page.before and links[el] > 3:
+        if el in page.before and links[el] > 3 and not (el in main and _has_a_title(el)):
             return BEFORE_TITLE
         return None
 
@@ -876,7 +880,9 @@ def _menus(page: _Page):
 
 def _no_things(el) -> bool:
     """The recommendations of a report, a card with a badge: other things to read have a link each."""
-    return len({" ".join(a.text_content().split()) for a in el.iter("a")} - {""}) < 3
+    links = list(el.iter("a"))
+    return len({(a.get("href") or "").split("?")[0].split("#")[0] for a in links} - {""}) < 3 \
+        and len({" ".join(a.text_content().split()) for a in links} - {""}) < 3
 
 
 def _is_a_plan(page: _Page, el) -> bool:
@@ -926,14 +932,13 @@ def _by_title(page: _Page, story: bool = False):
         if page.manual and page.link_share(el) < .5:
             return None
         text = " ".join(title.text_content().split())
-        if _is_a_plan(page, el) or lists and _NEWEST.fullmatch(text):
+        if lists and _NEWEST.fullmatch(text) or _BADGE.fullmatch(text) and page.size[el] < 6000 and (_is_a_plan(page, el) or _no_things(el)):
             return None
         if title.tag not in HEADINGS and len(text.split()) < 2:
             return None  # "Recommended" on a price card
         sentences = page.prose[el] > .4 * (page.size[el] - page.size[title])
         if _MORE.fullmatch(text):
-            found = (not sentences or cards(el) or page.size[el] < 3000 and "author" in text.lower()) \
-                and not (_COULD_BE_ADVICE.fullmatch(text) and _no_things(el))
+            found = not sentences or cards(el) or page.size[el] < 3000 and "author" in text.lower()
         elif _ASKS.fullmatch(text):
             found = page.size[el] < 800 and (not sentences or next(el.iter("a", "form", "button", "input"), None) is not None)
         else:
