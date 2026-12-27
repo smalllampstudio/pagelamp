@@ -32,12 +32,13 @@ async def main(bench: Path, split: str) -> None:
     reader = Reader()
     crawler = await reader._get_http()
     for file in sorted((bench / split / "ground-truth").glob("*.json")):
-        reference = json.loads(file.read_text())["ground_truth"].get("main_content")
+        page = json.loads(file.read_text())
+        url, reference = page.get("url"), page["ground_truth"].get("main_content")
         if not reference:
             continue
-        html = gzip.decompress((bench / split / "html" / f"{file.stem}.html.gz").read_bytes())
-        res = await crawler.arun("raw:" + html.decode("utf-8", "replace"), config=_run_config(30, browser=False))
-        score = word_f1(md_to_text(Reader._to_page(res, "http", False).markdown), reference)
+        html = gzip.decompress((bench / split / "html" / f"{file.stem}.html.gz").read_bytes()).decode("utf-8", "replace")
+        res = await crawler.arun("raw:" + html, config=_run_config(30, browser=False, base_url=url))
+        score = word_f1(md_to_text(Reader._to_page(res, "http", False, url=url, html=html).markdown), reference)
         scores[kinds[file.stem]["page_type"]].append(score)
         scores["all"].append(score)
     await reader.close()

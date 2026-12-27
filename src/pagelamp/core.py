@@ -1976,10 +1976,12 @@ class Reader:
             html, fixed, found, notes = await asyncio.to_thread(
                 _prepare_html, decode(data), raw, keep_hidden, drop_hidden=drop_hidden)
             res = await (await self._get_http()).arun(
-                "raw:" + fixed, config=_run_config(30, browser=False, want=want))
+                "raw:" + fixed, config=_run_config(30, browser=False, want=want, base_url="about:blank"))
             page = await asyncio.to_thread(self._to_page, res, "html", raw, label, html, selector,
                                            found, keep_hidden, notes, drop_hidden, False, want.keep, want.why)
             page.links = []
+            if "about:blank" not in html:  # a link without an address
+                page.markdown = re.sub(r"\[([^\[\]]*)\]\(about:blank\)", r"\1", page.markdown)
             page.ok = bool(page.markdown)
             page.error = None if page.ok else page.error if selector else "the file has no readable text"
         else:

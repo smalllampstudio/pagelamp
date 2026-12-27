@@ -620,7 +620,8 @@ def test_words_that_a_script_puts_in_their_place():
 def test_a_story_at_an_address_of_one_word():
     menu = "<nav>" + "".join(f"<h3><a href='/m{n}'>Topic {n}</a></h3>" for n in range(30)) + "</nav>"
     more = "<div class='related-posts'><h3>Related articles</h3>" + "".join(f"<h4><a href='/{n}'>Story number {n}</a></h4><p>What it is about, in a line.</p>" for n in range(6)) + "</div>"
-    page = f"<html><body>{menu}<main><h1>Enduring</h1>{P * 3}<h2>One</h2>{P}<h2>Two</h2>{P}{more}</main></body></html>"
+    told = f"<p>{TOLD * 5}</p>"
+    page = f"<html><body>{menu}<main><h1>Enduring</h1>{told * 3}<h2>One</h2>{told}<h2>Two</h2>{told}{more}</main></body></html>"
     assert "Story number 3" not in read_page(page, "https://run.test/enduring").markdown
     assert "Story number 3" in read_page(page, "https://run.test/main").markdown
 
@@ -637,3 +638,26 @@ def test_a_long_list_of_covered_answers_takes_little_time():
     start = perf_counter()
     read(f"<article>{answers}</article>")
     assert perf_counter() - start < 5
+
+
+def test_an_index_in_a_wrapper_named_like_a_menu():
+    cards = "".join(f"<article><header><h3><a href='/w/{n}'>Report number {n}</a></h3></header><p>What it is about, in a line.</p></article>" for n in range(8))
+    page = f"<html><body><div class='dialog-off-canvas-main-canvas has-breadcrumbs'><main><h1>Insights</h1><p>All we know.</p><section><h2>Most read</h2>{cards}</section></main></div></body></html>"
+    assert "Report number 5" in read_page(page, "https://trust.test/insights").markdown
+
+
+def test_returns_that_we_accept():
+    told = "We accept all returns within thirty days. Sign in to your account to print the label for the parcel."
+    assert told in read(f"<dialog><h2>Returns and exchanges</h2><p>{told}</p></dialog>")
+
+
+def test_a_box_that_is_first_printed_in_the_menu():
+    box = "<div class='modal'><h2>Materials and care</h2><p>Wool from a mill in Prato, lined with cotton. Wash it by hand.</p></div>"
+    page = f"<html><body><header>{box}</header><main><h1>Coat</h1><p>{TOLD * 9}</p>{box}</main></body></html>"
+    assert read_page(page, "https://shop.test/coat").markdown.count("mill in Prato") == 1
+
+
+def test_an_essay_in_a_box_named_advertisement():
+    essay = f"<h2>What it is about</h2><p>{TOLD * 6}</p><h2>And then</h2><p>{TOLD * 6}</p>"
+    assert "## And then" in read(f"<div class='advertisement'>{essay}</div>")
+    assert "Buy our lamps" not in read("<div class='advertisement'><p>Buy our lamps today, they are the best in the world.</p></div>")

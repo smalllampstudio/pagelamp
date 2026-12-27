@@ -75,3 +75,14 @@ def test_output_folders_are_created_and_missing_files_are_named(tmp_path, capsys
     with pytest.raises(SystemExit) as e:
         main(["read", "nothere.html"])
     assert e.value.code == 1 and "no such file" in capsys.readouterr().err
+
+
+def test_links_of_a_saved_page_do_not_hold_the_page(tmp_path, capsys):
+    page = tmp_path / "page.html"
+    page.write_text("<html><body><main><h1>Lamps</h1><p>" + "Words on a saved page. " * 30
+                    + "See <a href='?size=2'>the large one</a>, <a href='/all.html'>all</a> or <a href=''>none</a>.</p></main></body></html>")
+    for more in ([], ["--full-page"]):
+        with pytest.raises(SystemExit):
+            main(["read", *more, str(page)])
+        out = capsys.readouterr().out
+        assert "raw:" not in out and "about:" not in out and "[all](/all.html)" in out and "or none" in out

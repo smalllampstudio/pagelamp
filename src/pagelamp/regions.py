@@ -150,7 +150,7 @@ class _Page:
         self.kept_parts: list = []
         self.code: set = set()  # code, names of functions, and all in them
         self.front = bool(re.fullmatch(r"https?://[^/?#]+/?(?:[a-z]{2}(?:[-_][a-z]{2})?(?:/|$)){0,2}(?:(?:shop|store|blog|news|home|main|start|startseite|accueil|inicio|magazine|index|help|support)(?:\.\w+)?/?)?", self.url, re.I)
-                          or re.fullmatch(r"https?://[^/?#]+/[a-z]{3,15}/?", self.url, re.I) and _lists_pages(self.body, False))  # or of a part of it
+                          or re.fullmatch(r"https?://[^/?#]+/[a-z]{3,15}/?", self.url, re.I) and _lists_pages(self.body) and not _tells_a_story(self.body))  # or of a part of it
         self.index: set = set()  # lists of links that are the page, and all in them
         self.clean: set = set()  # covered parts that were looked through and stay
         self.open_text: dict = {}  # part -> its words that are not covered
@@ -701,14 +701,14 @@ _ABOUT = re.compile(r"\W*(?:(?:close|schließen|fermer|cerrar|chiudi|sluiten)\b\
                     r"caractéristiques|composition|livraison|guide des tailles|detalles|características|envío|guía de tallas|dettagli|materiali|spedizione)", re.I)
 
 
-_YOURS = re.compile(r"cookie|\b(?:(?:your|my|shopping) (?:\w+ )?(?:cart|basket|bag)|(?:cart|basket|bag) is empty|(?:your|my|an|create) account|warenkorb|(?:mein|dein|ihr) konto|"
+_YOURS = re.compile(r"cookie|\b(?:(?:your|my|shopping) (?:\w+ )?(?:cart|basket|bag)|(?:cart|basket|bag) is empty|(?<!to )(?<!in )(?:your|my|an|create) account|warenkorb|(?:mein|dein|ihr) konto|"
                     r"(?:mon|votre) (?:panier|compte)|(?:mi|tu) (?:carrito|cuenta)|carrello)\b", re.I)
 
 
 def _about_the_thing(page: _Page, el) -> bool:
     """A box that opens over a page and tells more about what the page is about: "What's included", "Materials and care"."""
     if not 60 < page.size.get(el, 0) < 8000 or page.link_share(el) > .3 or not _ABOUT.match(words := " ".join(" ".join(islice(el.itertext(), 40)).split())) \
-            or _YOURS.search(words[:200]) or re.search(r"accept all", el.text_content(), re.I):
+            or _YOURS.search(words[:200]) or re.search(r"accept all(?! \w)|accept all cookies", el.text_content(), re.I):
         return False
     return not any((f.get("type") or "text").lower() in _FIELDS for f in el.iter("input")) and _CONSENT.search(_names(el)) is None
 
@@ -791,8 +791,10 @@ def _by_name(page: _Page):
         if found and "announce" in found[0].lower() and not re.search(r"slid|swiper|ticker|marquee|bar\b", names, re.I) and any(
                 True for part in (el, up) if part is not page.body for _ in part.iter("h1", "h2", "h3", "h4")):
             return None  # the news of a course; a line across the page has no title
-        if found and page.front and (re.search(r"related|recommend|popular", found[0], re.I) or "advert" in found[0].lower() and page.size[el] > 200):
+        if found and page.front and (re.search(r"related|recommend|popular|sell", found[0], re.I) or "advert" in found[0].lower() and page.size[el] > 200):
             return None  # the front page of a site has nothing that it could be related to
+        if found and "advert" in found[0].lower() and page.size[el] > 1000 and page.link_share(el) < .3:
+            return None  # an essay in a box with that name
         if found and "recommend" in found[0].lower() and page.size[el] < 6000 and (
                 _is_a_plan(page, el) or _no_things(el) and len(re.findall(r"[^\W\d_]{3,}", el.text_content())) > 3):
             return None
@@ -1043,7 +1045,7 @@ def _more_of_the_front(page: _Page, region) -> list:
         for part in [*el.itersiblings("div", "section", preceding=True), *el.itersiblings("div", "section")]:
             links = sum(1 for _ in part.iter("a")) or 1
             titles = sum(1 for h in part.iter("h2", "h3", "h4") if page.size.get(h))
-            if any((a.get("href") or "").startswith(("tel:", "mailto:")) for a in part.iter("a")):
+            if page.link_share(part) > .3 and any((a.get("href") or "").startswith(("tel:", "mailto:")) for a in part.iter("a")):
                 continue  # the foot of the page: how to reach us
             if page.size.get(part, 0) > 200 and titles > 3 and (page.link_share(part) < .6 or part not in page.before and (
                     page.linked[part] / links > MENU_WORDS or titles > .4 * links)):
@@ -1066,17 +1068,18 @@ def _region(page: _Page):
     return page.body
 
 
-def _lists_pages(region, all_of_it: bool = True) -> bool:
-    """Its titles lead to other pages. all_of_it=False: without the menus and the boxes at the foot, before they are left out."""
+def _tells_a_story(body) -> bool:
+    """It has paragraphs that follow each other. The lines under the titles of other pages stand alone."""
+    long: dict = {}  # what the paragraphs stand in -> letters
+    for p in body.iter("p"):
+        text = len(p.text_content().strip())
+        if text > 150 and sum(len(a.text_content()) for a in p.iter("a")) < .5 * text and not any(a.tag == "li" for a in p.iterancestors()):
+            long[p.getparent()] = long.get(p.getparent(), 0) + text
+    return max(long.values(), default=0) > 1000
+
+
+def _lists_pages(region) -> bool:
     titles = [h for h in region.iter(*HEADINGS[1:]) if h.text_content().strip()]
-    if not all_of_it:
-        beside: dict = {None: False}
-        for el in region.iter():
-            if isinstance(el.tag, str):
-                names = _names(el) if el is not region else ""
-                beside[el] = beside.get(el.getparent(), False) or el.tag in ("nav", "header", "footer", "aside") or bool(
-                    names and len(names) < 600 and (_BESIDE.search(names) or _MENU.search(names)))
-        titles = [h for h in titles if not beside[h]]
     linked = sum(1 for h in titles if any(not (a.get("href") or "#").startswith("#") for a in h.iter("a"))
                  or any(up.tag == "a" for up in h.iterancestors()))
     return linked >= 5 and linked > .6 * len(titles)
@@ -1096,7 +1099,8 @@ def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...
             words = "".join(el.text_content().split())
             if words not in told:  # once: phones have a copy
                 page.about.update(el.iter())
-            told.add(words)
+            if not any(up.tag in ("header", "aside", "nav", "footer") or _covered(up) for up in el.iterancestors()):
+                told.add(words)
     for judge in (_by_kind(page, hidden), _by_name(page), _by_title(page, story)):
         page.sweep(judge)
     if story:

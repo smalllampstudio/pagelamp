@@ -38,7 +38,7 @@ async def main(bench: Path) -> None:
     crawler = await reader._get_http()
     ours, pruning = {}, {}
     for key, html in pages.items():
-        res = await crawler.arun("raw:" + html, config=_run_config(30, browser=False))
+        res = await crawler.arun("raw:" + html, config=_run_config(30, browser=False, base_url=truth[key].get("url")))
         ours[key] = {"articleBody": md_to_text(Reader._to_page(res, "http", False, url=truth[key].get("url"), html=html).markdown)}
         pruning[key] = {"articleBody": md_to_text(res.markdown.fit_markdown or "")}
     await reader.close()
