@@ -37,10 +37,11 @@ _BESIDE = re.compile(_WORD % (
 _MENU = re.compile(_WORD % r"(?:side|main|top|sub|mega|mobile|local|global|root|page|doc|docs|left|right|sec|footer|header)?-?"
                            r"(?:menu|nav|navigation|bar|toolbar|toc|dropdown(?:-?(?:panel|content|list))?|tagcloud|links|categories|filters?|facets?|rail)", re.I)
 _CONSENT = re.compile(r"(?:^|[\s_-])(?:cookies?|consent|gdpr)[\s_-]?(?:banner|notice|bar|pop-?up|dialog|modal|overlay|wall|message|prompt|sdk|"
-                      r"container|law|settings|preferences)(?:$|[\s_-])|onetrust|cookiebot|cc-window|cookieconsent|(?:^|\s)ot-sdk-", re.I)
+                      r"container|law|settings|preferences)(?:$|[\s_-])|onetrust|cookiebot|usercentrics|(?:^|\s)cmp-uc|cc-window|cookieconsent|(?:^|\s)ot-sdk-", re.I)
 _OVERLAY = re.compile(r"(?=.*(?:^|\s)(?:p-)?fixed(?:\s|$)).*(?:^|\s)inset-0(?:\s|$)", re.S)
 _OTHER_THINGS = re.compile(r"titled .(?:related|similar|recommended|more like|you (?:may|might)|customers|people also|(?:your )?recently viewed|frequently)", re.I)
 _CHOICES = re.compile(r"select-?menu|dropdown", re.I)
+_CONTENTS = re.compile(r"(?:^|[\s_-])(?:toc|contents|chapters|sitemap|glossary|alphabet\w*|a-?z)(?:$|[\s_-])", re.I)
 _SIDE = re.compile(r"side-?_?(?:bar|nav|menu)|nav-?_?(?:bar|menu|side|tree)|(?:doc|book|main|site)s?-?_?(?:nav|menu)|(?:^|\s)nav(?:igation)?(?:\s|$)", re.I)
 _LEGAL = re.compile(r"\bterms\b|privacy|polic(?:y|ies)|conditions|cookies?\b|\bagb\b|datenschutz|mentions légales|condiciones|condizioni|利用規約|条款|條款", re.I)
 _POPUP = re.compile(r"modal|pop|drawer|canvas|lightbox", re.I)
@@ -92,17 +93,20 @@ _MORE = re.compile(
 _MORE_LIKELY = re.compile(
     r"\W*(?:related|similar|recommended|recommendations|popular|trending|most (?:popular|read|viewed)|more (?:in|on|posts|articles|products|stories)|also in|"
     r"latest (?:news|posts|articles|stories)|recent posts|table of contents|on this page|in this article|quick links|auf dieser seite)\b", re.I)
+_AUTHORS_CHOICE = re.compile(r"\W*(?:related|similar|recommended|popular) (?!for you)\w|\W*quick links", re.I)
+_COULD_BE_ADVICE = re.compile(r"\W*(?:recommend(?:ed|ations)|(?:most )?popular(?: now)?|trending(?: now)?|most (?:read|viewed))\W*", re.I)
 _ASKS = re.compile(
     r"\W*(?:share(?: (?:this|on|via|it))?(?: (?:post|article|page|story|product|with friends))?|sign up(?: (?:for|to) (?:our|the|get|receive)\b.*)?|"
     r"subscribe(?: (?:to (?:our|the)|for|now|today)\b.*)?|(?:our |the )?newsletter\b.*|join (?:our|the) (?:newsletter|community|mailing|list|conversation|discussion)\b.*|"
     r"follow us\b.*|stay (?:in touch|connected|up)\b.*|need (?:more )?help)\W*", re.I | re.S)
 _PANEL = re.compile(r"tab|panel|accordion|collaps|expand|toggle|details|answer|faq|content|spec|description", re.I)
 _OPENER = re.compile(r"toggle|question|trigger|accordion|read-?more|show-?more|faq|(?:^|[\s_-])(?:q|head(?:er|ing)?|title)(?:$|[\s_-])", re.I)
-_UNFOLD = re.compile(r"\W*(?:(?:read|show|see|view|learn) (?:more|all|full)|more|expand|mehr|weiterlesen|lire la suite|voir plus|leer más|ver más|"
+_UNFOLD = re.compile(r"\W*(?:(?:show |see |view |reveal )?(?:the )?(?:answers?|solutions?|hints?|explanation|spoiler|lösung|antwort|réponse|respuesta|答え|答案)\b|(?:read|show|see|view|learn) (?:more|all|full)|more|expand|mehr|weiterlesen|lire la suite|voir plus|leer más|ver más|"
                      r"leggi (?:di più|tutto)|leia mais|もっと見る|続きを読む|展开|展開|查看更多|더 ?보기)", re.I)
 _TABS = re.compile(r"(?:^|[\s_-])(?:tabs?|tab-?(?:content|panels?|group)|accordion|faqs?)(?:$|[\s_-])", re.I)
 # What a form or a shop says later, after a click.
 _MESSAGE = re.compile(r"error|success|message|alert|status|notice|loading|spinner|valid|confirm|thank", re.I)
+_MESSAGE_ID = re.compile(r"(?:\w+[-_])?(?:error|success|message|alert|status|notice|loading|spinner|thank-?_?(?:you|s))s?(?:[-_]?(?:message|msg|text|box|wrap(?:per)?|container))?", re.I)
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 _CSS_HIDDEN = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
 _UNSEEN_WORDS = ".//*[contains(@class,'only') or contains(@class,'hidden') or contains(@class,'Hidden') or contains(@class,'reader')]"
@@ -146,6 +150,7 @@ class _Page:
         self.kept: set = set()  # parts that the caller asked for by name, and all in them
         self.kept_parts: list = []
         self.code: set = set()  # code, names of functions, and all in them
+        self.index: set = set()  # lists of links that are the page, and all in them
         self.all_text: str | None = None
         self.folded = 0
         self._open_templates()
@@ -401,7 +406,7 @@ class _Page:
             return True
         return (reason in ("menu", "beside the content") or reason.startswith("named") and bool((_MENU if el in self.before else _SIDE).search(_names(el)))) \
             and self.link_share(el) > .7 and next(el.iter("article", "main"), None) is None \
-            and (el in self.before or not any(up.tag in ("main", "article") or up.get("role") == "main" for up in el.iterancestors()))
+            and (el in self.before or re.search(r"side-?bar", _names(el), re.I) or not any(up.tag in ("main", "article") or up.get("role") == "main" for up in el.iterancestors()))
 
     def wanted(self, reason: str, el) -> bool:
         return bool(self.keep) and reason != "hidden" and any(word in f"{reason} {_tag_of(el)}".lower() for word in self.keep)
@@ -428,6 +433,10 @@ class _Page:
             if el in self.above or not isinstance(el.tag, str):
                 continue
             reason = judge(el)
+            if up in self.index:
+                self.index.add(el)
+                if reason in (OWN_MENU, BEFORE_TITLE) or reason and reason.endswith("only links"):
+                    reason = None  # a chapter in the list of all chapters
             if reason and self.wanted(reason, el):
                 self.kept.add(el)
                 self.kept_parts.append(el)
@@ -445,6 +454,8 @@ class _Page:
                         and (below is None or below.tag in HEADINGS and below.tag <= above.tag):
                     gone.add(above)
                     self.drop(above, reason)
+            elif reason and _CONTENTS.search(f"{_names(el)} {' '.join(_names(k) for k in list(el)[:9])}"):
+                self.index.add(el)
         self.order = [el for el in self.body.iter()]
 
 
@@ -458,6 +469,11 @@ def _joined(url: str, href: str) -> str:
         return urljoin(url + ("" if "." in url.rsplit("/", 1)[-1] else "/"), href.strip()).split("#")[0].rstrip("/")
     except ValueError:
         return ""
+
+
+def _host(href: str | None) -> str:
+    found = re.match(r"\s*(?:https?:)?//(?:www\.)?([^/?#:]+)", href or "", re.I)
+    return found[1].lower() if found else ""
 
 
 def _letters(text: str | None) -> int:
@@ -510,15 +526,14 @@ def _by_kind(page: _Page, hidden: bool = False):
         if not hidden and el.getparent() not in crowded and (_one_of_a_row(el) or _price_to_come(el)):
             return None
         if not hidden and el.get("aria-hidden") == "true" and tag not in ("span", "a", "i", "b", "sup", "math", "code"):
-            return "hidden"
+            return None if _to_open(page, el, el.getparent() not in crowded) else "hidden"
         if tag in ("span", "a", "b", "i", "em", "strong", "code", "td", "tr", "p", "li") and el.get("hidden") is None \
                 and not el.get("style"):
             return None
         if not hidden and (el.get("hidden") is not None or _CSS_HIDDEN.search(el.get("style") or "")):
-            if role == "region" or _PANEL.search(_names(el)) or _TABS.search(f"{el.getparent().tag} {_names(el.getparent())}") \
-                    and not _MESSAGE.search(_names(el)) or el.getparent() not in crowded and _folded(page, el):
-                return None
-            return "hidden"
+            return None if _to_open(page, el, el.getparent() not in crowded) else "hidden"
+        if role == "dialog" and _holds_a_table(el):
+            return None
         if role in _ROLES and not (role == "complementary" and el in inside) and not (role == "banner" and el in inside):
             return _ROLES[role]
         if tag == "footer" and not any(a.tag == "blockquote" for a in el.iterancestors()):
@@ -537,28 +552,55 @@ def _by_kind(page: _Page, hidden: bool = False):
 
 
 def _covered(el) -> bool:
-    return el.get("aria-hidden") == "true" or el.get("hidden") is not None or bool(_CSS_HIDDEN.search(el.get("style") or ""))
+    return el.get("aria-hidden") == "true" or _unseen(el)
 
 
-def _folded(page: _Page, el) -> bool:
-    """An answer under its question, the rest of a text behind "Read more": a reader opens it with a click."""
-    size, names = page.size[el], _names(el)
-    if size < 3 or page.link_share(el) > .5 or _POPUP.search(names) or _BESIDE.search(names) or _MENU.search(names) \
-            or _MESSAGE.search(names):
+def _to_open(page: _Page, el, alone: bool) -> bool:
+    """A covered part that a reader opens to go on reading: a tab, the answer under its question, the rest of a text
+    behind "Read more", the table of sizes. The one rule for everything that a page hides; alone: look at what stands around it."""
+    size, names, up = page.size[el], _names(el), el.getparent()
+    if looks_like_instruction(el.text_content()):
         return False
-    before, after = el.getprevious(), el.getnext()
+    if _holds_a_table(el) or el.get("aria-hidden") == "true" and not _unseen(el) and (el.tag == "pre" or el.find(".//pre") is not None):
+        return True
+    if (el.get("role") or "").lower() in _ROLES or size < 3 or page.link_share(el) > .5 or _POPUP.search(names) \
+            or _BESIDE.search(names) or _MENU.search(names):
+        return False
+    before, after = (el.getprevious(), el.getnext()) if alone else (None, None)
     above = " ".join(before.text_content().split()) if before is not None and isinstance(before.tag, str) else ""
-    opener = above and (before.tag in (*HEADINGS, "summary") or before.get("aria-expanded") or before.get("aria-controls") or len(above) < 200 and above.endswith(("?", "？", "...", "…"))
-                        or len(above) < 200 and _OPENER.search(_names(before)))
-    if not opener and size > 30:
-        below = " ".join(after.text_content().split()) if after is not None and isinstance(after.tag, str) else ""
-        opener = below and len(below) < 40 and (_UNFOLD.match(below) or after.tag == "button" and not _CONTROL.fullmatch(below))
-    if not opener or looks_like_instruction(el.text_content()):
+    below = " ".join(after.text_content().split()) if after is not None and isinstance(after.tag, str) else ""
+    asked = len(above) < 200 and above.endswith(("?", "？", "...", "…"))
+    if size < 200 and not asked and (_MESSAGE.search(el.get("class") or "") or _MESSAGE_ID.fullmatch(el.get("id") or "")):
+        return False
+    if (el.get("role") or "") == "region" or _PANEL.search(names) or _TABS.search(f"{up.tag} {_names(up)}"):
+        return True
+    opener = asked
+    if above and not opener:
+        opener = before.tag in (*HEADINGS, "summary") or before.get("aria-expanded") or before.get("aria-controls") \
+            or len(above) < 200 and _OPENER.search(_names(before)) \
+            or len(above) < 60 and (_UNFOLD.match(above) or el.get("id") and el.get("id") in (before.get("onclick") or ""))
+    if below and not opener and size > 30 and len(below) < 40:
+        opener = _UNFOLD.match(below) or after.tag == "button" and not _CONTROL.fullmatch(below)
+    if not opener:
         return False
     if page.all_text is None:
         page.all_text = "".join(page.body.text_content().split())
     page.folded += 1  # looking for the same text elsewhere takes time
     return page.folded > 2000 or page.all_text.count("".join(el.text_content().split())[:300]) < 2
+
+
+def _unseen(el) -> bool:
+    return el.get("hidden") is not None or bool(_CSS_HIDDEN.search(el.get("style") or ""))
+
+
+def _holds_a_table(el) -> bool:
+    """Sizes or measures in a box that a button opens. A table of cookies is not one."""
+    for table in el.iter("table"):
+        rows = [row for row in table.iter("tr") if len(row) > 1 and _letters(row.text_content())]
+        if len(rows) > 2:
+            return not re.search(r"cookie|consent", el.text_content(), re.I) \
+                and not any((f.get("type") or "text").lower() in _FIELDS for f in table.iter("input"))
+    return False
 
 
 def _one_of_a_row(el) -> bool:
@@ -610,7 +652,7 @@ def _by_name(page: _Page):
         if found and "pag" in found[0].lower() and page.size[el] > 400:
             return None
         up = el.getparent()
-        if found and _POPUP.search(found[0]) and (up.get("role") == "tabpanel" or up in page.opened):
+        if found and _POPUP.search(found[0]) and (up.get("role") == "tabpanel" or up in page.opened or _holds_a_table(el)):
             return None  # what a tab shows, on a phone in a box of its own
         if found and _POPUP.search(found[0]) and "cart" not in names.lower() and page.link_share(el) < .3 \
                 and len(_MONEY.findall(el.text_content()[:2000])) > 2:
@@ -732,7 +774,15 @@ def _by_title(page: _Page):
         """Several things, each with a link of its own: articles with their first sentences."""
         links = [a for a in el.iter("a") if page.size.get(a, 0) > 7 and not _letters(a.getparent().text) and not _letters(a.tail)]
         count = max(len(links), sum(1 for _ in el.iter("h3", "h4", "h5")) - 1, len(_MONEY.findall(el.text_content())))
+        if 2 * len(links) < count and _COULD_BE_ADVICE.fullmatch(" ".join(first[el].text_content().split())):
+            return False  # five recommendations of a report
         return count > 2 and page.prose[el] < 200 * count
+
+    def elsewhere(el) -> bool:
+        """Books, projects and sites that the author recommends, not more pages of this site."""
+        hosts = [_host(a.get("href")) for a in el.iter("a") if a.get("href")]
+        own = _host(page.url)
+        return sum(bool(h) and h != own for h in hosts) > .7 * len(hosts)
 
     first: dict = {}
     for el in reversed(page.order):
@@ -768,6 +818,8 @@ def _by_title(page: _Page):
             found = page.size[el] < 800 and (not sentences or next(el.iter("a", "form", "button", "input"), None) is not None)
         else:
             found = bool(_MORE_LIKELY.match(text)) and not sentences
+        if found and _AUTHORS_CHOICE.match(text) and elsewhere(el):
+            return None
         return f"titled {text[:40]!r}" if found else None
 
     return judge

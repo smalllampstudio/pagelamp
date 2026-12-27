@@ -255,3 +255,74 @@ def test_other_products_longer_than_this_one():
     cards = "".join(f"<div><h3><a href='/p{n}'>Lamp number {n} made of steel</a></h3><p>Released in spring</p><span>$1{n}.00</span></div>" for n in range(40))
     text = read(f"<h2>End</h2>{P}<section><div><h2>More like this</h2></div><div>{cards}</div></section>")
     assert text == "## End\n\nTEXT"
+
+
+# ---- hidden text: one rule for all of it ----
+
+@pytest.mark.parametrize("body", [
+    f"<button onclick=\"t('s1')\">Show solution</button><div id='s1' style='display:none'><p>{TOLD}</p></div>",
+    f"<button>Hint</button><div style='display:none'><p>{TOLD}</p></div>",
+    f"<h3>Where is my order?</h3><div id='order-status' style='display:none'><p>{TOLD}</p></div>",
+    f"<h3>How do I confirm?</h3><div id='how-do-i-confirm' class='faq-status' hidden><p>{TOLD} {TOLD}</p></div>",
+    f"<div class='tabs'><div id='error-handling' style='display:none'><p>{TOLD}</p></div></div>"])
+def test_an_answer_is_not_a_message(body):
+    assert TOLD in read(body)
+
+
+@pytest.mark.parametrize("parent", ["faq", "tabs", "box"])
+def test_hidden_orders_stay_out_wherever_they_stand(parent):
+    text = read(f"<div class='{parent}'><h3>How long is the warranty?</h3><div style='display:none'>{ORDER}</div></div>")
+    assert "gnore" not in text
+
+
+def test_code_that_screen_readers_skip():
+    text = read("<div class='sourcecode' aria-hidden='true'><pre><code>import Button from 'mui';</code></pre></div><pre aria-hidden='true'>x = 1</pre>")
+    assert "import Button from 'mui';" in text and "x = 1" in text
+
+
+def test_a_size_table_in_a_drawer():
+    text = read("<div role='dialog' class='drawer'><h2>Size guide</h2><table><tr><th>Size</th><th>Width</th></tr><tr><td>Queen</td><td>90 in</td></tr>"
+                "<tr><td>King</td><td>108 in</td></tr></table></div>")
+    assert "| King | 108 in |" in text
+
+
+# ---- sections and lists ----
+
+@pytest.mark.parametrize("title", ["Recommendations", "Most popular", "Recommended"])
+def test_a_report_with_short_sections(title):
+    parts = "".join(f"<h3>Point {n}</h3><p>The council should set aside $5{n},000 for this in the coming year, and report on it.</p>" for n in range(5))
+    text = read(f"<section><h2>{title}</h2>{parts}</section>")
+    assert text.count("The council should") == 5
+
+
+@pytest.mark.parametrize("title", ["Recommended books", "Related projects", "Related topics", "Useful links"])
+def test_a_list_that_a_page_recommends(title):
+    links = "".join(f"<li><a href='https://books.test/{n}'>A book about bridges, part {n}</a></li>" for n in range(9))
+    assert read(f"<section><h2>{title}</h2><ul>{links}</ul></section>").count("](https://books.test/") == 9
+
+
+def test_lists_in_the_list_that_is_the_page():
+    def level(n, names):
+        inner = level(n + 1, names) if n < 3 else ""
+        return f"<ul class='toc-numbered-mark'>{''.join(f'<li><a href=/{n}-{k}-{names}.html>{n}.{k} Part {names} of the manual</a>{inner}</li>' for k in range(5))}</ul>"
+    html = f"<html><body><div class='top'><h1>The Library</h1>{P * 3}<div class='element-contents'><h2>Table of Contents</h2><div class='contents'>{level(1, 'a')}</div></div></div></body></html>"
+    assert read_page(html, "https://x.test/manual/index.html").markdown.count("](https://x.test/") == 5 + 25 + 125
+
+
+def test_a_price_that_links_to_a_picture():
+    assert read("<p><a href='/lamp'><img src='l.jpg' alt='Desk lamp LED'> 269.-</a></p>") == "[Desk lamp LED 269.-](https://x.test/lamp)"
+
+
+def test_an_old_and_a_new_price_that_link_to_a_picture():
+    assert "Window handle ~~99,99~~ 79," in read("<p><a href='/lamp'><img src='l.jpg' alt='Window handle'><s>99,99</s> 79,<sup>99</sup> *</a></p>")
+
+
+def test_consent_in_a_web_component():
+    html = f"<html><body><div id='usercentrics-cmp-ui'><template shadowrootmode='open'><div>{P * 9}</div></template></div><main><h1>Shop</h1><p>{TOLD}</p>{'<p>Lamp $5</p>' * 40}</main></body></html>"
+    assert TEXT not in read_page(html, "https://x.test/").markdown
+
+
+def test_a_long_side_bar_in_the_main_part():
+    links = "".join(f"<a href='/{n}'>Page number {n}</a>" for n in range(200))
+    html = f"<html><body><main><h1>Lamps</h1>{P * 4}<div class='sidebar'>{links}</div></main></body></html>"
+    assert "Page number" not in read_page(html, "https://x.test/lamps").markdown

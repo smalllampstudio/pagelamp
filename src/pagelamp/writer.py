@@ -30,6 +30,7 @@ _LINE = "\ue000"  # a line break inside running text
 _SPACE = re.compile(r"[ \t\r\n\f]+")
 _READER_ONLY = re.compile(r"(?:^|\s)(?:sr-only|visually-?hidden|screen-?reader(?:-text|-only)?|a-offscreen|u-hiddenVisually"
                           r"|hidden-visually|assistive-text)(?:\s|$)", re.I)
+_MONEY_ONLY = re.compile(r"~*(?:[$€£¥₹₽₩]|[A-Z]{3}\b)?\s?\d[\d.,' ^~]*[-–]*\s?(?:[$€£¥₹₽₩]|[A-Z]{3}\b|kr\b)?\s?\*?")
 _MONEY = re.compile(r"[$€£¥₹₽₩]|\b(?:USD|EUR|GBP|CHF|JPY|kr)\b", re.I)
 _FLAT_LIST = 5  # headings h1 to h5 in an item: the list only places cards or posts
 _LONG_ADDRESS = 2000
@@ -249,6 +250,8 @@ class Writer:
             words = " ".join(image.get("alt").split()) if image is not None and not looks_like_instruction(image.get("alt")) else ""
             if not words or href in self.named:
                 return ""
+        elif _MONEY_ONLY.fullmatch(words) and (image := el.find(".//img[@alt]")) is not None and not looks_like_instruction(image.get("alt")):
+            words = " ".join(f"{image.get('alt')} {words}".split())  # what the price is for
         if (href or "").startswith("#") and any(up.tag in HEADINGS for up in el.iterancestors()):
             title = next(up for up in el.iterancestors() if up.tag in HEADINGS).text_content()
             if words.lower() in ("toc", "top") and title.strip() != words:
