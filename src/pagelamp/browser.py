@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -25,7 +26,13 @@ VERSIONS = "https://googlechromelabs.github.io/chrome-for-testing/last-known-goo
 START_SECONDS = 30
 QUIET = 0.5  # seconds without a request after which a page counts as finished
 SETTLE_LEAST, SETTLE_MOST = 1.0, 6.0  # seconds after the load event, for what scripts still add
+SETTLE_EMPTY = 2.5  # the least for a page with fewer than FEW letters: its scripts may only be starting
+FEW = 200
+MOST_PIXELS = 100_000  # the height of a picture
 MAX_MESSAGE = 400_000_000
+
+
+NO_BROWSER = "this page needs a browser and no Chrome was found; run `pagelamp setup` once"
 
 
 class NoBrowser(Exception):
@@ -94,6 +101,14 @@ def find_browser() -> str | None:
     return next(iter([*_downloaded(), *_installed()]), None)
 
 
+def missing() -> str:
+    """Why there is no browser, for the user."""
+    own = os.environ.get("PAGELAMP_BROWSER")
+    if own:
+        return f"this page needs a browser, and PAGELAMP_BROWSER names a program that is not there: {own}"
+    return NO_BROWSER
+
+
 def _platform() -> str:
     import platform
 
@@ -119,6 +134,9 @@ def download(tell=lambda text: None) -> str:
             raise NoBrowser(f"Google has no headless Chrome for {kind}; install Chrome or Chromium instead")
         root = cache_folder()
         root.mkdir(parents=True, exist_ok=True)
+        for left in root.glob("download-*"):  # of a setup that was killed; one that still runs is younger
+            if time.time() - left.stat().st_mtime > 3600:
+                shutil.rmtree(left, ignore_errors=True)
         target = root / f"chrome-headless-shell-{stable['version']}"
         work = Path(tempfile.mkdtemp(prefix="download-", dir=root))
         try:
@@ -242,19 +260,36 @@ class PublicProxy:
 
 # Runs beside PageLamp and ends the browser when PageLamp ends, also when it was killed.
 _KEEPER = """
-import shutil, subprocess, sys
+import shutil, subprocess, sys, threading
 profile, *command = sys.argv[1:]
-with open(profile + "/said.txt", "wb") as said:
-    browser = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=said)
+browser = None
+def watch():
+    browser.wait()
+    note()
+def note():
+    try:
+        open(profile + "/ended", "w").close()
+    except OSError:
+        pass
+with open(profile + "/said.txt", "w") as said:
+    try:
+        browser = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=said)
+    except OSError as e:
+        said.write(str(e))
+if browser:
+    threading.Thread(target=watch, daemon=True).start()
+else:
+    note()
 try:
     sys.stdin.buffer.read()
 finally:
-    browser.terminate()
-    try:
-        browser.wait(5)
-    except subprocess.TimeoutExpired:
-        browser.kill()
-        browser.wait()
+    if browser:
+        browser.terminate()
+        try:
+            browser.wait(5)
+        except subprocess.TimeoutExpired:
+            browser.kill()
+            browser.wait()
     for _ in range(20):
         shutil.rmtree(profile, ignore_errors=True)
         try:
@@ -263,12 +298,26 @@ finally:
             break
 """
 
+
+def _profile(program: str) -> str:
+    """A new folder for the browser's files. A snap has its own /tmp and may write only below ~/snap."""
+    name = Path(program).name.replace("-browser", "")
+    if sys.platform.startswith("linux") and ("/snap/" in program or Path("/snap/bin", name).exists()):
+        root = Path.home() / "snap" / name / "common"
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            return tempfile.mkdtemp(prefix="pagelamp-", dir=root)
+        except OSError:
+            pass
+    return tempfile.mkdtemp(prefix="pagelamp-")
+
+
 _FLAGS = [
     "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--mute-audio", "--hide-scrollbars",
     "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-extensions",
     "--disable-sync", "--disable-gpu", "--disable-breakpad", "--disable-dev-shm-usage", "--metrics-recording-only",
     "--disable-features=Translate,OptimizationHints,MediaRouter,DialMediaRouteProvider,GlobalMediaControls",
-    "--password-store=basic", "--use-mock-keychain",  # never asks for the user's keychain
+    "--accept-lang=en-US,en", "--password-store=basic", "--use-mock-keychain",  # never asks for the user's keychain
     "--renderer-process-limit=2", "--window-size=1280,900",
 ]
 
@@ -325,14 +374,15 @@ class Browser:
     async def _launch(self, program: str, flags: list[str]) -> tuple[str | None, str]:
         """Start it and wait for its address; else what it said."""
         await self._stop()
-        profile = tempfile.mkdtemp(prefix="pagelamp-")
+        profile = _profile(program)
         more = {"creationflags": 0x08000200} if os.name == "nt" else {"start_new_session": True}  # Ctrl-C is for PageLamp
-        self._keeper = await asyncio.create_subprocess_exec(
-            sys.executable, "-I", "-S", "-c", _KEEPER, profile, program, *flags, f"--user-data-dir={profile}", "about:blank",
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, **more)
+        # Not asyncio's own subprocess: that one kills the keeper when the loop ends, and the browser would stay.
+        self._keeper = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-c", _KEEPER, profile, program, *flags, f"--user-data-dir={profile}", "about:blank"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **more)
         told, said = Path(profile) / "DevToolsActivePort", Path(profile) / "said.txt"
         end = time.monotonic() + START_SECONDS
-        words = ""
+        words, ended = "", False
         while time.monotonic() < end:
             try:
                 port, path = told.read_text().split()
@@ -343,20 +393,30 @@ class Browser:
                 words = said.read_text(errors="replace")
             except OSError:
                 words = ""
+            if listens := re.search(r"DevTools listening on (ws://127\.0\.0\.1:\d+/\S+)\s", words):
+                return listens.group(1), ""
             if re.search(r"No usable sandbox|sandbox.{0,60}(?:FATAL|not permitted|failed)|error while loading shared|cannot open shared", words, re.I | re.S):
                 break
+            if ended or self._keeper.poll() is not None:
+                break
+            ended = Path(profile, "ended").exists()  # one more look at what it said
             await asyncio.sleep(0.03)
         await self._stop()
-        return None, words or "it gave no address"
+        return None, words or ("it ended at once" if ended else "it gave no address")
 
     async def _stop(self) -> None:
         keeper, self._keeper = self._keeper, None
-        if keeper is not None and keeper.returncode is None:
+        if keeper is None:
+            return
+        try:
             keeper.stdin.close()
-            try:
-                await asyncio.wait_for(keeper.wait(), 10)
-            except asyncio.TimeoutError:
+        except OSError:
+            pass
+        end = time.monotonic() + 10
+        while keeper.poll() is None:
+            if time.monotonic() > end:
                 keeper.kill()
+            await asyncio.sleep(0.02)
 
     async def close(self) -> None:
         if self._reading is not None:
@@ -469,6 +529,8 @@ class Tab:
         elif method == "Page.frameNavigated" and not what["frame"].get("parentId"):
             self._loaded.clear()  # its own load event follows
             self._gone = what["frame"].get("unreachableUrl") or ""
+        elif method == "Page.downloadWillBegin":
+            self._loaded.set()
         elif method == "Page.javascriptDialogOpening":
             task = asyncio.ensure_future(self._accept())
             self._tasks.add(task)
@@ -499,10 +561,24 @@ class Tab:
                 raise BrowserError("the site did not answer in time") from None
             return self.answer  # some picture or script never came; the text may well be there
         first = time.monotonic()
+        words, same_since, look = -1, first, first
         while time.monotonic() - first < SETTLE_MOST:
             now = time.monotonic()
-            if self._loaded.is_set() and now - first >= SETTLE_LEAST and not self._asked and now - self._quiet_since >= QUIET:
-                break
+            if now >= look:
+                try:
+                    count = await self.run("document.body ? document.body.innerText.length : 0", timeout=5)
+                except BrowserError:
+                    count = 0  # on its way to another page, or busy
+                if count != words:
+                    words, same_since = count, now
+                look = time.monotonic() + max(0.2, 4 * (time.monotonic() - now))  # long pages take a while to count
+            now = time.monotonic()
+            if self._loaded.is_set() and now - first >= SETTLE_LEAST:
+                quiet = not self._asked and now - self._quiet_since >= QUIET
+                if quiet and (words >= FEW or now - first >= SETTLE_EMPTY):
+                    break
+                if words >= FEW and now - first >= 2 * SETTLE_LEAST and now - same_since >= SETTLE_LEAST:
+                    break  # the text is there; what still loads are advertisements and counters
             await asyncio.sleep(0.05)
         if self._gone:
             raise self._trouble("the page went to an address that cannot be reached", self._gone)
@@ -537,7 +613,8 @@ class Tab:
                     raise
                 await asyncio.sleep(0.5)  # the page was just replaced by another
         if "exceptionDetails" in said:
-            raise BrowserError(str(said["exceptionDetails"].get("text") or "the script failed"))
+            told = said["exceptionDetails"]
+            raise BrowserError(str(told.get("exception", {}).get("description") or told.get("text") or "the script failed").splitlines()[0])
         return said["result"].get("value")
 
     async def wait_for(self, css: str, timeout: float) -> bool:
@@ -552,7 +629,7 @@ class Tab:
     async def picture(self) -> bytes:
         """A PNG of the whole page."""
         size = (await self.call("Page.getLayoutMetrics"))["cssContentSize"]
-        clip = {"x": 0, "y": 0, "width": max(1, size["width"]), "height": min(max(1, size["height"]), 16_000), "scale": 1}
+        clip = {"x": 0, "y": 0, "width": max(1, size["width"]), "height": min(max(1, size["height"]), MOST_PIXELS), "scale": 1}
         shot = await self.call("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": True, "clip": clip}, timeout=60)
         return base64.b64decode(shot["data"])
 

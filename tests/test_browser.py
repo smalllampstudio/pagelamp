@@ -15,7 +15,8 @@ from aiohttp.test_utils import TestServer
 
 from pagelamp import browser as b
 from pagelamp import core
-from pagelamp.core import NO_BROWSER, PRIVATE_ERROR, Reader, Settings
+from pagelamp.browser import NO_BROWSER
+from pagelamp.core import PRIVATE_ERROR, Reader, Settings
 
 OPEN = Settings(allow_private_hosts=True, per_host_delay=0)
 WORDS = "<p>The lamp is filled with oil and lit in the evening, and it burns until the morning.</p>" * 8
@@ -39,6 +40,9 @@ async def pages():
     add("/error", f"<title>Gone</title><h1>Not here</h1>{WORDS}", status=404)
     add("/to-private", "", status=302, headers={"Location": "http://localhost:8080/secret"})
     add("/hangs", f"<title>Hangs</title><h1>Hangs</h1>{WORDS}<script async src='/never.js'></script>")
+
+    add("/later", f"<div id=app></div><script>setTimeout(() => app.innerHTML = `<h1>Later</h1>{WORDS}`, 1700)</script>")
+    add("/polls", f"<h1>Polls</h1>{WORDS}<script>setInterval(() => fetch('/late'), 100)</script>")
 
     async def wait(_request):
         await asyncio.sleep(1.5)
@@ -203,3 +207,37 @@ def test_setup_downloads_a_browser(monkeypatch, tmp_path):
     program = b.download()
     assert os.path.isfile(program) and os.access(program, os.X_OK) and "159.0.1" in program
     assert [p.name for p in (tmp_path / "pagelamp").iterdir()] == ["chrome-headless-shell-159.0.1"]
+
+
+@pytest.mark.browser
+async def test_waits_for_a_page_that_is_still_empty(pages):
+    async with Reader(OPEN) as r:
+        assert "# Later" in (await r.read(pages + "/later", mode="browser")).markdown
+        start = time.monotonic()
+        assert "# Polls" in (await r.read(pages + "/polls", mode="browser")).markdown
+        assert time.monotonic() - start < b.SETTLE_MOST - 1, "waited for requests that never end"
+
+
+@pytest.mark.browser
+def test_nothing_is_left_when_the_reader_was_not_closed(tmp_path):
+    script = ("import asyncio\nfrom pagelamp.browser import Browser\n"
+              "async def main():\n    global browser\n    browser = await Browser('x').start()\n    print(browser._keeper.args[5])\n"
+              "asyncio.run(main())\n")
+    done = subprocess.run([sys.executable, "-W", "ignore", "-c", script], capture_output=True, text=True, timeout=60)
+    profile = done.stdout.strip()
+    assert profile, done.stderr
+    end = time.monotonic() + 15
+    while os.path.exists(profile) and time.monotonic() < end:
+        time.sleep(0.1)
+    assert not os.path.exists(profile)
+
+
+async def test_a_program_that_is_no_browser_fails_at_once(monkeypatch, tmp_path):
+    monkeypatch.setenv("PAGELAMP_BROWSER", sys.executable)
+    start = time.monotonic()
+    with pytest.raises(b.BrowserError, match="did not start"):
+        await b.Browser("x").start()
+    assert time.monotonic() - start < 10
+    monkeypatch.setenv("PAGELAMP_BROWSER", str(tmp_path / "none"))
+    async with Reader(OPEN) as r:
+        assert "PAGELAMP_BROWSER" in (await r.read("https://example.com/", mode="browser")).error

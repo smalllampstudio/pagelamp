@@ -340,7 +340,12 @@ def _setup(always: bool = False) -> int:
     """Make sure there is a browser for pages that need JavaScript: the Chrome on this computer, or a small one to download."""
     from .browser import download, find_browser
 
+    own = os.environ.get("PAGELAMP_BROWSER")
     found = find_browser()
+    if own and (always or not found):
+        print(f"pagelamp: PAGELAMP_BROWSER names the browser to use: {own}\n"
+              + ("" if found else "There is no such program. ") + "Unset it to use a downloaded one.", file=sys.stderr)
+        return 1
     if found and not always:
         print(f"PageLamp uses this browser for pages that need JavaScript:\n  {found}\n"
               "It runs without a window and with an empty profile of its own. Nothing to download.")

@@ -727,3 +727,22 @@ def test_code_in_which_every_name_is_a_link():
     lines = "".join(f"    fn <a href='#m{n}'>method_{n}</a>(&amp;self) -&gt; <a href='/usize'>usize</a>;\n" for n in range(40))
     text = read(f"<h1>Trait Iterator</h1><pre class='rust'><code>pub trait Iterator {{\n{lines}}}</code></pre>")
     assert "```" in text and "\n    fn method_7(&self) -> usize;\n" in text
+
+
+def test_points_of_a_plan_in_buttons():
+    points = ("Send a total of 100 envelopes per user per year", "Standardize agreements by sharing templates", "Basic fields")
+    told = "".join(f"<li><button><span>{p}</span></button></li>" for p in points)
+    tools = "".join(f"<li><button>{p}</button></li>" for p in ("Print", "Copy link", "Save for later"))
+    sizes = "".join(f"<li><button>Add the wide leg pant in {size} to the bag</button></li>" for size in ("S", "M", "L"))
+    text = read(f"<h1>Plans</h1><p>{TOLD * 4}</p><h2>Standard</h2><p>$30 per month</p><ul>{told}</ul><ul>{tools}</ul><ul>{sizes}</ul>"
+                "<ul><li><button></button></li><li><button></button></li></ul>")
+    assert all(p in text for p in points) and "Save for later" not in text and "wide leg" not in text
+
+
+def test_source_of_an_example_behind_a_picture():
+    code = "&lt;el-button type='primary'&gt;Primary&lt;/el-button&gt;\n&lt;el-button type='info'&gt;Info&lt;/el-button&gt;"
+    text = read(f"<h1>Button</h1><p>{TOLD * 4}</p><div class='example'><div class='demo'><button>Default</button></div>"
+                f"<div class='ops'><button title='Source'><svg></svg></button></div><div class='src' style='display:none'><pre><code>{code}</code></pre></div></div>")
+    assert "type='primary'" in text and "```" in text
+    copy = f"<div class='src' style='display:none'><pre># Button {TOLD * 5}</pre></div>"  # the page once more, for machines
+    assert "```" not in read(f"<h1>Button</h1><p>{TOLD * 4}</p><p>Short.</p>{copy}")

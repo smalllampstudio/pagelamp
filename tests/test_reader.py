@@ -536,3 +536,13 @@ async def test_words_in_custom_elements_stay_in_their_sentence():
     async with Reader(Settings()) as r:
         text = (await r.read_bytes(html.encode(), "spec.html")).markdown
     assert text.count("[List](t.html#l)") == 30 and text.count("or undefined when step") == 30
+
+
+@pytest.mark.parametrize("head", ["<title>T</title>", "<!doctype html>\n<html lang=en><meta charset=utf-8><title>T</title><!-- x --><script>a<b</script>",
+                                  "<!doctype html><head><title>T</title></head>"])
+async def test_page_without_a_body_tag(head):
+    words = "<p>The lamp is filled with oil and lit in the evening.</p>" * 6
+    async with Reader(Settings()) as r:
+        for part in ("main", "article", "div"):
+            page = await r.read_bytes(f"{head}<{part}><h1>Lamp</h1>{words}</{part}>".encode(), "page.html")
+            assert page.ok and page.title == "T" and page.markdown.startswith("# Lamp") and page.markdown.count("filled with oil") == 6, page

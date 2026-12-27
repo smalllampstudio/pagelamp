@@ -681,6 +681,8 @@ def _worth_a_click(page: _Page, el, alone: bool, size: int, names: str, up) -> b
         return True
     if (el.get("role") or "").lower() in _ROLES or not size or _POPUP.search(names) or _BESIDE.search(names) or _MENU.search(names):
         return False
+    if size < 5000 and size < .3 * page.size.get(page.body, 0) and sum(page.size.get(code, 0) for code in el.iter("pre")) > .6 * size:
+        return True  # the source of an example, behind a button that is only a picture; not the whole page once more
     item = next((a for a in islice(el.iterancestors(), 4) if a.tag in ("li", "article")), None)
     if item is not None and any(True for _ in el.iter(*HEADINGS)) and page.link_share(el) < .3:
         if item not in page.items:

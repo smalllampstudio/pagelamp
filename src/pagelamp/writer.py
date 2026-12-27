@@ -6,6 +6,7 @@ again or repaired afterwards. What belongs to the page is decided before, in reg
 from __future__ import annotations
 
 import re
+from collections import Counter
 from urllib.parse import urljoin, urlsplit
 
 from .codeblocks import _code_text, _language
@@ -122,6 +123,23 @@ def _two_links(before: str, after: str) -> bool:
     return after[:1] == "[" and before[-1:] == ")" and "](" in after and "](" in before
 
 
+def _a_told_item(button, words: str) -> bool:
+    """What a plan includes, each point in a button that explains it. Lists of things to press have short names."""
+    item = next((up for up in button.iterancestors() if up.tag == "li"), None)
+    if item is None or " ".join(item.text_content().split()) != words or item.getparent() is None:
+        return False
+    texts = [" ".join(k.text_content().split()) for k in item.getparent() if k.tag == "li" and next(k.iter("button"), None) is not None]
+    texts = [text for text in texts if text]
+    starts = Counter(text.split()[0].lower() for text in texts)
+    pairs = Counter(pair for text in texts for pair in set(zip(text.lower().split(), text.lower().split()[1:])))
+    if len(texts) > 1 and sum(map(len, texts)) > 80 * len(texts):
+        return True  # each is a paragraph
+    if len(texts) < 2 or starts.most_common(1)[0][1] > max(1, len(texts) / 2) or max(pairs.values(), default=0) > max(1, .8 * len(texts)) \
+            or any(re.search(r"\d of \d+$", text) for text in texts):
+        return False  # "Refine by size", "Add to bag", slide 3 of 8
+    return sum(len(text.split()) > 3 or len(text) > 30 for text in texts) > len(texts) / 2
+
+
 class Writer:
     def __init__(self, url: str | None = None, base: str | None = None):
         self.url = url or ""
@@ -182,6 +200,8 @@ class Writer:
             cell = next((up for up in el.iterancestors() if up.tag in _ROW_NAMES), None)
             if cell is not None and " ".join(cell.text_content().split()) == words:
                 return False  # the name of a row
+            if _a_told_item(el, words):
+                return False
             return not opens
         before = el.getprevious()
         if tag == "a" and before is not None and before.tag in HEADINGS and before.get("id") and el.get("href") == "#" + before.get("id"):

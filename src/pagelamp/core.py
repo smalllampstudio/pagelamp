@@ -20,7 +20,6 @@ import re
 import socket
 import ssl
 import time
-import urllib.robotparser
 from collections import Counter, OrderedDict
 from dataclasses import asdict, dataclass, field
 from html import unescape as html_unescape
@@ -32,7 +31,7 @@ import httpx
 
 from . import __version__
 from . import regions
-from .browser import Browser, BrowserError, NoBrowser, PrivateAddress, PublicProxy
+from .browser import Browser, BrowserError, NoBrowser, PrivateAddress, PublicProxy, missing
 from .codeblocks import mark_code, unmark_code
 from .formats import convert, decode, kind_of
 from .headings import restore_headings
@@ -40,6 +39,7 @@ from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
 from .overlays import drop_overlays, forget_looks
+from .robots import Robots
 from .tables import square_tables
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -57,7 +57,6 @@ ROBOTS_TTL = 3600  # seconds a robots.txt answer is kept
 MAX_CACHED_SITES = 2048
 CACHE_PAGES = 128
 MIN_CHARS = 400  # below this, auto mode tries the browser unless the page looks complete
-NO_BROWSER = "this page needs a browser and no Chrome was found; run `pagelamp setup` once"
 NO_TEXT = "the page has no readable text"
 MAX_ROBOTS_BYTES = 512_000
 MAX_LINKS = 500
@@ -502,6 +501,22 @@ _CONSENT_MARKER = re.compile(
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\ufffe\uffff]|&#(?:0*(?:[0-8]|1[14-9]|2\d|3[01])|[xX]0*(?:[0-8bBeEfF]|1[0-9a-fA-F]));")  # not allowed in a page; XML tools refuse them
 
 
+_HEAD_PART = re.compile(
+    r"\s+|<!--.*?-->|<!doctype[^>]*>|<\?[^>]*>|</?(?:html|head)\b[^>]*>|<(?:meta|link|base)\b[^>]*>|</(?:meta|link|base)>|"
+    r"<(title|style|script|noscript|template)\b.*?</\1\s*>", re.I | re.S)
+
+
+def _open_body(html: str) -> str:
+    """The page with its <body> tag, which a page may leave out: the parser takes <main> and <article> for a part of
+    the head then."""
+    if re.search(r"<(?:body|frameset)\b", html, re.I):
+        return html
+    at = 0
+    while part := _HEAD_PART.match(html, at):
+        at = part.end()
+    return f"{html[:at]}<body>{html[at:]}"
+
+
 def _prepare_html(html: str, keep_all: bool, keep_hidden: bool = False, *, browser: bool = False,
                   selector=None, drop_hidden: bool = False) -> tuple[str, list[dict] | None, list[str]]:
     """The page without banners and, when asked, without hidden text that reads like instructions; and what was found of it.
@@ -509,7 +524,7 @@ def _prepare_html(html: str, keep_all: bool, keep_hidden: bool = False, *, brows
     browser: html is what hidden.VISIBILITY_JS returned, with notes about how each element looks."""
     found = None
     notes = []
-    html = _CONTROL.sub("", html.replace("\f", " "))
+    html = _open_body(_CONTROL.sub("", html.replace("\f", " ")))
     if browser and drop_hidden:
         html = drop_overlays(html)  # what is left decides how much of the page the hidden text is
     if not keep_hidden:
@@ -1175,7 +1190,7 @@ class Reader:
         self._reaper: asyncio.Task | None = None
         # origin -> (fetched at, parser or None when robots.txt could not be read)
         self._docs_hosts: set[str] = set()  # asked for HTML, see converted_with_menus()
-        self._robots: OrderedDict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = OrderedDict()
+        self._robots: OrderedDict[str, tuple[float, Robots | bool]] = OrderedDict()
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._host_last: dict[str, float] = {}
         self._cache: OrderedDict = OrderedDict()  # (url, mode, Want) -> (time, Page)
@@ -1245,24 +1260,22 @@ class Reader:
         origin = f"{parts.scheme}://{parts.netloc}"
         cached = self._robots.get(origin)
         if cached is None or time.monotonic() - cached[0] > ROBOTS_TTL:
-            parser: urllib.robotparser.RobotFileParser | None = urllib.robotparser.RobotFileParser()
+            rules: Robots | bool = True
             try:
                 r, body = await self._download(origin + "/robots.txt", 10,
                                                max_bytes=MAX_ROBOTS_BYTES, retry=False)
                 if r.status_code in (401, 403):
-                    parser.disallow_all = True
-                elif r.status_code >= 400:
-                    parser.allow_all = True
-                else:
-                    parser.parse(body.decode("utf-8", "replace").splitlines())
+                    rules = False
+                elif r.status_code < 400:
+                    rules = Robots(body.decode("utf-8", "replace"), self._robots_token)
             except Exception:
-                parser = None  # robots.txt unreachable: treat as allowed
-            self._robots[origin] = (time.monotonic(), parser)
+                pass  # robots.txt unreachable: treat as allowed
+            self._robots[origin] = (time.monotonic(), rules)
             self._robots.move_to_end(origin)
             while len(self._robots) > MAX_CACHED_SITES:
                 self._robots.popitem(last=False)
-        parser = self._robots[origin][1]
-        return True if parser is None else parser.can_fetch(self._robots_token, url)
+        rules = self._robots[origin][1]
+        return rules if isinstance(rules, bool) else rules.allows(url)
 
     async def _wait_turn(self, url: str) -> None:
         host = urlsplit(url).netloc.lower()
@@ -1508,20 +1521,20 @@ class Reader:
                 browser = await self._get_browser()
                 async with browser.tab() as tab:
                     answer = await tab.open(url, timeout)
-                    if answer.kind and "html" not in answer.kind and not answer.kind.startswith("text/"):
+                    if (answer.status or 200) < 400 and answer.kind and "html" not in answer.kind and not answer.kind.startswith("text/"):
                         return await self._fetch_http(url, want, timeout)  # a PDF or another file
                     if (answer.status or 200) >= 400:
                         words = await tab.run("document.title + '\\n\\n' + (document.body ? document.body.innerText : '')")
                         return failed(f"HTTP {answer.status}", answer.status, str(words or "")[:20_000])
                     if want.wait_for and not await tab.wait_for(want.wait_for, timeout):
                         return failed(f"nothing on the page matched {want.wait_for!r} within {timeout} seconds")
-                    html = await tab.run("(() => {" + VISIBILITY_JS + "})()", timeout=60)
+                    html = await tab.run("(() => {" + VISIBILITY_JS + "})()", timeout=max(10, timeout))
                     final = await tab.run("location.href")
                 if not html:
                     return failed(NO_TEXT, answer.status)
                 return await self._read_html(html, final or url, "browser", want, answer.status or 200)
             except NoBrowser:
-                return failed(NO_BROWSER)
+                return failed(missing())
             except PrivateAddress:
                 return Page(url=url, ok=False, mode="blocked", error=PRIVATE_ERROR)
             except Exception as e:
@@ -1653,7 +1666,7 @@ class Reader:
             if mode == "auto" and thin and page.mode == "http" \
                     and not looks_like_challenge(page.markdown, page.status):
                 plain, page = page, await self._fetch_browser(url, want, timeout)
-                if page.error == NO_BROWSER and plain.ok and (plain.short_kind == "unsure" or plain.only_frame and plain.chars >= MIN_CHARS):
+                if page.error == missing() and plain.ok and (plain.short_kind == "unsure" or plain.only_frame and plain.chars >= MIN_CHARS):
                     # Better a short text with a note than nothing at all.
                     page = plain
                     page.note = ("this short page was read without the headless browser; if something "
@@ -1741,7 +1754,7 @@ class Reader:
                         return None, "the site asked for a human check; PageLamp does not get around these"
                     return await tab.picture(), None
             except NoBrowser:
-                return None, NO_BROWSER
+                return None, missing()
             except PrivateAddress:
                 return None, PRIVATE_ERROR
             except BrowserError as e:
@@ -1760,7 +1773,7 @@ class Reader:
         selector = (selector or "").strip() or None
         want = Want(raw=raw, selector=selector, keep_hidden=keep_hidden, drop_hidden=drop_hidden, why=bool(why), keep=_keep_words(keep))
         label = name if "://" in name else "file://" + name
-        kind = kind_of(data, "", label)
+        kind = kind_of(data, "", label if "://" in name else "file:///" + name.lstrip("/"))
         if kind == "html":
             html = decode(data)
             page = await self._read_html(html, label, "html", want)
