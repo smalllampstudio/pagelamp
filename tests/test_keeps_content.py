@@ -411,3 +411,36 @@ def test_answers_in_a_vue_page():
     text = read("<accordion><template #button><label>Can I cancel my order?</label></template><template #content>No, not once it is placed.</template></accordion>"
                 "<list><template #item='{ x }'>{{ x.name }}</template></list>")
     assert "Can I cancel my order?" in text and "No, not once it is placed." in text and "x.name" not in text
+
+
+def test_the_plan_that_the_seller_recommends():
+    card = "<div class='card {}'>{}<h3>{}</h3><p>${} a month</p><ul><li><img src='t.svg' alt=''> {} seats</li></ul><a href='/buy'>Choose</a></div>"
+    text = read("<div>" + card.format("", "", "Basic", 5, 1) + card.format("recommended", "", "Pro", 9, 5) + card.format("", "<p>Most popular</p>", "Team", 19, 20) + "</div>")
+    assert "$5 a month" in text and "$9 a month" in text and "$19 a month" in text
+
+
+def test_words_that_only_keep_a_space():
+    plans = {"Plus": "$9.99 a month", "Standard": "$15 a month for each", "Advanced": "$24 a month for each"}
+    cards = "".join(f"<div class='card tablet:w-1'><h2>{name}</h2><h2 style='visibility:hidden'>Standard for teams</h2><div class='tablet:mt-4'><p>{price}</p></div>"
+                    + "".join(f"<div class='tablet:mt-4' aria-hidden='true'>{p}</div>" for p in plans.values() if p != price) + "</div>" for name, price in plans.items())
+    text = read(cards)
+    assert "Standard for teams" not in text and all(text.count(p) == 1 for p in plans.values())
+
+
+@pytest.mark.parametrize("title", ["Share this article", "Follow us", "Subscribe to our newsletter", "About the author", "Was this page helpful?"])
+def test_boxes_that_ask_for_something(title):
+    links = "".join(f"<a href='https://{n}.test/x'>{n.title()}</a> " for n in ("twitter", "facebook", "linkedin", "mastodon"))
+    assert "Twitter" not in read(f"{P}<div><p>{title}</p>{links}</div>")
+
+
+def test_commands_for_other_systems():
+    tabs = "".join(f"<div role='tabpanel' {'hidden' if n else ''}><pre {'hidden' if n else ''}><code>{tool} create nuxt</code></pre></div>" for n, tool in enumerate(("npm", "yarn", "pnpm")))
+    text = read(f"<div>{tabs}</div>")
+    assert "yarn create nuxt" in text and "pnpm create nuxt" in text
+
+
+def test_more_news_on_a_page_of_news():
+    def stories(a, b):
+        return "".join(f"<article><h3><a href='/{n}'>The comet was seen over Norway on day {n}</a></h3><p>Short words about it.</p></article>" for n in range(a, b))
+    html = f"<html><body><h1>Space news</h1><div>{stories(0, 6)}</div><div><h2>More news</h2>{stories(6, 14)}</div></body></html>"
+    assert "on day 12" in read_page(html, "https://x.test/space-news/").markdown
