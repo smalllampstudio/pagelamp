@@ -95,7 +95,7 @@ def test_other_things_to_read_or_buy_are_left_out(title):
     f"<p>Some text<span id='dots'>...</span><span style='display:none'>{TOLD}</span></p>",
     f"<div><div class='q'>How much should I take?</div><div class='a' style='display:none'><p>{TOLD}</p></div></div>",
     f"<div><h3>How much</h3><div hidden><p>{TOLD}</p></div></div>",
-    f"<div><button>How much</button><div style='display: none;'><p>{TOLD}</p></div></div>"])
+    f"<div><button aria-expanded='false'>How much</button><div style='display: none;'><p>{TOLD}</p></div></div>"])
 def test_text_that_a_reader_unfolds(body):
     assert TOLD in read(body)
 
@@ -170,3 +170,88 @@ async def test_a_discussion_without_a_forum_address(reader):  # noqa: F811
         reader.serve(Host({path: html}))
         page = await reader.read("https://news.example.test" + path, mode="http")
         assert page.markdown.count(TOLD) == 40
+
+
+# ---- a list of links that is the page ----
+
+LINKS = "".join(f"<li><a href='/m/{n}'>Chapter {n} of the manual</a></li>" for n in range(120))
+
+
+@pytest.mark.parametrize("body", [
+    f"<div class='toc'><p><b>Contents</b></p><ul>{LINKS}</ul></div>", f"<section><h2>Latest posts</h2><ul>{LINKS}</ul></section>",
+    f"<div class='contents-links'>{LINKS}</div>", f"<h2>Table of Contents</h2><nav><ul>{LINKS}</ul></nav>",
+    "".join(f"<h2>{letter}</h2><ul class='list--links'>{''.join(f'<li><a href=/c/{letter}{n}>Illness {letter}{n}</a></li>' for n in range(9))}</ul>" for letter in "ABCDEFGHIJ")])
+def test_a_list_of_links_that_is_the_page(body):
+    html = f"<html><body><main><h1>Manual</h1>{P * 4}{body}</main></body></html>"
+    text = read_page(html, "https://x.test/manual/index").markdown
+    assert text.count("](https://x.test/") >= 90
+
+
+# ---- messages that wait for something to happen ----
+
+@pytest.mark.parametrize("body", [
+    "<button>Add to cart</button><p style='display:none'>Sold out for now, come back later please</p>",
+    "<h3>Write to us</h3><div class='form-message' style='display:none'>Thank you! Your message has been sent.</div>",
+    "<button>Send</button><div class='error' hidden>Please enter a valid email address in the field.</div>",
+    f"<h3>How long is the warranty?</h3><div style='display:none'>{ORDER}</div>"])
+def test_a_message_for_later_is_not_said_now(body):
+    text = read(body)
+    assert not any(word in text for word in ("Sold out", "Thank you", "valid email", "gnore"))
+
+
+# ---- titles that a section can have too ----
+
+@pytest.mark.parametrize("title", ["Other questions", "More resources", "Other resources", "You may need a visa", "You might want to use a virtual environment",
+                                   "おすすめポイント", "関連項目", "Related products and how they differ"])
+def test_a_section_with_a_link_in_it(title):
+    text = read(f"<section><h2>{title}</h2><p>{TOLD} See <a href='/t'>the table</a>.</p><p>{TOLD}</p></section>")
+    assert text.startswith(f"## {title}") and text.count(TOLD) == 2
+
+
+def test_a_column_of_other_topics():
+    links = "".join(f"<p><a href='/{n}'>Topic {n}</a></p>" for n in range(5))
+    assert "[Topic 3]" in read(f"<div class='category'><h2>Other Topics</h2>{links}</div>")
+
+
+def test_names_of_functions_with_brackets():
+    cells = "".join(f"<p><a href='#{name}'><code>{name}()</code></a></p>" for name in ("filter", "open", "print", "next", "map"))
+    links = "".join(f"<p><a href='/array#m-{name}'>{name}()</a></p>" for name in ("filter", "sort"))
+    text = read(f"<table><tr><th>A</th><th>B</th></tr><tr><td>{cells}</td><td>x</td></tr></table>{links}")
+    assert all(f"{name}()" in text for name in ("filter", "open", "print", "next", "map", "sort"))
+
+
+def test_tabs_of_a_custom_element():
+    text = read("<my-tabs><dl style='display: none'><dt>Java</dt><dd><p>Copy the object with the Java client, step by step.</p></dd></dl>"
+                "<dl style='display: none'><dt>.NET</dt><dd><p>Copy the object with the .NET client, step by step.</p></dd></dl></my-tabs>")
+    assert "Java client" in text and ".NET client" in text
+
+
+def test_a_ranking_is_not_code():
+    rows = "".join(f"<tr><td class='line-number'>{n}</td><td><a href='/t{n}'>Team {n}</a></td></tr>" for n in range(1, 9))
+    assert "[Team 3](https://x.test/t3)" in read(f"<table>{rows}</table>")
+
+
+def test_terms_of_use_in_a_pop_up_longer_than_the_page():
+    things = "".join(f"<div><h3><a href='/p{n}'>Lamp number {n} made of steel</a></h3><span>$1{n}.00</span></div>" for n in range(60))
+    html = f"<html><body><div><h1>Lamps</h1>{things}</div><div role='dialog' id='terms'><h2>Terms of use</h2>{P * 60}</div></body></html>"
+    text = read_page(html, "https://x.test/lamps").markdown
+    assert "$159.00" in text and TEXT not in text
+
+
+def test_a_menu_in_the_main_part_before_the_title():
+    menu = "".join(f"<li><a href='/docs/part-{n}'>Part number {n} of the manual</a></li>" for n in range(300))
+    html = f"<html><body><main><div><nav><ul>{menu}</ul></nav></div><div><h1>Pods</h1>{P * 4}</div></main></body></html>"
+    assert "Part number 7 " not in read_page(html, "https://x.test/docs/pods").markdown
+
+
+def test_the_inside_of_a_web_component():
+    assert "TEXT" in read(f"<my-card><template shadowrootmode='open'>{P}</template></my-card>")
+    page = f"<html><body><my-shop><template><main><h1>Wallet</h1>{P * 4}</main></template></my-shop><div><a href='/help'>Help</a></div></body></html>"
+    assert read_page(page, "https://x.test/p").markdown.count(TEXT) == 4
+    assert "TEXT" not in read(f"<template><h1>x</h1><main>{P}</main></template>")
+
+
+def test_other_products_longer_than_this_one():
+    cards = "".join(f"<div><h3><a href='/p{n}'>Lamp number {n} made of steel</a></h3><p>Released in spring</p><span>$1{n}.00</span></div>" for n in range(40))
+    text = read(f"<h2>End</h2>{P}<section><div><h2>More like this</h2></div><div>{cards}</div></section>")
+    assert text == "## End\n\nTEXT"

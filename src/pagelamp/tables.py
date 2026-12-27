@@ -1,10 +1,13 @@
 """Tables for Markdown: one line for a row, the same number of cells in each."""
 from __future__ import annotations
 
+import re
+
 from .codeblocks import _GUTTER, _code_text, _language
 
 CELL_LINE = "\U0001013e"  # between the lines of a cell; writer.py makes it <br>
 _CELLS = 100_000
+_CODE = re.compile(r"code|blob|source|line|hljs", re.I)
 _LINES = ("p", "div", "li", "ul", "ol", "dl", "dt", "dd", "blockquote", "section", "figure", "figcaption",
           "h1", "h2", "h3", "h4", "h5", "h6")
 
@@ -41,6 +44,9 @@ def _numbers_lines(rows) -> bool:
         numbers = [(c.get("data-line-number") or c.text_content()).strip() or (c[0].get("data-line-number") or "" if len(c) else "") for c in first]
         named = named or "blob-num" in (first[0].get("class") or "") or first[0].get("data-line-number") is not None
         numbers = [n for n in numbers if n]
+        code = rows[0][1]
+        named = named and (bool(_CODE.search(code.get("class") or "")) or next(code.iter("code", "pre"), None) is not None
+                           or not any(cells[1].find(".//a[@href]") is not None for cells in rows[:20]))
     else:
         numbers = first[0].text_content().split()
         code = rows[0][1]
