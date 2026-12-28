@@ -148,7 +148,7 @@ def _untorn(page) -> str:
         return text
     for block, table in reversed(list(zip(blocks, tables))):
         items = [page.text_items[at] for at in block.text_item_indices]
-        if is_torn(block, items):
+        if is_torn(block, items, page.vector_graphics.lines if page.vector_graphics else ()):
             text = f"{text[:table.start()].rstrip()}\n\n{read_scan(items)}\n\n{text[table.end():].lstrip()}"
     return text
 
@@ -159,7 +159,7 @@ def read_pdf(body: bytes) -> Read:
     LiteParse can leave them out, but it goes by lines at the edges that look alike. In a batch of
     forms or invoices these are also the answers, names and totals. A title too many is no harm."""
     try:
-        found = _parse(body, ocr_enabled=False, include_complexity=True, extract_blocks=True)
+        found = _parse(body, ocr_enabled=False, include_complexity=True, extract_blocks=True, extract_vector_graphics=True)
     except Exception as error:
         if "password" in str(error).lower():
             raise Locked(LOCKED) from None

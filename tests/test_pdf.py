@@ -379,7 +379,7 @@ def test_columns_of_a_magazine_are_no_table():
                      for at, text in enumerate(row)] for n, row in enumerate(cells)]
         markdown = "Before\n\n" + "\n".join("| " + " | ".join(row) + " |" for row in cells) + "\n\nAfter"
         table = Some(kind="table", header=None, rows=rows, text_item_indices=list(range(len(items))))
-        return Some(markdown=markdown, blocks=[Some(kind="paragraph"), table], text_items=items)
+        return Some(markdown=markdown, vector_graphics=None, blocks=[Some(kind="paragraph"), table], text_items=items)
 
     tale = ("the keeper wrote to the office", "every month and every month the", "office sent the same answer to",
             "him with no money for a second", "lamp and none for a new stair", "so he carried the oil alone up")
@@ -394,3 +394,21 @@ def test_columns_of_a_magazine_are_no_table():
     unsure = page(torn)
     unsure.blocks = unsure.blocks * 2  # which block is this table?
     assert P._untorn(unsure) == unsure.markdown
+
+
+def test_a_ruled_table_in_lower_case_stays_one():
+    """Its cells read like sentences that go on in the row below, but the rows are drawn."""
+    duties = """clean the glass of the lantern|every morning before sunrise|keeper on duty that day
+fill the tank with fresh oil|every evening after sunset|keeper on duty that night
+trim the wick with the scissors|twice a week, or when it smokes|assistant of the keeper
+sweep the stairs of the tower|every monday before breakfast|assistant of the keeper
+check the rope of the bell|once a month at low tide|office of the harbour
+paint the railing of the gallery|once a year in early summer|painter from the village
+test the generator in the shed|first monday of every month|electrician from the town
+count the spare glasses in store|twice a year, in may and october|clerk of the harbour office
+write the weather into the book|three times a day by the clock|keeper on duty that day
+report broken parts to the office|as soon as they are noticed|everyone who works here"""
+    rows = [row.split("|") for row in duties.splitlines()]
+    page = [(x, 700 - 13 * n, 8, cell) for n, row in enumerate(rows) for x, cell in zip((45, 200, 355), row)]
+    page += [(41, 709 - 13 * n, 500, 709 - 13 * n) for n in range(11)] + [(x, 579, x, 709) for x in (41, 196, 351, 500)]
+    assert [line.strip("| ").replace(" | ", "|") for line in read(make_pdf(page)).markdown.splitlines() if " | " in line] == duties.splitlines()

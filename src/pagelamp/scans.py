@@ -131,11 +131,27 @@ def _pieces(items) -> list[_Piece]:
     return [_Piece(i.x, i.y, i.x + i.width, i.y + i.height, i.text.strip()) for i in items if i.text.strip()]
 
 
-def is_torn(table, items) -> bool:
+def _is_ruled(pieces: list[_Piece], lines) -> bool:
+    """Four lines or more are drawn across most of it. A magazine has one above or below a story."""
+    left, right = min(p.left for p in pieces), max(p.right for p in pieces)
+    top, low = min(p.top for p in pieces), max(p.low for p in pieces)
+    drawn: dict[int, list[tuple[float, float]]] = {}  # a line may be drawn cell by cell
+    for line in lines:
+        if abs(line.y1 - line.y2) < 1 and top < line.y1 < low:
+            drawn.setdefault(round(line.y1 / 3), []).append((max(left, min(line.x1, line.x2)), min(right, max(line.x1, line.x2))))
+    across = 0
+    for spans in drawn.values():
+        white = sum(width for width, *_ in _gaps(spans)) + min(a for a, _ in spans) - left + right - max(b for _, b in spans)
+        across += white < .5 * (right - left)
+    return across >= 4
+
+
+def is_torn(table, items, drawn=()) -> bool:
     """Columns of prose taken for a table: it cuts through their sentences, line by line.
 
-    Full lines stand in long columns side by side, as they also do in a table of long answers. But in
-    half of the rows a cell goes on with the sentence of the cell above, or a cell holds two columns."""
+    In half of the rows a cell goes on with the sentence of the cell above, or a cell holds two
+    columns. A real table of long answers can look like this too, so the text must also come apart
+    into columns of full lines, with nothing drawn between rows."""
     rows = [*([table.header] if table.header else []), *(table.rows or [])]
     pairs = [(a.text.strip(), b.text.strip()) for above, below in zip(rows, rows[1:]) if len(above) == len(below) for a, b in zip(above, below)]
     pairs = [(a, b) for a, b in pairs if len(a) >= 15 and len(b) >= 8]
@@ -145,11 +161,15 @@ def is_torn(table, items) -> bool:
     if not goes_on and sum(len(cell.text) for cell in large) <= .2 * letters:
         return False
     pieces = _pieces(items)
-    if not pieces:
+    if not pieces or _is_ruled(pieces, drawn):
         return False
     size = max(1, _middle(p.low - p.top for p in pieces))
+    blocks = _blocks(pieces, size)
+    apart = [line for block in blocks for line in _lines(block, size) if any(b.left - a.right > .8 * size for a, b in zip(line, line[1:]))]
+    if sum(len(p.text) for line in apart for p in line) > .1 * sum(len(p.text) for p in pieces):
+        return False  # some columns would still be read across
     columns = [(min(p.left for p in b), min(p.top for p in b), max(p.right for p in b), max(p.low for p in b), b)
-               for b in _blocks(pieces, size) if _is_column(b, size, 8) and _is_full(b, size)]
+               for b in blocks if _is_column(b, size, 8) and _is_full(b, size)]
     beside = [a[4] for a in columns
               if any((a[2] <= b[0] or b[2] <= a[0]) and min(a[3], b[3]) - max(a[1], b[1]) > .5 * min(a[3] - a[1], b[3] - b[1]) for b in columns)]
     if sum(len(p.text) for b in beside for p in b) < .5 * sum(len(p.text) for p in pieces):
