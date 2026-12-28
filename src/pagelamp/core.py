@@ -510,6 +510,9 @@ _CONSENT_MARKER = re.compile(
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0e-\x1f\ufffe\uffff]|&#(?:0*(?:[0-8]|1[14-9]|2\d|3[01])|[xX]0*(?:[0-8bBeEfF]|1[0-9a-fA-F]));")  # not allowed in a page; XML tools refuse them
 
 
+_SLOT = re.compile(r"(<template\b[^>]*?\s)#(?=[a-z])", re.I)  # Vue's short form; the parser on Windows drops such a name
+
+
 _HEAD_PART = re.compile(
     r"\s+|<!--.*?-->|<!doctype[^>]*>|<\?[^>]*>|</?(?:html|head)\b[^>]*>|<(?:meta|link|base)\b[^>]*>|</(?:meta|link|base)>|"
     r"<(title|style|script|noscript|template)\b.*?</\1\s*>", re.I | re.S)
@@ -534,6 +537,7 @@ def _prepare_html(html: str, keep_all: bool, keep_hidden: bool = False, *, brows
     found = None
     notes = []
     html = _open_body(_CONTROL.sub("", html.replace("\f", " ")))
+    html = _SLOT.sub(r"\1v-slot:", html)
     if browser and drop_hidden:
         html = drop_overlays(html)  # what is left decides how much of the page the hidden text is
     if not keep_hidden:

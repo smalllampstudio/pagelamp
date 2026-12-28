@@ -139,6 +139,16 @@ def test_encodings():
     assert decode("café".encode("latin-1"), "iso-8859-1") == "café"
 
 
+async def test_line_ends_of_windows():
+    """The parser that lxml has on Windows keeps the \\r, and a page with them read worse there than on a Mac."""
+    assert decode(b"one\r\ntwo\rthree\n") == "one\ntwo\nthree\n"
+    page = "<h1>Lamps</h1>\n<p>A lamp\n on a desk.</p>\n<pre>\na = 1\n\nb = 2\n</pre>\n"
+    async with Reader(Settings()) as reader:
+        for name, text in (("/a.html", page), ("/a.md", "# Lamps\n\n- one\n- two\n"), ("/a.txt", "one\ntwo\n")):
+            as_is, windows = [(await reader.read_bytes(body, name)).markdown for body in (text.encode(), text.replace("\n", "\r\n").encode())]
+            assert as_is and windows == as_is
+
+
 def test_unsupported_and_binary_pages_say_so():
     page = file_page("https://x.test/old.doc", b"old", "unsupported:old Word (.doc)")
     assert not page.ok and "not supported" in page.error

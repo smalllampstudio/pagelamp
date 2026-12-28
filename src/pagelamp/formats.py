@@ -133,7 +133,13 @@ def _looks_like_text(body: bytes) -> bool:
 
 
 def decode(body: bytes, declared: str | None = None) -> str:
-    """Bytes to text: the declared charset, then a <meta charset>, then a guess."""
+    """Bytes to text, with every line end as \\n: browsers read pages that way, but the parser that lxml has on Windows
+    keeps the \\r."""
+    return re.sub(r"\r\n?", "\n", _decode(body, declared))
+
+
+def _decode(body: bytes, declared: str | None) -> str:
+    """The declared charset, then a <meta charset>, then a guess."""
     for enc in (declared, _meta_charset(body)):
         if enc:
             try:
@@ -440,7 +446,7 @@ def _epub(body: bytes) -> tuple[str, str]:
                 continue
             href = unquote(href.split("#", 1)[0])
             try:
-                html = z.read(posixpath.normpath(posixpath.join(base, href))).decode("utf-8", "replace")
+                html = decode(z.read(posixpath.normpath(posixpath.join(base, href))))
             except KeyError:
                 continue
             md = content_markdown(html)

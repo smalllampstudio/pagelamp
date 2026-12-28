@@ -21,7 +21,7 @@ This version is much smaller, starts faster, and has a reader of its own for pag
 - An ordinary page with a CAPTCHA in its comment form is no longer taken for a page that blocks readers.
 - Text in fixed columns and panes stays, and only boxes that ask for something (cookies, an address) are removed. Tables built from `role="row"` elements become tables.
 - `SSL_CERT_FILE` and `SSL_CERT_DIR` are used, so pages can be read inside company networks that check encrypted traffic with their own certificate.
-- Windows: output with characters outside the console's code page no longer ends in an error.
+- Windows: output with characters outside the console's code page no longer ends in an error. Pages and files with Windows line ends read the same there as on a Mac or Linux; the parser on Windows treats those line ends differently, and lists of products could be lost.
 - Links in a saved page read from disk stay as they are in the file.
 - Ticks and crosses in comparison tables become ✓ and ✗, also when they are pictures or an icon font.
 

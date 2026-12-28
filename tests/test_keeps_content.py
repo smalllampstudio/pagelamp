@@ -402,9 +402,12 @@ def test_what_an_author_recommends(title):
     assert read(f"<section><h2>{title}</h2><ul>{links}</ul></section>").count("](https://books.test/") == 9
 
 
-def test_answers_in_a_vue_page():
-    text = read("<accordion><template #button><label>Can I cancel my order?</label></template><template #content>No, not once it is placed.</template></accordion>"
-                "<list><template #item='{ x }'>{{ x.name }}</template></list>")
+async def test_answers_in_a_vue_page():
+    page = ("<body><h1>Orders</h1><p>What people ask us most about their orders.</p>"
+            "<accordion><template #button><label>Can I cancel my order?</label></template><template #content>No, not once it is placed.</template></accordion>"
+            "<list><template #item='{ x }'>{{ x.name }}</template></list></body>")
+    async with Reader() as reader:  # the whole way: the parser on Windows drops names that begin with "#"
+        text = (await reader.read_bytes(page.encode(), "/orders.html")).markdown
     assert "Can I cancel my order?" in text and "No, not once it is placed." in text and "x.name" not in text
 
 
