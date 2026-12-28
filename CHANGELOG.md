@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.3.0 (not released yet)
+## 0.3.0
 
-- **PDFs come out with their headings, paragraphs, lists and tables.** Until now a PDF was plain text, line by line. The layout is found by [LiteParse](https://github.com/run-llama/liteparse), which brings its own PDFium and needs nothing else. On the 200 PDFs of opendataloader-bench the score went from 0.575 to 0.866: tables from 0 to 0.780, headings from 0 to 0.773, reading order from 0.868 to 0.911. 200 pages take about two seconds. The install grows by about 37 MB.
+- **PDFs come out with their headings, paragraphs, lists and tables.** Until now a PDF was plain text, line by line. The layout is found by [LiteParse](https://github.com/run-llama/liteparse), which brings its own PDFium and needs nothing else. On the 200 PDFs of opendataloader-bench the score went from 0.575 to 0.866: tables from 0 to 0.780, headings from 0 to 0.773, reading order from 0.868 to 0.911. We looked at these files while working. On 280 PDFs of olmOCR-bench that were kept apart and scored once, 27.7% of the checks passed with 0.2.0, 43.3% now, and 46.8% with the files for scans. Dense small print (magazines, encyclopedias) came out worse there without those files, 28.2% against 41.2%; magazines were improved after that, encyclopedias were not. 200 pages take about two seconds. The install grows by about 37 MB.
 - `--outline` and `--section` work on PDFs.
 - Dense columns, as in a magazine, are read one after the other and not cut into the rows of a table. Old scans that carry text from an earlier recognition keep that text, with its mistakes and often with headings that are none.
 - Every line of a PDF page is kept, its header and page number too. In a file of many forms or invoices, a line that looks like a header is often the answer or the total.
