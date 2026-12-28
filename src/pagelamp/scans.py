@@ -126,7 +126,7 @@ def read_scan(items) -> str:
     pieces = [_Piece(i.x, i.y, i.x + i.width, i.y + i.height, i.text.strip()) for i in items if i.text.strip()]
     if not pieces:
         return ""
-    size = _middle(p.low - p.top for p in pieces)
+    size = max(1, _middle(p.low - p.top for p in pieces))
     out = []
     for block in _blocks(_straight(pieces, size), size):
         lines = _lines(block, size)
