@@ -30,7 +30,7 @@ uv tool install pagelamp      # or: pipx install pagelamp
 pagelamp setup                # is there a browser for pages that need JavaScript?
 ```
 
-The package and everything it needs take less than 100 MB. For pages drawn by JavaScript, PageLamp uses the Chrome, Edge, Brave or Chromium you already have, in a window you do not see and with an empty profile of its own, so it has none of your logins, cookies or extensions. If there is none, `pagelamp setup` downloads a small headless Chrome once. `pagelamp setup --download` does that even when you have one, and `PAGELAMP_BROWSER=/path/to/browser` picks another. Pages that do not need JavaScript are read without any browser.
+The package and everything it needs take less than 150 MB. For pages drawn by JavaScript, PageLamp uses the Chrome, Edge, Brave or Chromium you already have, in a window you do not see and with an empty profile of its own, so it has none of your logins, cookies or extensions. If there is none, `pagelamp setup` downloads a small headless Chrome once. `pagelamp setup --download` does that even when you have one, and `PAGELAMP_BROWSER=/path/to/browser` picks another. Pages that do not need JavaScript are read without any browser.
 
 Add it to Claude Code as an MCP server:
 
