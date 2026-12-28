@@ -55,12 +55,12 @@ async def test_cli_modes(tmp_path):
     f = tmp_path / "test.html"
     f.write_bytes(source(BODY))
     cmd = [sys.executable, "-m", "pagelamp", str(f)]
-    default = subprocess.run(cmd, text=True, check=True, capture_output=True).stdout
+    default = subprocess.run(cmd, encoding="utf-8", check=True, capture_output=True).stdout
     assert MARK in default and "copied" in default
-    dropped = subprocess.run(cmd + ["--drop-hidden"], text=True, check=True, capture_output=True).stdout
+    dropped = subprocess.run(cmd + ["--drop-hidden"], encoding="utf-8", check=True, capture_output=True).stdout
     assert "Second line" in dropped and "Kept" in dropped
     f.write_bytes(source("<p>" + "News. " * 50 + "</p>" + BODY))
-    small = subprocess.run(cmd + ["--drop-hidden"], text=True, check=True, capture_output=True).stdout
+    small = subprocess.run(cmd + ["--drop-hidden"], encoding="utf-8", check=True, capture_output=True).stdout
     assert "Second line" not in small and "left out" in small
 
 

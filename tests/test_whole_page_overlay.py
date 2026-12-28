@@ -1,4 +1,4 @@
-"""Pages laid out inside a positioned container lose their text to overlay cleanup."""
+"""Pages laid out inside a positioned container are pages, not overlays."""
 import asyncio
 
 import pytest
@@ -7,7 +7,6 @@ from aiohttp.test_utils import TestServer
 
 from pagelamp.core import Reader, Settings
 from pagelamp.hidden import copy_label
-from pagelamp.rescue import lost_main, missing_blocks
 
 PARAS = "".join(f"<p>Paragraph {i} explains how the weekly schedule is set and who approves each change.</p>"
                 for i in range(30))
@@ -18,7 +17,6 @@ APP = ('<html><head><title>App</title></head><body><div style="position:fixed;in
        f'</article></main></div>{MODAL}</body></html>')
 MENU = "".join(f'<li><a href="/m{i}">Menu entry number {i} of the site</a></li>' for i in range(60))
 VENDORS = "".join(f"<p>Vendor {i} stores a cookie for thirteen months and shares data.</p>" for i in range(60))
-PRICE = APP.replace("<body>", "<body><p>PriceMarker 49 dollars</p>")
 PLAIN = ('<html><head><title>Short</title></head><body>'
          f'<header style="position:sticky;top:0"><ul style="display:none">{MENU}</ul></header>'
          f'<main><h1>Short</h1><p>ShortMarker text.</p></main>{MODAL}'
@@ -35,7 +33,6 @@ async def pages():
     app = web.Application()
     app.router.add_get("/app", page(APP))
     app.router.add_get("/short", page(PLAIN))
-    app.router.add_get("/price", page(PRICE))
     app.router.add_get("/gone", page(APP, status=404))
     server = TestServer(app)
     await server.start_server()
@@ -63,45 +60,40 @@ async def test_article_in_fixed_container_is_read(pages):
 async def test_short_page_stays_as_it_was(pages):
     async with Reader(Settings(allow_private_hosts=True, per_host_delay=0)) as r:
         page = await r.read(pages + "/short", mode="browser")
-        price = await r.read(pages + "/price", mode="browser")
         gone = await r.read(pages + "/gone", mode="browser")
     assert "ShortMarker" in page.markdown
     assert not any(word in page.markdown for word in ("PopupMarker", "Menu entry", "Vendor"))
-    body = price.markdown.partition(copy_label(price.hidden))[0]
-    assert "PriceMarker 49 dollars" in body and body.count("Paragraph ") == 30
-    assert gone.status == 404 and "Paragraph " not in gone.markdown
+    assert gone.status == 404 and not gone.ok
 
 
-def test_error_text_that_was_not_on_the_page_is_left_out():
-    before = "<html><body><p>Price 49</p><main>Text</main><script>'Something went wrong'</script></body></html>"
-    assert missing_blocks("# Something went wrong\n\n[Price](/x) 49", "Text", before, []) == "[Price](/x) 49"
+PANE = "position:fixed;top:60px;left:0;right:0;bottom:0;overflow:auto"
+WANT_MAIL = ("<h1>Join our newsletter</h1><p>PopupMarker Ten percent off your first order when you sign up today.</p>"
+             "<input placeholder='Your email'><button>Sign up</button>")
+WALL = ("<h2>We value your privacy</h2>" + "<p>PopupMarker We and our partners store cookies on your device to process personal data.</p>" * 40
+        + "<button>Accept all</button>")
+LAYOUTS = {
+    "title above a pane": (f"<header><h1>Lamp App</h1></header><div class='pane' style='{PANE}'>{PARAS}</div>", 30),
+    "menu beside a pane": ("<div style='position:fixed;left:0;width:300px;top:0;bottom:0'><a href='/a'>Menu a</a></div>"
+                           f"<div style='position:fixed;left:300px;right:0;top:0;bottom:0;overflow:auto'><h2>Doc</h2>{PARAS}</div>", 30),
+    "columns": ("".join(f"<div style='position:fixed;left:{i * 33}%;width:33%;top:0;bottom:0;overflow:auto'><h2>Column {i}</h2>{PARAS}</div>"
+                        for i in range(3)), 90),
+    "recipes with cookies": (f"<header><h1>Bakery</h1></header><div style='{PANE}'><p>Cookies, more cookies.</p>{PARAS}<button>Print</button></div>", 30),
+    "a job opened over the list": ("<div>" + "".join(f"<p><a href='/j{i}'>Job number {i} in the factory of the town</a></p>" for i in range(12))
+                                   + f"</div><div role='dialog' aria-modal='true' class='modal' style='{PANE}'><h1>Lamp maker</h1>{PARAS}</div>", 30),
+    "asks for an address": (f"<h1>Story</h1><article>{PARAS}</article><div style='position:fixed;top:20%'>{WANT_MAIL}</div>", 30),
+    "asks on a short page": (f"<h1>Story</h1><div>{PARAS[:200]}</div><div role='dialog' style='position:fixed;top:20%'>{WANT_MAIL}</div>", 3),
+    "wall without a name": (f"<h2>Story</h2><div>{PARAS}</div><div class='x1' style='position:fixed;inset:0'>{WALL}</div>", 30),
+}
 
 
-def test_numbered_steps_and_tables_beside_the_article_are_kept_whole():
-    before = "<html><body><p>Unplug it</p><table><tr><td>Size</td><td>12</td></tr></table></body></html>"
-    short = "1. Unplug it\n\n| Size | 12 |\n| --- | --- |"
-    assert missing_blocks(short, "Room 12 has a Size chart", before, []) == short
-    assert missing_blocks(short, "Text", before, ["Unplug it"]).startswith("| Size")
-    assert missing_blocks("Unplug it\nSize 12", "Text", before, ["Unplug it"]) == "Size 12"
+@pytest.mark.parametrize("name", LAYOUTS)
+def test_a_box_goes_only_when_the_page_is_under_it(name):
+    from lxml import html
 
+    from pagelamp.overlays import drop_overlays
 
-def test_page_that_kept_its_title_is_not_reread():
-    words = "The terms describe each part of the service in detail. " * 20
-    popup = f"<dialog open><article><h1>Terms</h1><p>{words}</p></article></dialog>"
-    page = "<html><body>%s<div><h1>Opening hours</h1><p>Nine to five.</p></div></body></html>"
-    assert lost_main(page % popup, page % "") is None
-    crashed = "<html><body><h1>Something went wrong</h1></body></html>"
-    assert lost_main(page % popup, crashed) is None  # a dialog is never the page
-    assert "Terms" in lost_main(page % popup.replace("dialog", "section"), crashed)
-
-
-def test_page_that_only_lost_its_title_is_not_reread():
-    words = "<p>The office opens at nine and closes at five on weekdays.</p>" * 20
-    page = "<html><body><main>%s" + words + "</main></body></html>"
-    assert lost_main(page % "<h1>Opening hours</h1><div>Join our list</div>", page % "") is None
-
-
-def test_code_with_a_blank_line_beside_the_article_stays_fenced():
-    before = "<html><body><pre>pip install thing\n\nrun it</pre></body></html>"
-    short = "```\npip install thing\n\nrun it\n```"
-    assert missing_blocks(short, "pip install thing", before, []) == short
+    doc = html.document_fromstring(f"<html><body>{LAYOUTS[name][0]}</body></html>")
+    for el in doc.xpath("//*[@style]"):  # as hidden.VISIBILITY_JS notes it
+        el.set("data-pagelamp-v", el.get("style"))
+    left = html.fromstring(drop_overlays(html.tostring(doc, encoding="unicode"))).text_content()
+    assert left.count("Paragraph ") == LAYOUTS[name][1] and "PopupMarker" not in left

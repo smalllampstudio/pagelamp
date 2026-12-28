@@ -44,6 +44,7 @@ async def test_reader_uses_the_wide_reading_only_where_the_extract_was_chosen(si
         return {"wide": wide, "strict": strict}[calls[-1]]
 
     monkeypatch.setattr(trafilatura, "extract", fake)
+    monkeypatch.setattr("pagelamp.core.looks_like_article", lambda html: True)
     async with Reader(Settings(allow_private_hosts=True)) as r:
         page = await r.read(f"{site}/article", mode="http")
         assert "Reply from Fay." in page.markdown and calls == ["strict", "wide"]

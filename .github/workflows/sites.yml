@@ -1,6 +1,6 @@
 name: Real sites
 # Reads a list of real pages every day and fails when one no longer comes out whole,
-# so a change in PageLamp, Crawl4AI or a site shows up before users report it.
+# so a change in PageLamp, Chrome or a site shows up before users report it.
 on:
   schedule:
     - cron: "17 6 * * *"
@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: uv venv && uv pip install -e .
-      - run: uv run python -m playwright install --with-deps chromium-headless-shell
+      - run: uv run pagelamp setup
       - id: check
         run: |
           set -o pipefail
@@ -29,7 +29,7 @@ jobs:
       - if: always()
         run: sed -n '/^| |/,$p' result.txt >> "$GITHUB_STEP_SUMMARY" || true
       # One open issue at a time: a new failure adds a comment instead of a new issue.
-      # Also when setup failed (a new Crawl4AI that no longer installs is worth knowing about).
+      # Also when setup failed (a dependency that no longer installs is worth knowing about).
       - if: failure()
         env:
           GH_TOKEN: ${{ github.token }}

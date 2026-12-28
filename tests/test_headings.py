@@ -1,9 +1,8 @@
 """Section headings that the article extractor drops are put back in their places."""
 
 import re
-import types
 
-from pagelamp.core import Reader
+from pagelamp.core import Reader, Want
 from pagelamp.headings import restore_headings
 
 ONE = "The first section explains how the lamp is filled with oil and lit in the evening. " * 3
@@ -17,10 +16,7 @@ def page(inner: str, head: str = "") -> str:
 
 
 def read(html: str) -> str:
-    md = types.SimpleNamespace(raw_markdown="", fit_markdown="")
-    res = types.SimpleNamespace(markdown=md, url="https://example.com/a", html=html, status_code=200,
-                                metadata={"title": "Lamps"}, success=True, error_message=None)
-    return Reader._to_page(res, "http", False).markdown
+    return Reader._to_page(html, "https://example.com/a", "http", Want(), status=200).markdown
 
 
 def headings(md: str) -> list[str]:

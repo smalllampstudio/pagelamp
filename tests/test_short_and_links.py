@@ -4,6 +4,7 @@ import threading
 
 import pytest
 
+from pagelamp.browser import NoBrowser
 from pagelamp.core import Reader, Settings, drop_link_targets, extract_main
 from pagelamp.mcp_server import build_server
 
@@ -19,6 +20,10 @@ PAGES = {
                  "<div class=ad></div><p>Welcome to the front page of our site.</p><script src=/app.js></script></body></html>",
     "/noscript": "<html><body><p>Please enable JavaScript to run this app and see the content.</p>"
                  "<script src=/app.js></script></body></html>",
+    # A shop: a long menu, a footer, and goods that a script puts in.
+    "/menu-only": "<html><head><title>Shirts</title></head><body><div class='top'><ul>"
+                  + "".join(f"<li class='site-nav__item'><a href='/c/{i}'>Shirts of kind {i}</a></li>" for i in range(80))
+                  + f"</ul></div><h1>Shirts and polos</h1><div class='goods'></div><footer><p>{SENTENCE}</p></footer><script src=/app.js></script></body></html>",
     "/links": "<html><head><title>Links</title></head><body><article><h1>Guide</h1>"
               + "".join(f"<p>Paragraph {i} explains the setup in full and points to "
                         f"<a href='/page_({i})'>the page about step {i}</a> for the details.</p>" for i in range(12))
@@ -47,12 +52,13 @@ def pages():
 
 @pytest.fixture
 def no_browser(monkeypatch):
+    monkeypatch.delenv("PAGELAMP_BROWSER", raising=False)
     """As on a machine where `pagelamp setup` was never run."""
     tried = []
 
     async def missing(self):
         tried.append(1)
-        raise RuntimeError("BrowserType.launch: Executable doesn't exist at /x")
+        raise NoBrowser("no browser found")
 
     monkeypatch.setattr(Reader, "_get_browser", missing)
     return tried
@@ -77,6 +83,20 @@ async def test_short_page_with_scripts_is_kept_when_the_browser_is_missing(pages
     assert no_browser, "a short page with scripts should still try the browser"
     assert page.ok and "front page of our site" in page.markdown
     assert "pagelamp setup" in page.note
+
+
+async def test_a_long_menu_does_not_hide_that_the_content_is_missing(pages, no_browser):
+    async with Reader(_settings()) as r:
+        page = await r.read(pages + "/menu-only")
+    assert no_browser, "the goods come from a script"
+    assert page.ok and "Shirts of kind 7" in page.markdown and "pagelamp setup" in page.note
+
+
+async def test_control_characters_do_not_break_a_page():
+    html = "<html><body><h1>A\x00b</h1><p>One\x01 two\fthree &#0;four &#x1f;five &#12;six &#31;seven &#38; eight.</p></body></html>"
+    async with Reader(_settings()) as r:
+        page = await r.read_bytes(html.encode(), "page.html")
+    assert page.markdown.split() == "# Ab One two three four five six seven & eight.".split()
 
 
 @pytest.mark.parametrize("path", ["/shell", "/noscript"])

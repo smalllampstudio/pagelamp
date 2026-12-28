@@ -3,6 +3,7 @@ and send. Nothing is sent from here: the issue opens in the browser, filled in, 
 to GitHub only when the user presses Submit. The page's text is never included."""
 from __future__ import annotations
 
+import os
 import platform
 import shlex
 import sys
@@ -59,12 +60,12 @@ def hint(url: str, error: str) -> str:
 
 def _versions() -> str:
     try:
-        from importlib.metadata import version
-        crawl = version("crawl4ai")
+        from .browser import find_browser
+        browser = os.path.basename(find_browser() or "none")
     except Exception:
-        crawl = "?"
+        browser = "?"
     return (f"PageLamp {__version__}, Python {platform.python_version()}, "
-            f"{platform.system()} {platform.release()}, Crawl4AI {crawl}")
+            f"{platform.system()} {platform.release()}, browser {browser}")
 
 
 def issue_url(url: str, *, mode: str = "auto", ok: bool | None = None, used_mode: str = "",

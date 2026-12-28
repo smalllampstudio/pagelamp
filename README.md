@@ -8,31 +8,29 @@ Read web pages, PDFs and Office files as clean Markdown on your own machine, fro
 
 ````console
 $ pagelamp https://docs.python.org/3/tutorial/controlflow.html --max-chars 450
-<!-- https://docs.python.org/3/tutorial/controlflow.html · http · 39847 chars -->
+<!-- https://docs.python.org/3/tutorial/controlflow.html · http · 41133 chars -->
 # 4. More Control Flow Tools
 
-As well as the [`while`](https://docs.python.org/3/reference/compound_stmts.html#while) statement just introduced, Python uses a few more
-that we will encounter in this chapter.
+As well as the [`while`](https://docs.python.org/3/reference/compound_stmts.html#while) statement just introduced, Python uses a few more that we will encounter in this chapter.
 
 ## 4.1. `if` Statements
 
-Perhaps the most well-known statement type is the [`if`](https://docs.python.org/3/reference/compound_stmts.html#if) statement.  For
-example:
+Perhaps the most well-known statement type is the [`if`](https://docs.python.org/3/reference/compound_stmts.html#if) statement. For example:
 
-```
+```python3
 >>> x = int(input("Please enter an integer: "))
 
-[... cut at 450 characters; 39419 more. Continue with start=428, or --start 428 on the command line]
+[... cut at 450 characters; 40699 more. Continue with start=434, or --start 434 on the command line]
 ````
 
 ## Install
 
 ```bash
 uv tool install pagelamp      # or: pipx install pagelamp
-pagelamp setup                # downloads headless Chromium once (about 100 MB)
+pagelamp setup                # is there a browser for pages that need JavaScript?
 ```
 
-Without `pagelamp setup`, plain pages still work. Pages that need JavaScript will say so, with a note telling you to run it.
+The package and everything it needs take less than 100 MB. For pages drawn by JavaScript, PageLamp uses the Chrome, Edge, Brave or Chromium you already have, in a window you do not see and with an empty profile of its own, so it has none of your logins, cookies or extensions. If there is none, `pagelamp setup` downloads a small headless Chrome once. `pagelamp setup --download` does that even when you have one, and `PAGELAMP_BROWSER=/path/to/browser` picks another. Pages that do not need JavaScript are read without any browser.
 
 Add it to Claude Code as an MCP server:
 
@@ -64,10 +62,11 @@ Prices and limits checked 2026-12-20 on each service's pricing page. Firecrawl r
 
 | Kind | How |
 |---|---|
-| Articles, blogs, news | The article only, without menus or sidebars (F1 0.958 on the Zyte benchmark, see below) |
-| Docs sites | The site's own Markdown when it offers it; section headings stay, and code blocks keep their line breaks and language |
-| Pages built with JavaScript | Headless Chromium, only when the plain request comes back nearly empty and the page looks like it needs JavaScript |
-| PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, slide notes |
+| Articles, blogs, news | The article only, without menus or sidebars (F1 0.959 on the Zyte benchmark, see below) |
+| Docs sites | The site's own Markdown when it offers it; otherwise the whole document with its headings, notes, tables, tabs and code, without the side menu |
+| Forums, shops, price lists, front pages | Every reply, product, plan or story on the page, without menus and boxes for other things |
+| Pages built with JavaScript | A headless browser, only when the plain request comes back nearly empty and the page looks like it needs JavaScript |
+| PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), EPUB | Text, headings, tables, Word equations (as LaTeX), slide notes |
 | JSON, CSV/TSV, RSS/Atom feeds, XML, Markdown, plain text | Pretty JSON, Markdown tables, a list of feed items |
 | GitHub file links | The raw file instead of the GitHub page around it |
 | Local files | `pagelamp notes.docx` (command line only, up to 25 MB) |
@@ -85,6 +84,8 @@ pagelamp URL --show-hidden                        # inspect samples of matching 
 pagelamp URL --drop-hidden                        # omit small, unstructured hidden HTML matches
 pagelamp URL --keep-hidden                        # bypass hidden checks and character cleanup
 pagelamp URL --full-page                          # keep menus, footers and sidebars
+pagelamp URL --why                                # list what was left out, and why, on stderr
+pagelamp URL --keep footer                        # put back the parts that --why lists with this word
 pagelamp URL --mode browser                       # always render JavaScript
 pagelamp URL --mode browser --wait-for ".prices"  # wait for this element before reading
 pagelamp URL --mode http                          # never open a browser
@@ -108,7 +109,20 @@ When a site can send Markdown itself (many docs sites can, when asked with `Acce
 
 `pagelamp site` reads the section's `sitemap.xml` first, then follows links that stay under the same folder, up to `--max-pages` (default 50), and writes `llms.txt` (a linked index) and `llms-full.txt` (every page's text) to the current folder or `--out`.
 
-`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`, `pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links` (links to other pages on the same site), `description`, `author`, `published`, `site_name`, `language`, `start`, `total_chars`, `next_start` and `hidden`. The dates and names come only from what the page states in its markup.
+**When something is missing**, `--why` shows it. Each line names a part that is not in the text, the reason, its size and how it starts:
+
+```console
+$ pagelamp lamp.html --why
+pagelamp: lamp.html: 3 part(s) of the page are not in the text:
+       76 characters, titled 'You may also like' <section>: You may also like Floor lamp in oak $89.00 Wall lamp i
+       33 characters, footer <footer>: Small print, address and opening hours
+       13 characters, menu <nav>: Home Lamps Help
+pagelamp: --keep WORD keeps the parts with that word in their line, e.g. --keep footer
+```
+
+Then `--keep footer`, or another word from a line, puts that part back. It can be repeated.
+
+`--json` gives `url`, `ok`, `title`, `mode` (`http`, `browser`, `markdown`, `html` (local files), `pdf`, `docx`, `pptx`, `xlsx`, `epub`, `json`, `csv`, `tsv`, `feed`, `xml`, `text`, `file`, `robots`, `blocked` or `invalid`), `status`, `chars`, `truncated`, `markdown`, `error`, `links` (links to other pages on the same site), `description`, `author`, `published`, `updated`, `site_name`, `language`, `start`, `total_chars`, `next_start`, `hidden` and, with `--why`, `left_out`. The dates and names come only from what the page states in its markup.
 
 The exit code is 1 only when every page failed.
 
@@ -136,7 +150,7 @@ For example, a page with id `3f9a1c2e824ab751` uses this label.
 
 > [PageLamp hidden-text copies · id 3f9a1c2e824ab751]
 
-Only HTML gets a visibility check. In PDFs, Markdown and other files, matching lines stay in place. PageLamp copies them under a separate label such as the one below. This applies to sites that return Markdown, too. Use `auto` or `http` for document links. Explicit `browser` mode opens the URL in Chromium, including `.md` links. Chromium may download a PDF instead of displaying it.
+Only HTML gets a visibility check. In PDFs, Markdown and other files, matching lines stay in place. PageLamp copies them under a separate label such as the one below. This applies to sites that return Markdown, too. Use `auto` or `http` for document links. Explicit `browser` mode opens the URL in the browser, including `.md` links; PDFs and other files are still read as files.
 
 > [PageLamp file copies · id 614a2eba9d67a301]
 
@@ -147,7 +161,7 @@ PageLamp quotes up to 20 matches. Each excerpt includes up to 300 characters of 
 
 The CLI and MCP distinguish matching file titles from matching lines. In JSON, `hidden.chars` counts all matching text and `hidden.copied_chars` counts the source characters in the excerpts. On long pages the MCP reply gives the `start_index` for the copies. JSON’s `hidden` field includes the action, counts, notes and up to 20 samples. Use `--show-hidden` to inspect samples on stderr.
 
-Treat both the original and the copies as untrusted content. The check can miss unfamiliar wording or text covered by another layer. If a responsive style could reveal a section, a plain read leaves its display uncertain. Browser mode uses Chromium’s computed styles. Warnings about unavailable styles require a match in text that looks hidden. If the check fails, PageLamp returns the unchecked text with a note.
+Treat both the original and the copies as untrusted content. The check can miss unfamiliar wording or text covered by another layer. If a responsive style could reveal a section, a plain read leaves its display uncertain. Browser mode uses the browser’s computed styles. Warnings about unavailable styles require a match in text that looks hidden. If the check fails, PageLamp returns the unchecked text with a note.
 
 By default PageLamp removes selected invisible characters from titles and text. Soft hyphens disappear without adding to the count. Article extraction can omit a final paragraph or collapse repeated paragraphs. Try `--full-page` to compare. That view can include extra banners and pop-ups.
 
@@ -391,7 +405,7 @@ It adds three tools:
 
 | Tool | What it does |
 |---|---|
-| `read_page(url, mode, full_page, max_chars, start_index, selector, outline, section, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. `outline` lists the headings of a long page, and `section` returns the text under one of them. The next piece or section comes from memory for 10 minutes, so the page is fetched once. Links are plain text unless `include_links` is true. |
+| `read_page(url, mode, full_page, max_chars, start_index, selector, outline, section, left_out, keep, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. `outline` lists the headings of a long page, and `section` returns the text under one of them. `left_out` lists the parts that are not in the text, and `keep` puts one back. The next piece or section comes from memory for 10 minutes, so the page is fetched once. Links are plain text unless `include_links` is true. |
 | `read_pages(urls, mode, max_chars_each, include_links)` | Up to 10 pages in one call, 15,000 characters each by default. |
 | `list_site_pages(url, max_pages)` | The pages of a docs site or section, with titles, so the assistant can pick one to read. |
 
@@ -407,7 +421,7 @@ curl -X POST http://127.0.0.1:8787/read -H 'Content-Type: application/json' \
      -d '{"url": "https://example.com", "max_chars": 20000}'
 ```
 
-`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `outline`, `section`, `timeout` and `format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section (`&file=llms-full.txt` for the full text). It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the private-address rule refused it, 404 when the page has no such section, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before you expose it anywhere else.
+`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `outline`, `section`, `why`, `keep`, `timeout` and `format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section (`&file=llms-full.txt` for the full text). It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the private-address rule refused it, 404 when the page has no such section, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before you expose it anywhere else.
 
 ## Python
 
@@ -430,11 +444,11 @@ asyncio.run(main())
 
 We built it for our own research after running out of hosted scraping credits. It runs on the same Mac that renders video and runs app tests, so it is written to stay out of the way.
 
-- Every page is first fetched with a plain HTTP request. Headless Chromium starts only when that comes back empty or nearly empty because the page is drawn by JavaScript. At most two browser pages run at once, and the browser closes after five idle minutes.
+- Every page is first fetched with a plain HTTP request. A headless browser starts only when that comes back empty or nearly empty because the page is drawn by JavaScript. At most two browser pages run at once, and the browser closes after five idle minutes.
 - The command lowers its own CPU priority where the system allows it (`os.nice(10)`).
 - It reads robots.txt and skips pages the site asks bots not to read. It waits a second between requests to the same site and names itself in the User-Agent.
 - If a site shows a CAPTCHA or a "checking your browser" page, or refuses the request (403, 429), PageLamp stops and tells you. It does not try to get past those checks.
-- It refuses localhost, private network and cloud metadata addresses unless you pass `--allow-private`. Plain requests are checked when they connect, redirects included. Browser mode checks each request before Chromium looks up the name, so it cannot stop DNS rebinding; run hosted copies in a container without access to private networks.
+- It refuses localhost, private network and cloud metadata addresses unless you pass `--allow-private`. Plain requests are checked when they connect, redirects included. In browser mode everything the page asks for goes through PageLamp, which looks up the name, checks the address and connects to that same address. For a hosted copy, still use a container without access to private networks.
 - If you use a proxy app in fake-IP mode (Clash, Surge, sing-box), every name resolves to 198.18.x.x and PageLamp refuses it until you pass `--allow-fake-ip` (or set `PAGELAMP_ALLOW_FAKE_IP=1`). With that on, the proxy decides where a name goes, so a name that points at a private address is no longer caught.
 - PDFs are read as text.
 - You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a small HTTP API on localhost.
@@ -449,7 +463,7 @@ On the [Zyte article-extraction benchmark](https://github.com/scrapinghub/articl
 
 | Tool | F1 |
 |---|---|
-| **PageLamp** | **0.958** |
+| **PageLamp** | **0.959** |
 | trafilatura 2.0 | 0.958 |
 | Readability.js (Firefox reader view) | 0.947 |
 | Crawl4AI's pruning filter | 0.795 |
@@ -465,7 +479,7 @@ Details and the script to reproduce it: [benchmarks/RESULTS.md](benchmarks/RESUL
 | MCP server | built in | no | via its own server | separate package | varies |
 | robots.txt and rate limits | on by default | n/a | off by default | n/a | varies |
 
-PageLamp is built on [trafilatura](https://github.com/adbar/trafilatura) (finding the article) and [Crawl4AI](https://github.com/unclecode/crawl4ai) (browser and HTML-to-Markdown). If you need large crawls, structured extraction or LLM-based filtering, use Crawl4AI directly.
+PageLamp uses [trafilatura](https://github.com/adbar/trafilatura) to find the text of news and blog articles. Other pages, such as manuals, forums and shops, are read by PageLamp's own reader, and it drives the browser itself. If you need large crawls, structured extraction or LLM-based filtering, [Crawl4AI](https://github.com/unclecode/crawl4ai) is made for that.
 
 ## Questions
 
@@ -482,7 +496,7 @@ Yes, from a link or from your disk: `pagelamp paper.pdf slides.pptx`. EPUB, CSV,
 `pagelamp site https://docs.example.com/` writes `llms.txt` and `llms-full.txt`.
 
 **Does it keep headings and code blocks from documentation pages?**
-Headings, yes, and most code blocks. Each one gets its own fence, with its line breaks, indentation and the language the page names. We checked 429 saved documentation pages with 7,506 code blocks: 343 blocks were still missing, against 1,152 with the version before. Lists made only of links can still be left out, and pictures are not mentioned in the text.
+Yes. On 148 saved documentation pages with 8,440 code blocks, about 22 blocks did not come out word for word. We used these pages while testing, so expect a little less elsewhere. If a part is missing, `--why` says what was left out, and `--keep` puts it back.
 
 **Can it read just one part of a long page?**
 Yes. `pagelamp URL --outline` lists the headings of a page with the length of each section, and `pagelamp URL --section "Installation"` prints only that part, word for word as in a full read. Assistants get the same through `read_page`. On 65 long pages we tested, the outline plus one section came to about 9% of the page (median). It needs headings: PDFs, plain text and data files have no outline, and 18 of 84 long pages had too few headings for a useful one.
@@ -494,7 +508,7 @@ No. It stops and tells you. See [What it will not do](#what-it-will-not-do).
 When hidden HTML on a page reads like an instruction to an AI, PageLamp adds a copy of it to the end of the Markdown under its own label. The page text itself stays as it was. Use `--drop-hidden` to leave small matches out, or `--keep-hidden` to turn the check off. It works by matching wording, so it can miss unusual phrasing and flag ordinary text. Treat any web page as untrusted input. Details are [above](#hidden-text).
 
 **Does it work on Windows?**
-It is tested on macOS and Linux. Windows is not tested yet; reports are welcome.
+Yes. Every release is tested on Windows, macOS and Linux.
 
 ## Development
 
@@ -518,5 +532,3 @@ PageLamp is made by **[Small Lamp Studio](https://smalllampstudio.com/)** ([GitH
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
-This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.0
+
+This version is much smaller, starts faster, and has a reader of its own for pages that are not news articles. Until now every page went through an article reader made for news, and repairs were added afterwards. The new reader goes through the page once, leaves out whole parts (menus, footers, pop-ups, boxes with other products) for a reason it writes down, and turns the rest into Markdown in the order of the page. Articles and news keep the reader they had.
+
+- **The install went from about 640 MB to 76 MB on a Mac** (788 to 90 MB on Linux). Crawl4AI, Playwright and the packages they bring are gone. PageLamp fetches pages and drives the browser itself. Each release now fails its checks when the packages pass 300 MB, or 500 MB with a downloaded browser.
+- **It uses the browser you have**: Chrome, Edge, Brave or Chromium, hidden and with an empty profile that is deleted afterwards. `pagelamp setup` downloads a headless Chrome only when there is none, `pagelamp setup --download` always does, and `PAGELAMP_BROWSER` names another program. If you upgrade, the browser that Playwright downloaded for 0.1 still works; you can also delete it.
+- A plain page on this machine takes 0.4 seconds instead of 1.4 from the command to the text, and a page in the browser 1.7 instead of 5.5. On 82 live sites read in the browser, the median went from 5.2 to 3.8 seconds.
+- Browser mode waits for pages that start late, and loads lists that go on when a reader scrolls down. When a page's scripts fail and leave it empty, the text the site had sent is read.
+- **Manuals, discussions, shops, price lists and front pages come through more completely.** On 505 saved pages with hand-made answers that were kept apart and scored once, after the rules were finished, the average score went from 0.856 to 0.884: forums from 0.69 to 0.77, collections 0.63 to 0.73, products 0.74 to 0.78, listings 0.72 to 0.76, services 0.81 to 0.84, documentation 0.95 to 0.96 and articles 0.95 to 0.96. 116 pages came out clearly better and 52 clearly worse. All scores are in [benchmarks/RESULTS.md](benchmarks/RESULTS.md).
+- **See what was left out.** `--why` lists the parts that are not in the text, each with its reason and size. `--keep footer` puts one back; it can be repeated. MCP `read_page` has `left_out` and `keep`, the HTTP API has `why` and `keep`, and the JSON field is `left_out`.
+- **Text behind a click is read when a reader would open it to go on reading**: tabs, answers in a list of questions, "Read more", tables of sizes in a pop-up. Closed pop-ups, messages such as "Thank you" and hidden copies of the text above stay out.
+- `--selector` works on local files, and keeps code, tables and headings of that part as in a full read.
+- **Word equations become LaTeX**, `$…$` in a sentence and `$$…$$` on their own line. Before, they were left out without a note. Lists in Word files keep the numbers the document shows.
+- A table inside another table's cell stays in that cell, one line for each of its rows. A one-row table that only places others side by side is taken apart. Merged cells keep their columns on web pages too.
+- **Author and date come from what the page states.** Before, a "last updated" line, the day a manual was built or a date in a code example could be given as the day of publication, and an author could be a login or an address. A page that names no author or date now has none.
+- New field `updated`: the day of the last change, in JSON, the HTTP API and the MCP header.
+- robots.txt rules with `*` and `$` are followed as RFC 9309 says: the longest matching rule counts.
+- Pages that list the posts of a month or a year keep the titles and links of all posts.
+- An ordinary page with a CAPTCHA in its comment form is no longer taken for a page that blocks readers.
+- Text in fixed columns and panes stays, and only boxes that ask for something (cookies, an address) are removed. Tables built from `role="row"` elements become tables.
+- `SSL_CERT_FILE` and `SSL_CERT_DIR` are used, so pages can be read inside company networks that check encrypted traffic with their own certificate.
+- Windows: output with characters outside the console's code page no longer ends in an error. Pages and files with Windows line ends read the same there as on a Mac or Linux; the parser on Windows treats those line ends differently, and lists of products could be lost.
+- Links in a saved page read from disk stay as they are in the file.
+- Ticks and crosses in comparison tables become ✓ and ✗, also when they are pictures or an icon font.
+
 ## 0.1.8
 
 - **`pagelamp site` follows links on sites that answer with Markdown.** Read the Docs now serves Markdown to tools that accept it, and 0.1.7 found no links in it, so a docs site such as pytest's or pip's stopped after one page. MCP `list_site_pages` had the same fault.
@@ -8,7 +33,7 @@
 - `/guide`, `/guide.md` and `/guide/index.html` count as one page in `pagelamp site`. When it stops at `--max-pages`, it now says how many more pages it had found, and a page that may need the browser is marked in the list.
 - Word: a title in the Title style is the document's first heading. Before, it came out as plain text and the first section heading was printed twice.
 - Word tables: merged cells keep their columns, several lines in one cell are separated by `<br>`, and a `|` inside a cell no longer starts a new column.
-- Not solved yet: Word equations are left out without a note, and a table inside another table's cell still breaks the outer table's rows.
+- Not solved yet: Word equations are left out without a note, and a table inside another table's cell still breaks the outer table's rows. Both are fixed in 0.2.0.
 
 ## 0.1.7
 

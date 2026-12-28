@@ -133,7 +133,13 @@ def _looks_like_text(body: bytes) -> bool:
 
 
 def decode(body: bytes, declared: str | None = None) -> str:
-    """Bytes to text: the declared charset, then a <meta charset>, then a guess."""
+    """Bytes to text, with every line end as \\n: browsers read pages that way, but the parser that lxml has on Windows
+    keeps the \\r."""
+    return re.sub(r"\r\n?", "\n", _decode(body, declared))
+
+
+def _decode(body: bytes, declared: str | None) -> str:
+    """The declared charset, then a <meta charset>, then a guess."""
     for enc in (declared, _meta_charset(body)):
         if enc:
             try:
@@ -191,7 +197,8 @@ def convert(kind: str, body: bytes, text_charset: str | None = None) -> tuple[st
 # ---- the converters ----
 
 def table(rows: list[list[str]]) -> str:
-    rows = [[_cell(c) for c in r] for r in rows if any(str(c or "").strip() for c in r)]
+    rows = [[re.sub(r"\s*[\r\n\v]+\s*", "<br>", _cell(c)).replace("|", "\\|") for c in r]
+            for r in rows if any(str(c or "").strip() for c in r)]
     if not rows:
         return ""
     width = max(len(r) for r in rows)
@@ -199,12 +206,6 @@ def table(rows: list[list[str]]) -> str:
     lines = ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * width]
     lines += ["| " + " | ".join(r) + " |" for r in rows[1:]]
     return "\n".join(lines)
-
-
-def _cell(value) -> str:
-    if value is None:
-        return ""
-    return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ").strip()
 
 
 def _json(text: str) -> str:
@@ -300,19 +301,26 @@ def _strip_tags(html: str) -> str:
 def _docx(body: bytes) -> tuple[str, str]:
     import mammoth
 
+    from .core import content_markdown
+    from .equations import mark_equations, put_equations
+    from .word_lists import mark_numbers, set_numbers
+
+    try:
+        body, equations = mark_equations(body)
+    except Exception:
+        equations = []  # the text without its equations is still right
+    try:
+        body = mark_numbers(body)
+    except Exception:
+        pass  # every list begins at 1
     # Pictures are not in the text, and one large one would be too much for the HTML parser.
     result = mammoth.convert_to_html(io.BytesIO(body), convert_image=lambda image: [],
                                      style_map="p[style-name='Title'] => h1:fresh")
-    from .core import html_to_markdown, square_tables
+    import lxml.html
 
-    html = result.value
-    if "<table" in html:
-        import lxml.html
-
-        root = lxml.html.fragment_fromstring(html, create_parent="div")
-        square_tables(root)
-        html = lxml.html.tostring(root, encoding="unicode")
-    md = html_to_markdown(html)
+    root = lxml.html.fragment_fromstring(result.value or "<p></p>", create_parent="div")
+    set_numbers(root)
+    md = put_equations(content_markdown(root), equations)
     m = re.search(r"^#\s+(.+)$", md, re.M)
     return md, m.group(1).strip() if m else ""
 
@@ -334,7 +342,7 @@ def _pptx(body: bytes) -> tuple[str, str]:
             if shape == slide.shapes.title or _is_footer(shape):
                 continue
             if getattr(shape, "has_table", False) and shape.has_table:
-                lines.append(table([[c.text for c in row.cells] for row in shape.table.rows]))
+                lines.append("\n" + table([[c.text for c in row.cells] for row in shape.table.rows]) + "\n")
             elif shape.has_text_frame:
                 open_levels: list[int] = []  # levels of the items this one sits under
                 for para in shape.text_frame.paragraphs:
@@ -348,7 +356,7 @@ def _pptx(body: bytes) -> tuple[str, str]:
             notes = slide.notes_slide.notes_text_frame.text.strip()
             if notes:
                 lines.append(f"\nNotes: {notes}")
-        parts.append("\n".join(lines))
+        parts.append(re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip())
     return "\n\n".join(parts), first_title
 
 
@@ -415,7 +423,7 @@ def _epub(body: bytes) -> tuple[str, str]:
 
     import lxml.etree as ET
 
-    from .core import html_to_markdown
+    from .core import content_markdown
 
     from urllib.parse import unquote
 
@@ -438,10 +446,10 @@ def _epub(body: bytes) -> tuple[str, str]:
                 continue
             href = unquote(href.split("#", 1)[0])
             try:
-                html = z.read(posixpath.normpath(posixpath.join(base, href))).decode("utf-8", "replace")
+                html = decode(z.read(posixpath.normpath(posixpath.join(base, href))))
             except KeyError:
                 continue
-            md = html_to_markdown(html)
+            md = content_markdown(html)
             if md.strip():
                 parts.append(md.strip())
                 total += len(md)

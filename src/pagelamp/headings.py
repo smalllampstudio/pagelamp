@@ -16,7 +16,6 @@ from typing import NamedTuple
 
 from .codeblocks import _XML
 from .hidden import looks_like_instruction, strip_invisible
-from .rescue import _hidden
 
 _NOT_SHOWN = re.compile(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)", re.I)
 _SHARE = re.compile(r"(?:share|sharethis(?:post|article|story|page)?|shareallsharing.*)$")  # above a row of icons
@@ -50,7 +49,7 @@ def _key(text: str) -> str:
 
 
 def _skipped(el) -> bool:
-    return (not isinstance(el.tag, str) or el.tag in _SKIP or _hidden(el)
+    return (not isinstance(el.tag, str) or el.tag in _SKIP
             or el.get("hidden") is not None or _NOT_SHOWN.search(el.get("style") or "") is not None
             or "mw-editsection" in (el.get("class") or ""))
 

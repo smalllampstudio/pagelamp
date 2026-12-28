@@ -110,13 +110,13 @@ async def test_mcp_tells_the_assistant(site):
 
 def test_cli_header_and_json(tmp_path):
     f = tmp_path / "page.html"
-    f.write_text(HIDDEN_PAGE.replace("</article>", PARA + "</article>"))
+    f.write_text(HIDDEN_PAGE.replace("</article>", PARA + "</article>"), encoding="utf-8")
     out = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--show-hidden", "--drop-hidden"],
-                         capture_output=True, text=True, timeout=120)
+                         capture_output=True, encoding="utf-8", timeout=120)
     assert "left out 1 hidden passage" in out.stdout and "matched instruction patterns" not in out.stdout
     assert "HiddenOne" not in out.stdout and "HiddenOne" in out.stderr
     js = subprocess.run([sys.executable, "-m", "pagelamp", str(f), "--json"],
-                        capture_output=True, text=True, timeout=120)
+                        capture_output=True, encoding="utf-8", timeout=120)
     data = json.loads(js.stdout)
     assert data["hidden"]["passages"] == 1 and all(m in data["markdown"] for m in INJECTED)
 
@@ -130,7 +130,10 @@ async def test_browser_leaves_out_what_people_cannot_see(site):
     # The browser removes the absolutely positioned sixth marker. The
     # pre-removal group is longer than the 300-character copy budget.
     body, _, quote = default.markdown.partition(copy_label(default.hidden))
-    assert default.ok and kept.ok and body.rstrip() == strip_invisible(kept.markdown)[0]
+    assert default.ok and kept.ok and "HiddenThree" in kept.markdown
+    # What the page hides is only in the labelled copy; everything else is in both.
+    shown = [line for line in strip_invisible(kept.markdown)[0].split("\n") if "HiddenOne" not in line and "HiddenTwo" not in line]
+    assert "HiddenOne" not in body and body.split() == "\n".join(shown).split()
     assert "HiddenOne" in quote and "more characters)" in quote
     assert default.hidden["copies"] == 1 and default.hidden["copied_chars"] == 300
     assert page.ok, page.error

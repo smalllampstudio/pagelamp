@@ -5,15 +5,21 @@ import argparse
 import asyncio
 import json
 import os
-import subprocess
 import sys
 
 from . import __version__
 from .core import MODES, Page, Reader, Settings, _normalise
 
 
-CREDIT = ("This product includes software developed by UncleCode (https://x.com/unclecode) "
-          "as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).")
+def _utf8_output() -> None:
+    """Markdown goes out as UTF-8 everywhere. On Windows, output sent to a file or a pipe
+    would otherwise use the system code page and fail on characters outside it."""
+    for stream in (sys.stdout, sys.stderr):
+        if os.name == "nt" or (getattr(stream, "encoding", "") or "").lower().replace("-", "") != "utf8":
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+            except (AttributeError, ValueError):
+                pass
 
 
 def _be_nice() -> None:
@@ -87,6 +93,23 @@ def _print_hidden(p: Page) -> None:
         print(f"pagelamp: {kind} ({s['how']}){flag}: {s['text']}", file=sys.stderr)
 
 
+def _print_left_out(p: Page) -> None:
+    parts = p.left_out or []
+    if not parts:
+        print(f"pagelamp: {p.url}: nothing was left out", file=sys.stderr)
+        return
+    print(f"pagelamp: {p.url}: {len(parts)} part(s) of the page are not in the text:", file=sys.stderr)
+    for part in parts[:30]:
+        where = f" {part['where']}" if part["where"] else ""
+        text = f": {part['text']}" if part["text"] else ""
+        print(f"  {part['chars']:>7} characters, {part['reason']}{where}{text}", file=sys.stderr)
+    if len(parts) > 30:
+        print(f"  and {len(parts) - 30} smaller ones (--json lists them all)", file=sys.stderr)
+    print("pagelamp: --keep WORD keeps the parts with that word in their line, e.g. --keep footer", file=sys.stderr)
+    if any(part["reason"] == "hidden" for part in parts):
+        print("pagelamp: --keep-hidden keeps the hidden ones", file=sys.stderr)
+
+
 async def _read(args) -> int:
     async with Reader(_settings(args)) as reader:
         files = {u for u in args.urls if _is_local_file(u)}
@@ -96,7 +119,8 @@ async def _read(args) -> int:
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
                                          wait_for=args.wait_for, section=args.section, outline=args.outline,
-                                         keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden) if web else []
+                                         keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
+                                         why=args.why, keep=args.keep) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
             try:
@@ -110,7 +134,9 @@ async def _read(args) -> int:
             by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
                                                    raw=args.full_page, max_chars=args.max_chars,
                                                    start=args.start, keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
-                                                   section=args.section, outline=args.outline)
+                                                   section=args.section, outline=args.outline,
+                                                   why=args.why, keep=args.keep, selector=args.selector)
+            by_url[path].url = path
         for path in missing:
             by_url[path] = Page(url=path, ok=False, mode="file", error="there is no such file")
         pages = [by_url[u] for u in args.urls]
@@ -131,7 +157,9 @@ async def _read(args) -> int:
             parts.append(json.dumps(p.to_dict(), ensure_ascii=False))
         elif p.ok:
             if p.note:
-                print(f"pagelamp: {p.url}: {p.note}", file=sys.stderr)
+                print(f"pagelamp: {p.url}: {p.note.replace('ask why=True for', 'add --why for')}", file=sys.stderr)
+            if args.why:
+                _print_left_out(p)
             if args.show_hidden:
                 _print_hidden(p)
             elif (p.hidden or {}).get("id") and (p.hidden or {}).get("action") != "removed":
@@ -153,7 +181,9 @@ async def _read(args) -> int:
                     if count else "this page has no headings to list; read it without --outline"), file=sys.stderr)
             if p.section:
                 length += " · section: " + p.section.replace("--", "- -")
-            head = f"<!-- {p.url} · {p.mode} · {length}{_hidden_note(p)} -->\n"
+            # A file is named without its folder: that would put the name of the user into the output.
+            source = os.path.basename(p.url) if p.url in files else p.url
+            head = f"<!-- {source} · {p.mode} · {length}{_hidden_note(p)} -->\n"
             first = p.markdown.lstrip().split("\n", 1)[0]
             show_title = p.title and not first.startswith("# ") and not p.section \
                 and not (p.mode == "docx" and f"\n# {p.title}\n" in p.markdown)  # its title is its first heading
@@ -268,7 +298,7 @@ async def _watch(args) -> int:
 
 
 async def _map(args) -> int:
-    from .site import canonical, in_scope, scope_of, sitemap_urls
+    from .site import canonical, folder_of, in_scope, scope_of, sitemap_urls
 
     async with Reader(_settings(args)) as reader:
         try:
@@ -280,6 +310,7 @@ async def _map(args) -> int:
         scope = scope_of(raw_start)
         found = {canonical(u): None for u in await sitemap_urls(reader, start)}
         page = await reader.read(start, max_chars=1000)
+        scope = folder_of(raw_start, scope, page.url, [*found, *map(canonical, page.links)])
         for link in page.links:
             found.setdefault(canonical(link), None)
     urls = [u for u in found if args.whole_site or in_scope(u, scope)]
@@ -305,10 +336,27 @@ async def _shot(args) -> int:
     return 0
 
 
-def _setup() -> int:
-    """Download the small headless Chromium that browser mode needs (about 100 MB, once)."""
-    print("Downloading headless Chromium for pages that need JavaScript…")
-    return subprocess.call([sys.executable, "-m", "playwright", "install", "chromium-headless-shell"])
+def _setup(always: bool = False) -> int:
+    """Make sure there is a browser for pages that need JavaScript: the Chrome on this computer, or a small one to download."""
+    from .browser import download, find_browser
+
+    own = os.environ.get("PAGELAMP_BROWSER")
+    found = find_browser()
+    if own and (always or not found):
+        print(f"pagelamp: PAGELAMP_BROWSER names the browser to use: {own}\n"
+              + ("" if found else "There is no such program. ") + "Unset it to use a downloaded one.", file=sys.stderr)
+        return 1
+    if found and not always:
+        print(f"PageLamp uses this browser for pages that need JavaScript:\n  {found}\n"
+              "It runs without a window and with an empty profile of its own. Nothing to download.")
+        return 0
+    print("Downloading Google's headless Chrome for pages that need JavaScript (about 110 MB, once)…")
+    try:
+        print(f"Saved {download(print)}")
+    except Exception as e:
+        print(f"pagelamp: the download failed: {e}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -316,7 +364,6 @@ def build_parser() -> argparse.ArgumentParser:
         prog="pagelamp",
         description="Read web pages as clean Markdown, locally. "
                     "Shortcut: `pagelamp URL [URL ...]` is the same as `pagelamp read URL ...`.",
-        epilog=CREDIT,
     )
     p.add_argument("--version", action="version", version=f"pagelamp {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
@@ -348,6 +395,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="print the page's headings, numbered and with the length of each section, instead of its text")
     r.add_argument("--section", metavar="NAME_OR_NUMBER",
                    help="only the text under this heading; with --outline, the headings inside it")
+    r.add_argument("--why", action="store_true",
+                   help="list the parts of the page that were left out, with the reason (on stderr)")
+    r.add_argument("--keep", metavar="WORD", action="append", default=[],
+                   help="keep the parts that --why lists with this word, e.g. footer; can be repeated")
     r.add_argument("--wait-for", help="browser mode: wait until this CSS selector appears")
     hidden = r.add_mutually_exclusive_group()
     hidden.add_argument("--keep-hidden", action="store_true", help="disable hidden text checks and character cleanup")
@@ -385,7 +436,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=_port, default=8787)
 
-    sub.add_parser("setup", help="download the headless browser (once)")
+    st = sub.add_parser("setup", help="check for a browser, and download a small one if there is none")
+    st.add_argument("--download", action="store_true", help="download it even when Chrome is installed")
 
     rp = sub.add_parser("report", parents=[common],
                         help="report a page PageLamp read badly: opens a filled-in GitHub issue")
@@ -398,7 +450,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 MAX_FILE_BYTES = 25_000_000
 _FILE_EXT = (".pdf", ".docx", ".pptx", ".xlsx", ".xlsm", ".epub", ".json", ".csv", ".tsv", ".md",
-             ".markdown", ".txt", ".rss", ".atom", ".xml", ".html", ".htm", ".xhtml")
+             ".markdown", ".txt", ".rss", ".atom", ".xml", ".html", ".htm", ".xhtml", ".doc", ".ppt", ".xls")
 
 
 def _read_file(path: str) -> bytes:
@@ -413,14 +465,15 @@ def _is_local_file(arg: str) -> bool:
     """A path to a file, not a bare domain that happens to match a file in this folder."""
     if "://" in arg or not os.path.isfile(arg):
         return False
-    return os.sep in arg or arg.lower().endswith(_FILE_EXT)
+    return any(sep and sep in arg for sep in (os.sep, os.altsep)) or arg.lower().endswith(_FILE_EXT)
 
 
 def _looks_like_missing_file(arg: str) -> bool:
     """'notes.html' or './x.pdf' that is not on disk: a mistyped file, not a web address."""
     if "://" in arg:
         return False
-    return arg.startswith((".", "/", "~")) or arg.lower().endswith(_FILE_EXT)
+    return (arg.startswith((".", "/", "~", "\\")) or (len(arg) > 2 and arg[1] == ":" and arg[2] in "\\/")
+            or arg.lower().endswith(_FILE_EXT))
 
 
 def _looks_like_url(arg: str) -> bool:
@@ -431,6 +484,7 @@ def _looks_like_url(arg: str) -> bool:
 
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
+    _utf8_output()
     # `pagelamp https://...` is short for `pagelamp read https://...`
     if argv and _looks_like_url(argv[0]):
         argv.insert(0, "read")
@@ -458,4 +512,4 @@ def main(argv: list[str] | None = None) -> None:
         from .http_server import serve
         serve(args.host, args.port, _settings(args))
     elif args.command == "setup":
-        sys.exit(_setup())
+        sys.exit(_setup(args.download))
