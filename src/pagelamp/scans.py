@@ -131,8 +131,8 @@ def _pieces(items) -> list[_Piece]:
     return [_Piece(i.x, i.y, i.x + i.width, i.y + i.height, i.text.strip()) for i in items if i.text.strip()]
 
 
-def _is_ruled(pieces: list[_Piece], lines) -> bool:
-    """Four lines or more are drawn across most of it. A magazine has one above or below a story."""
+def _is_ruled(pieces: list[_Piece], rows: int, lines) -> bool:
+    """A line is drawn between the rows; four are enough. A magazine has one or two around a story."""
     left, right = min(p.left for p in pieces), max(p.right for p in pieces)
     top, low = min(p.top for p in pieces), max(p.low for p in pieces)
     drawn: dict[int, list[tuple[float, float]]] = {}  # a line may be drawn cell by cell
@@ -143,7 +143,7 @@ def _is_ruled(pieces: list[_Piece], lines) -> bool:
     for spans in drawn.values():
         white = sum(width for width, *_ in _gaps(spans)) + min(a for a, _ in spans) - left + right - max(b for _, b in spans)
         across += white < .5 * (right - left)
-    return across >= 4
+    return across >= (min(4, rows - 1) if rows > 2 else 4)
 
 
 def is_torn(table, items, drawn=()) -> bool:
@@ -161,7 +161,7 @@ def is_torn(table, items, drawn=()) -> bool:
     if not goes_on and sum(len(cell.text) for cell in large) <= .2 * letters:
         return False
     pieces = _pieces(items)
-    if not pieces or _is_ruled(pieces, drawn):
+    if not pieces or _is_ruled(pieces, len(rows), drawn):
         return False
     size = max(1, _middle(p.low - p.top for p in pieces))
     blocks = _blocks(pieces, size)
