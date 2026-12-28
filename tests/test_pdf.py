@@ -342,3 +342,22 @@ def test_a_scan_is_read_in_order():
     table = [(x, 40 + 12 * n, cell) for n, row in enumerate(("Lamp Oil Price", "Brass yes 40", "Tin no 25", "Glass yes 31")) for x, cell in zip((60, 200, 340), row.split())]
     assert read_scan(pieces(*table)).split() == "Lamp Oil Price Brass yes 40 Tin no 25 Glass yes 31".split()
     assert read_scan([]) == ""
+
+
+def test_a_scan_with_a_stamp_or_askew():
+    from pagelamp.scans import read_scan
+
+    some = " ".join(WORDS).split()
+    left, right = ([" ".join(some[(n * k) % 22:][:7])[:40] for n in range(30)] for k in (5, 7))
+    columns = [(x, 100 + 12 * n, line) for x, side in ((60, left), (300, right)) for n, line in enumerate(side)]
+    title = "Harbour news of the north of the town and the coast in one issue for all to see"
+    bill = [(x, 200 + 16 * n, cell) for n, row in enumerate(("Desk lamp|2|45.00|90.00", "Oak shelf|1|120.00|120.00", "Wall hook|6|3.50|21.00"))
+            for x, cell in zip((60, 300, 380, 460), row.split("|"))]
+    for lean in (0, .015, -.035):
+        page, text = pieces(*columns, lean=lean), " ".join(left + right).split()
+        assert read_scan(page + pieces((60, 88, title), lean=lean)).split() == title.split() + text
+        stamp = pieces((232, 260, "COPY"), lean=lean)
+        stamp[0].height, stamp[0].width, stamp[0].y = 20, 80, stamp[0].y - 8
+        assert read_scan(page + stamp).split() == [*text, "COPY"]
+        assert read_scan(pieces(*bill, lean=lean)).split("\n\n") == ["Desk lamp 2 45.00 90.00", "Oak shelf 1 120.00 120.00", "Wall hook 6 3.50 21.00"]
+    assert read_scan(pieces((60, 40, "# 12 Hill Road"))) == "\\# 12 Hill Road"  # not a heading
