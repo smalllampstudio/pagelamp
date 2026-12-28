@@ -12,6 +12,7 @@
 - Word: items in the styles "List Bullet 2" and "List Number 2" (up to 5) are set inside the item above them, and go on counting after a note in between.
 - `pagelamp *.pdf` works in the Windows command line, and options may come before the address: `pagelamp --outline report.pdf`.
 - `--why` no longer says "nothing was left out" for files, where it does not list the parts.
+- The temporary folder of the browser is also removed when a part of the browser ends a little late. On Windows it could stay behind.
 
 ## 0.2.0
 
