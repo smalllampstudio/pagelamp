@@ -21,7 +21,6 @@ MOST_PAGES = 10_000  # LiteParse stops at 1,000 without a word
 OCR_PAGES = 100  # scanned pages read at most, so that one long scan cannot take the computer for an hour
 LANGUAGE = re.compile(r"[a-z]{3}(?:_[a-z]{3,5}){0,2}")
 
-EDGE = 4  # lines at the top and at the bottom of a page where headers and footers are
 
 LOCKED = "the PDF is locked with a password"
 SCANNED = "the PDF is a scan without text; run `pagelamp setup --ocr` once to read scanned pages"
@@ -140,7 +139,7 @@ class _Row:
 
 def _rows(page) -> list[_Row]:
     rows: list[list] = []
-    for item in sorted((item for item in page.text_items if _letters(item.text)), key=lambda item: item.y + item.height):
+    for item in sorted((item for item in page.text_items if item.text.strip()), key=lambda item: item.y + item.height):
         low = item.y + item.height
         if rows and low - rows[-1][0] < .5 * item.height:
             rows[-1][1].append(item)
@@ -148,6 +147,8 @@ def _rows(page) -> list[_Row]:
             rows.append([low, [item]])
     out = []
     for low, items in rows:
+        if not _letters("".join(item.text for item in items)):
+            continue  # a drawn line; a tick or a minus beside words is kept, it may be the answer
         items.sort(key=lambda item: item.x)
         parts, end = [], None
         for item in items:
@@ -181,51 +182,56 @@ def _left_out(page, rows: list[_Row]) -> list[_Row]:
         pieces = [words[n:n + 8] for n in range(0, len(words) - 7, 4)]  # a footnote sign or a hyphen may stand between
         return sum(piece in there for piece in pieces) < .5 * len(pieces)
 
-    return [row for n, row in enumerate(rows) if (n < EDGE or n >= len(rows) - EDGE) and missing(row)]
+    return [row for row in rows if missing(row)]
 
 
-def _find_headers(rows: list[_Row], count: int) -> dict[tuple, list[_Row]]:
-    """The rows that are the same but for the page number. A number is only taken for that when it is:
-    7 on page 7, in a long file with a preface also 7 on page 19, and alone at the bottom any that counts."""
+def _title_of(row: _Row, count: int) -> str | None:
+    """The row without its page number; None if a number in that place is not the page's own. Numbers that
+    only count up with the pages may be tickets or rooms. In a long file the count may start after a preface."""
+    at = next((n for n in (len(row.parts) - 1, 0) if _PAGE.fullmatch(row.parts[n])), None)
+    if at is None:
+        return row.text
+    title, number = " ".join(part for n, part in enumerate(row.parts) if n != at), _NUMBER.search(row.parts[at])
+    far = int(number[0]) - row.page if number else 0
+    return title if not far or not title and row.bottom and count >= _LONG and abs(far) <= _LONG else None
+
+
+def _headers(rows: dict[int, list[_Row]], lost: list[_Row]) -> set[int]:
+    """The ids of the lines left out that are headers, footers or page numbers beyond doubt."""
     kinds: dict[tuple, list[_Row]] = {}
-    for row in rows:
-        at = next((n for n in (len(row.parts) - 1, 0) if _PAGE.fullmatch(row.parts[n])), None)
-        if at is not None:
-            number = _NUMBER.search(row.parts[at])
-            ways = [(" ".join(part for n, part in enumerate(row.parts) if n != at), int(number[0]) - row.page if number else 0)]
-        else:
-            ways = [(row.text, 0)]
-            if len(re.findall(r"[^\W\d_]{2,}", row.text)) >= 4:  # "L 119/12 EN Official Journal of the European Union"
-                ways += [(f"{row.text[:m.start()]}#{row.text[m.end():]}", 0) for m in re.finditer(rf"(?<!\d){row.page}(?!\d)", row.text)]
-        for title, far in ways:
-            counts = not far or count >= _LONG and abs(far) <= _LONG or not title and row.bottom
-            if counts and not row.large and (not title or len(_letters(title)) >= 8 and not _VALUE.search(title)):
-                kinds.setdefault((title, far, row.bottom), []).append(row)
-    return kinds
+    for row in lost:
+        title = _title_of(row, len(rows))
+        if title is not None and not row.large and (not title or len(_letters(title)) >= 8 and not _VALUE.search(title)):
+            kinds.setdefault((title, row.bottom), []).append(row)
+    sure: set[int] = set()
+    for (title, _), same in kinds.items():
+        usual = sorted(row.y for row in same)[len(same) // 2]
+        chain: list[_Row] = []
+        for row in [row for row in same if abs(row.y - usual) < 6] + [None]:
+            if chain and (row is None or row.page - chain[-1].page > 4):
+                pages = {one.page for one in chain}
+                step = 2 if len({page % 2 for page in pages}) == 1 else 1  # left and right pages have their own titles
+                other = title and any(abs(one.y - usual) < 6 and _title_of(one, len(rows)) != title  # "passed" here, "failed" there
+                                      for page in range(min(pages), max(pages), step) for one in rows.get(page, ()))
+                if len(pages) >= _MANY and sum(one.apart for one in chain) > .6 * len(chain) and not other:
+                    sure.update(id(one) for one in chain[bool(title):])  # the first one stays, to be read once
+                chain = []
+            chain.append(row)
+    return sure
 
 
 def _keep_content(pages: list, again) -> dict[int, str]:
     """The text of the pages. `again(numbers)` reads pages with their headers and footers."""
     out = {page.page_num: (page.markdown or "").strip() for page in pages}
-    rows = []
+    rows = {page.page_num: _rows(page) for page in pages}
+    lost = []
     for page in pages:
-        lines = _rows(page)
-        sizes = sorted(row.height for row in lines)
-        lost = _left_out(page, lines)
-        for row in lost:
+        sizes = sorted(row.height for row in rows[page.page_num])
+        for row in _left_out(page, rows[page.page_num]):
             row.large = row.height > 1.15 * sizes[len(sizes) // 2]  # a heading
-        rows += lost
-    headers: set[int] = set()
-    for (title, _, _), same in _find_headers(rows, len(pages)).items():
-        usual = sorted(row.y for row in same)[len(same) // 2]
-        chain: list[_Row] = []
-        for row in [row for row in same if abs(row.y - usual) < 6] + [None]:
-            if chain and (row is None or row.page - chain[-1].page > 4):
-                if len(chain) >= _MANY and sum(one.apart for one in chain) > .6 * len(chain):
-                    headers.update(id(one) for one in chain[bool(title):])  # the first one stays, to be read once
-                chain = []
-            chain.append(row)
-    whole = {row.page for row in rows if id(row) not in headers}
+            lost.append(row)
+    sure = _headers(rows, lost)
+    whole = {row.page for row in lost if id(row) not in sure}
     return out | ({number: text.strip() for number, text in again(sorted(whole)).items()} if whole else {})
 
 
@@ -273,7 +279,7 @@ def read_pdf(body: bytes, furniture: bool = False) -> Read:
         text = _join(dict(enumerate(_plain(body), 1)))
         return Read(text, _title(body), "the PDF is damaged: its text was read without headings and tables" if text else None, layout=False)
     pages = {page.page_num: (page.markdown or "").strip() for page in found.pages}
-    if not furniture and len(pages) > 1:
+    if not furniture:
         def again(numbers: list[int]) -> dict[int, str]:
             seen = _parse(body, furniture=True, ocr_enabled=False, target_pages=",".join(map(str, numbers)))
             return {page.page_num: page.markdown or "" for page in seen.pages}

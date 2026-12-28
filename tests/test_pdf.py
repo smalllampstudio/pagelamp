@@ -11,7 +11,7 @@ from pagelamp.cli import _files_of, main
 
 
 def make_pdf(*pages, title="") -> bytes:
-    """A PDF from pages of (x, y, size, text) and (x1, y1, x2, y2) lines; sizes of 14 and more are bold."""
+    """A PDF from pages of (x, y, size, text) and (x1, y1, x2, y2) lines; sizes of 14 and more are bold, below 0 stand on their side."""
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"",
                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
                b"<< /Title (" + title.encode() + b") >>"]
@@ -22,7 +22,8 @@ def make_pdf(*pages, title="") -> bytes:
             if isinstance(item[3], str):
                 x, y, size, text = item
                 text = text.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
-                draw.append(f"BT /{'B' if size >= 14 else 'F'} {size} Tf {x} {y} Td ({text}) Tj ET")
+                place = f"{x} {y} Td" if size > 0 else f"0 1 -1 0 {x} {y} Tm"
+                draw.append(f"BT /{'B' if size >= 14 else 'F'} {abs(size)} Tf {place} ({text}) Tj ET")
             else:
                 draw.append("{} {} m {} {} l S".format(*item))
         stream = "\n".join(draw).encode("latin-1")
@@ -151,6 +152,32 @@ def test_what_only_looks_like_a_header_stays():
         assert read(make_pdf(*pages)).markdown.count(words) == sum(words in item[3] for page in pages for item in page), words
     numbers = read(make_pdf(*[[(72, 740, 11, "Harbour Lamps Limited"), (480, 740, 11, str(20410 + n)), *body(690)] for n in range(24)])).markdown
     assert all(str(20410 + n) in numbers for n in range(24))
+
+
+def forms(last, count=20):
+    """A batch of forms: `last(n)` is the last line of form n, below a gap."""
+    words = " ".join(WORDS).split()
+    return [[*body(720, [" ".join(words[(n * 7 + k * 5) % 24:][:6]) for k in range(14)]), *([last(n)] if isinstance(last(n), tuple) else last(n))] for n in range(1, count + 1)]
+
+
+@pytest.mark.parametrize("pages", [
+    [[(72, 750, 11, "David Thompson, 18 King Street, Leeds, www.example.org/anna"), *body(690)]],
+    [[(72, 740, 11, "Dear Anna,"), *body(716), (72, 90, 11, "Please book your appointment before 12 May at www.example.org/repairs")]],
+    [[*body(700), (72, 60, 11, "Pay online with the code KX-4711 at https://pay.example.org before 30 June")]],
+    forms(lambda n: (72, 90, 11, "Allergic to penicillin" if n in (4, 12) else "No known allergies")),
+    forms(lambda n: (72, 90, 11, f"The extinguisher has {'failed' if n in (5, 11) else 'passed'} the inspection")),
+    forms(lambda n: [(72, 90, 11, "Rhesus factor of the patient"), (400, 90, 11, "+-"[n in (6, 13)])]),
+    forms(lambda n: (300, 60, 11, str(500 + n))),
+    forms(lambda n: [(72, 60, 11, "Housekeeping checklist room"), (400, 60, 11, str(n + 10))], 36),
+    forms(lambda n: (72, 60, 11, f"Observation diary, day {n} after the operation")),
+    [[(72, 760, 9, "Lamp Quarterly"), (20, 200, -8, "This publication is available free of charge"), *body(700), *body(500), (72, 300, 11, "The code is at https://example.org/lamps for all to read"),
+      *body(286), *body(200)] for n in range(12)],
+], ids=["resume", "letter", "invoice", "allergies", "passed", "sign", "ticket", "room", "day", "margin note"])
+def test_no_word_is_lost(pages):
+    parts = re.split(r"<!-- page \d+ -->", read(make_pdf(*pages)).markdown)[-len(pages):]
+    for page, text in zip(pages, parts):
+        text = re.sub(r"[\s\\]", "", text)
+        assert [item[3] for item in page if item[2] > 9 and re.sub(r"\s", "", item[3]) not in text] == []
 
 
 def test_a_header_that_comes_back_is_shown_again():
