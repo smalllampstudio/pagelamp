@@ -361,3 +361,36 @@ def test_a_scan_with_a_stamp_or_askew():
         assert read_scan(page + stamp).split() == [*text, "COPY"]
         assert read_scan(pieces(*bill, lean=lean)).split("\n\n") == ["Desk lamp 2 45.00 90.00", "Oak shelf 1 120.00 120.00", "Wall hook 6 3.50 21.00"]
     assert read_scan(pieces((60, 40, "# 12 Hill Road"))) == "\\# 12 Hill Road"  # not a heading
+
+
+def test_columns_of_a_magazine_are_no_table():
+    """LiteParse can take dense columns for a table and cut through every sentence."""
+    from types import SimpleNamespace as Some
+
+    def page(cells, width=150, merged=False):
+        """One line for each row, 12 points apart; merged: all of it in one cell."""
+        items = [Some(x=40 + (width + 12) * at, y=100 + 12 * n, width=min(width, 4.4 * len(text)), height=9, text=text)
+                 for n, row in enumerate(cells) for at, text in enumerate(row) if text]
+        box = lambda i: Some(x=i.x, y=i.y, width=i.width, height=i.height)
+        if merged:
+            rows = [[Some(text=" ".join(i.text for i in items), bbox=Some(x=40, y=100, width=600, height=12 * len(cells)))]]
+        else:
+            rows = [[Some(text=text, bbox=box(Some(x=40 + (width + 12) * at, y=100 + 12 * n, width=width, height=9)) if text else None)
+                     for at, text in enumerate(row)] for n, row in enumerate(cells)]
+        markdown = "Before\n\n" + "\n".join("| " + " | ".join(row) + " |" for row in cells) + "\n\nAfter"
+        table = Some(kind="table", header=None, rows=rows, text_item_indices=list(range(len(items))))
+        return Some(markdown=markdown, blocks=[Some(kind="paragraph"), table], text_items=items)
+
+    tale = ("the keeper wrote to the office", "every month and every month the", "office sent the same answer to",
+            "him with no money for a second", "lamp and none for a new stair", "so he carried the oil alone up")
+    left, right = [tale[n % 6] for n in range(18)], [tale[(n + 3) % 6] for n in range(18)]
+    torn = [list(row) for row in zip(left, right)]
+    for merged in (False, True):
+        assert P._untorn(page(torn, merged=merged)) == "\n\n".join(["Before", "\n".join(left), "\n".join(right), "After"])
+    answers = [[row[0].capitalize() + ".", row[1].capitalize() + "."] for row in torn]  # one answer in each cell
+    short = [["Lamp of brass", "small harbour"], ["Lamp of tin", "old town"]] * 9
+    for cells in (answers, short, torn[:3]):
+        assert P._untorn(page(cells)) == page(cells).markdown
+    unsure = page(torn)
+    unsure.blocks = unsure.blocks * 2  # which block is this table?
+    assert P._untorn(unsure) == unsure.markdown

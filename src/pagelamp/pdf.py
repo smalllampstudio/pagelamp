@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .browser import cache_folder
-from .scans import read_scan
+from .scans import is_torn, read_scan
 
 OCR_FILES = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/{}.traineddata"
 MOST_PAGES = 10_000  # LiteParse stops at 1,000 without a word
@@ -137,19 +137,35 @@ def _tight(text: str, plain: str) -> str:
     return _JOINT.sub(lambda m: " " if (m[1], m[2]) in spaced else "", text)
 
 
+_TABLE = re.compile(r"(?:^\|[^\n]*\n?)+|<table\b.*?</table>", re.M | re.S)
+
+
+def _untorn(page) -> str:
+    """The Markdown of a page. Dense columns, as in a magazine, that were taken for a table are read as columns."""
+    text = page.markdown or ""
+    blocks, tables = [b for b in page.blocks if "table" in b.kind], list(_TABLE.finditer(text))
+    if len(blocks) != len(tables):
+        return text
+    for block, table in reversed(list(zip(blocks, tables))):
+        items = [page.text_items[at] for at in block.text_item_indices]
+        if is_torn(block, items):
+            text = f"{text[:table.start()].rstrip()}\n\n{read_scan(items)}\n\n{text[table.end():].lstrip()}"
+    return text
+
+
 def read_pdf(body: bytes) -> Read:
     """The PDF as Markdown, with the headers and footers of its pages.
 
     LiteParse can leave them out, but it goes by lines at the edges that look alike. In a batch of
     forms or invoices these are also the answers, names and totals. A title too many is no harm."""
     try:
-        found = _parse(body, ocr_enabled=False, include_complexity=True)
+        found = _parse(body, ocr_enabled=False, include_complexity=True, extract_blocks=True)
     except Exception as error:
         if "password" in str(error).lower():
             raise Locked(LOCKED) from None
         text = _join(dict(enumerate(_plain(body), 1)))
         return Read(text, _title(body), "the PDF is damaged: its text was read without headings and tables" if text else None, layout=False)
-    pages = {page.page_num: _tight((page.markdown or "").strip(), page.text or "") for page in found.pages}
+    pages = {page.page_num: _tight(_untorn(page).strip(), page.text or "") for page in found.pages}
     scans = [page.page_num for page in found.pages if _is_scan(page)]
     note = None
     notes = [f"only the first {len(pages):,} of {found.total_pages:,} pages were read"] if found.total_pages > len(pages) else []

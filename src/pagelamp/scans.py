@@ -121,9 +121,51 @@ def _write(line: list[_Piece]) -> str:
     return text
 
 
+def _is_full(pieces: list[_Piece], size: float) -> bool:
+    """Lines of prose reach the other side of their column; entries and answers in a table end anywhere."""
+    lines, left, right = _lines(pieces, size), min(p.left for p in pieces), max(p.right for p in pieces)
+    return sum(max(p.right for p in line) - left for line in lines) >= .8 * len(lines) * (right - left)
+
+
+def _pieces(items) -> list[_Piece]:
+    return [_Piece(i.x, i.y, i.x + i.width, i.y + i.height, i.text.strip()) for i in items if i.text.strip()]
+
+
+def is_torn(table, items) -> bool:
+    """Columns of prose taken for a table: it cuts through their sentences, line by line.
+
+    Full lines stand in long columns side by side, as they also do in a table of long answers. But in
+    half of the rows a cell goes on with the sentence of the cell above, or a cell holds two columns."""
+    rows = [*([table.header] if table.header else []), *(table.rows or [])]
+    pairs = [(a.text.strip(), b.text.strip()) for above, below in zip(rows, rows[1:]) if len(above) == len(below) for a, b in zip(above, below)]
+    pairs = [(a, b) for a, b in pairs if len(a) >= 15 and len(b) >= 8]
+    goes_on = len(pairs) >= 8 and 2 * sum(b[0].islower() and (a[-1].isalnum() or a[-1] in ",;-") for a, b in pairs) >= len(pairs)
+    large = [cell for row in rows for cell in row if cell.bbox and len(cell.text) > 120]
+    letters = sum(len(cell.text) for row in rows for cell in row)
+    if not goes_on and sum(len(cell.text) for cell in large) <= .2 * letters:
+        return False
+    pieces = _pieces(items)
+    if not pieces:
+        return False
+    size = max(1, _middle(p.low - p.top for p in pieces))
+    columns = [(min(p.left for p in b), min(p.top for p in b), max(p.right for p in b), max(p.low for p in b), b)
+               for b in _blocks(pieces, size) if _is_column(b, size, 8) and _is_full(b, size)]
+    beside = [a[4] for a in columns
+              if any((a[2] <= b[0] or b[2] <= a[0]) and min(a[3], b[3]) - max(a[1], b[1]) > .5 * min(a[3] - a[1], b[3] - b[1]) for b in columns)]
+    if sum(len(p.text) for b in beside for p in b) < .5 * sum(len(p.text) for p in pieces):
+        return False
+    mixed = 0
+    for cell in large:
+        box = cell.bbox
+        inside = [sum(len(p.text) for p in b if box.x <= (p.left + p.right) / 2 <= box.x + box.width and box.y <= p.middle <= box.y + box.height)
+                  for b in beside]
+        mixed += len(cell.text) * (sum(some > 40 for some in inside) > 1)
+    return goes_on or mixed > .2 * letters
+
+
 def read_scan(items) -> str:
     """The text of a page from its pieces: columns one after the other, a line on a line."""
-    pieces = [_Piece(i.x, i.y, i.x + i.width, i.y + i.height, i.text.strip()) for i in items if i.text.strip()]
+    pieces = _pieces(items)
     if not pieces:
         return ""
     size = max(1, _middle(p.low - p.top for p in pieces))

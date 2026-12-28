@@ -4,6 +4,7 @@
 
 - **PDFs come out with their headings, paragraphs, lists and tables.** Until now a PDF was plain text, line by line. The layout is found by [LiteParse](https://github.com/run-llama/liteparse), which brings its own PDFium and needs nothing else. On the 200 PDFs of opendataloader-bench the score went from 0.575 to 0.866: tables from 0 to 0.780, headings from 0 to 0.773, reading order from 0.868 to 0.911. 200 pages take about two seconds. The install grows by about 37 MB.
 - `--outline` and `--section` work on PDFs.
+- Dense columns, as in a magazine, are read one after the other and not cut into the rows of a table. Old scans that carry text from an earlier recognition keep that text, with its mistakes and often with headings that are none.
 - Every line of a PDF page is kept, its header and page number too. In a file of many forms or invoices, a line that looks like a header is often the answer or the total.
 - **Scanned PDFs can be read.** Run `pagelamp setup --ocr` once (about 4 MB, for English). From then on, pages that are only a picture of text are read with Tesseract, on your computer, column by column, and a note says so. Headings and tables of a scan come out as plain lines. Text that can be read is never replaced. Other languages: `pagelamp setup --ocr deu` or `--ocr eng+chi_sim`. Old handwriting is mostly not recognised.
 - When some pages of a PDF are scans that were not read, a note says how many, also when they carry a stamp or a short signature. A PDF with a password says that it is locked.
