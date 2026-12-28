@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .browser import cache_folder
+from .scans import read_scan
 
 OCR_FILES = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/{}.traineddata"
 MOST_PAGES = 10_000  # LiteParse stops at 1,000 without a word
@@ -160,14 +161,14 @@ def read_pdf(body: bytes) -> Read:
                           tessdata_path=str(ocr_folder()), target_pages=",".join(map(str, some)))
             read = 0
             for page in seen.pages:
-                text, before = (page.markdown or "").strip(), pages[page.page_num]
+                text, before = read_scan([item for item in page.text_items if not _unreadable(item.text)]), pages[page.page_num]
                 if text and (not before or _unreadable(before) or len(text.split()) > len(before.split()) + 20):
-                    pages[page.page_num] = _tight(text, page.text or "")
+                    pages[page.page_num] = text
                     read += 1
             which = "this scan was" if len(pages) == 1 else "1 scanned page was" if read == 1 else f"{read} scanned pages were"
             if read:
                 note = (f"{which} read with text recognition for {'+'.join(languages)}; expect some wrong letters. "
-                        "If it is nonsense, the language is another one (`pagelamp setup --ocr deu`) or the page lies on its side")
+                        f"If it is nonsense, the language is another one (`pagelamp setup --ocr {'fra' if 'deu' in languages else 'deu'}`) or the page lies on its side")
             if len(scans) > len(some):
                 notes.append(f"{len(scans) - len(some)} more scanned pages were not read")
         elif any(pages.values()):

@@ -319,3 +319,26 @@ def test_text_that_can_be_read_is_never_replaced():
 def test_lines_of_chinese_are_joined_without_a_space():
     assert P._tight("稳定的灯光很 受欢迎。 春天 PageLamp 灯", "稳定的灯光很\n受欢迎。\n春天 PageLamp 灯") == "稳定的灯光很受欢迎。春天 PageLamp 灯"
     assert P._tight("第一章 总则", "第一章 总则") == "第一章 总则"
+
+
+def pieces(*lines, lean=0.0):
+    """Pieces of lines as text recognition gives them: (x, y, text), each as high as its letters."""
+    from types import SimpleNamespace
+
+    high = lambda text: 8 if re.search(r"[bdfhkltA-Z]", text) else 5
+    return [SimpleNamespace(x=x + 4.5 * at, y=y + lean * (x + 4.5 * at) - high(word), width=4.2 * len(word), height=high(word), text=word)
+            for x, y, text in lines for at, word in ((m.start(), m[0]) for m in re.finditer(r"\S+", text))]
+
+
+def test_a_scan_is_read_in_order():
+    from pagelamp.scans import read_scan
+
+    left = ["so one can see a lamp as it was in", "a small town on the coast. No one", "was on the pier as the sun rose, so", "some of us ran to the har-", "bour."]
+    right = ["In the end we saw no one at all on", "the sea. A man ran on as if a storm", "were near, and none of us could see", "a reason for it, so we went home."]
+    page = [(60, 40, "A lamp on the coast"), *[(60, 80 + 12 * n, line) for n, line in enumerate(left)], *[(260, 80 + 12 * n, line) for n, line in enumerate(right)]]
+    for lean in (0, .012):
+        assert read_scan(pieces(*page, lean=lean)).split("\n\n") == [
+            "A lamp on the coast", "\n".join(left[:3]) + "\nsome of us ran to the harbour.", "\n".join(right)]
+    table = [(x, 40 + 12 * n, cell) for n, row in enumerate(("Lamp Oil Price", "Brass yes 40", "Tin no 25", "Glass yes 31")) for x, cell in zip((60, 200, 340), row.split())]
+    assert read_scan(pieces(*table)).split() == "Lamp Oil Price Brass yes 40 Tin no 25 Glass yes 31".split()
+    assert read_scan([]) == ""

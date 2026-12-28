@@ -39,7 +39,7 @@ from .headings import restore_headings
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
-from .images import add_pictures, lift_images, mark_images, put_images
+from .images import add_from_whole, add_pictures, lift_images, mark_images, put_images
 from .overlays import drop_overlays, forget_looks
 from .robots import Robots
 from .tables import square_tables
@@ -1323,7 +1323,10 @@ class Reader:
             marked, pictures = mark_images(html, base, figures=bool(selector)) if page.ok else (html, [])
             if pictures:
                 again = read(marked, want=replace(want, images=False, why=False), found=None, notes=notes)
-                page.markdown = add_pictures(page.markdown, again.markdown, pictures)
+                text = add_pictures(page.markdown, again.markdown, pictures)
+                if text == page.markdown and not (selector or raw):
+                    text = add_from_whole(text, whole_page(marked, base), pictures)
+                page.markdown = text
                 page.chars = len(page.markdown)
             return page
 

@@ -98,6 +98,36 @@ def _worded(line: str) -> bool:
     return bool(re.search(r"\w", re.sub(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)", "", _MARK.sub("", line))))
 
 
+def _in_code(lines: list[str]) -> list[bool]:
+    code, fence = [False] * len(lines), ""
+    for n, line in enumerate(lines):
+        sign = re.match(r"\s*(`{3,}|~{3,})", line)
+        if sign:
+            fence = "" if fence and sign[1].startswith(fence) else fence or sign[1]
+        code[n] = bool(fence)
+    return code
+
+
+def _put_between(lines: list[str], code: list[bool], extra: dict[int, list[str]], found: list[str]) -> str:
+    """The text with pictures that stand alone, given by the line they follow."""
+    # True: nothing can go behind this line, it is in a table or in code
+    closed = [inside or line.startswith("|") and n + 1 < len(lines) and lines[n + 1].startswith("|")
+              for n, (line, inside) in enumerate(zip(lines, code))]
+    out, waiting = [], extra.get(-1, [])
+    for n in range(-1, len(lines)):
+        if n >= 0:
+            out.append(lines[n])
+            waiting = waiting + extra.get(n, [])
+        if waiting and (n < 0 or not closed[n]):
+            for line in waiting:
+                out += [""] * bool(out and out[-1]) + [" ".join(mark[0] for mark in _MARK.finditer(line))]
+            out += [""] * bool(n + 1 < len(lines) and lines[n + 1])
+            waiting = []
+    for line in waiting:  # behind code that is not closed
+        out += ["", " ".join(mark[0] for mark in _MARK.finditer(line))]
+    return put_images("\n".join(out), found).strip()
+
+
 def add_pictures(text: str, marked: str, found: list[str]) -> str:
     """The text, with the pictures of its second reading at the same places."""
     lines, seen = text.split("\n"), marked.split("\n")
@@ -126,12 +156,7 @@ def add_pictures(text: str, marked: str, found: list[str]) -> str:
             into[n] = last
             last = n if n in own else last
 
-    code, fence = [False] * len(lines), ""
-    for n, line in enumerate(lines):
-        sign = re.match(r"\s*(`{3,}|~{3,})", line)
-        if sign:
-            fence = "" if fence and sign[1].startswith(fence) else fence or sign[1]
-        code[n] = bool(fence)
+    code = _in_code(lines)
     extra: dict[int, list[str]] = {}  # pictures that stand alone, by the line of the text they follow
     for n, line in enumerate(seen):
         if not _MARK.search(line):
@@ -143,22 +168,28 @@ def add_pictures(text: str, marked: str, found: list[str]) -> str:
             extra.setdefault(same[before[n]] if own else -1, []).append(line)
         elif after[n] in same:
             extra.setdefault(same[after[n]] - 1, []).append(line)
-    # True: nothing can go behind this line, it is in a table or in code
-    closed = [inside or line.startswith("|") and n + 1 < len(lines) and lines[n + 1].startswith("|")
-              for n, (line, inside) in enumerate(zip(lines, code))]
-    out, waiting = [], extra.get(-1, [])
-    for n in range(-1, len(lines)):
-        if n >= 0:
-            out.append(lines[n])
-            waiting = waiting + extra.get(n, [])
-        if waiting and (n < 0 or not closed[n]):
-            for line in waiting:
-                out += [""] * bool(out and out[-1]) + [" ".join(mark[0] for mark in _MARK.finditer(line))]
-            out += [""] * bool(n + 1 < len(lines) and lines[n + 1])
-            waiting = []
-    for line in waiting:  # behind code that is not closed
-        out += ["", " ".join(mark[0] for mark in _MARK.finditer(line))]
-    return put_images("\n".join(out), found).strip()
+    return _put_between(lines, code, extra, found)
+
+
+def add_from_whole(text: str, whole: str, found: list[str]) -> str:
+    """The text, with pictures from the whole page, for when its second reading has none. A picture belongs
+    to the text when it stands between two lines that follow each other there, alone or with its caption."""
+    def key(line: str) -> str:  # footnotes and links are written another way there
+        line = re.sub(r"<sup>.*?</sup>|\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)", "", _MARK.sub("", line))
+        return "".join(re.findall(r"[^\W\d_]+", line))[:60]
+
+    lines, seen = text.split("\n"), whole.split("\n")
+    here = [(n, k) for n, line in enumerate(lines) if (k := key(line))]
+    there = [(n, k) for n, line in enumerate(seen) if (k := key(line))]
+    code = _in_code(seen)  # a picture there is a button to copy it
+    extra: dict[int, list[str]] = {}
+    last = None
+    for block in SequenceMatcher(None, [k for _, k in here], [k for _, k in there], autojunk=len(here) > 2000).get_matching_blocks():
+        for a, b in ((block.a + n, block.b + n) for n in range(block.size)):
+            if last and last[0] + 1 == a:
+                extra[here[a - 1][0]] = [seen[n] for n in range(there[last[1]][0], there[b][0]) if _MARK.search(seen[n]) and not code[n]]
+            last = a, b
+    return _put_between(lines, _in_code(lines), extra, found)
 
 
 def lift_images(text: str) -> tuple[str, list[str]]:

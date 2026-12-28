@@ -99,3 +99,15 @@ def _want():
     from pagelamp.core import Want
 
     return Want(images=True)
+
+
+def test_pictures_that_the_second_reading_loses():
+    """They come from the whole page: only what stands between two lines of the text."""
+    from pagelamp.images import add_from_whole, mark_images
+
+    _, found = mark_images("".join(f'<img src="/{n}.png">' for n in range(5)), "https://x.test/")
+    mark = [f"\U0001013c{n}\U0001013c" for n in range(5)]
+    text = "# Lamps\n\nThe lamp was lit in [1810](https://x.test/a).\n\n## Oil\n\nIt burnt oil until 1900.\n\n```\nlight on\n```"
+    whole = "\n\n".join([mark[0], "Menu", "Lamps", mark[1], "The first lamp", "The lamp was lit in [1810](https://x.test/b).<sup>[1]</sup>",
+                         "Oil", "[edit]", f"{mark[2]} A can of oil", "It burnt oil until 1900.", f"```\n{mark[3]}\nlight on\n```", mark[4], "Contact"])
+    assert add_from_whole(text, whole, found) == text.replace("Lamps\n", "Lamps\n\n![](https://x.test/1.png)\n").replace("Oil\n", "Oil\n\n![](https://x.test/2.png)\n")
