@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from difflib import SequenceMatcher
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 import lxml.html
 
@@ -31,9 +31,7 @@ def _absolute(address: str, base: str) -> str:
         address = urljoin(base, address) if base else address
     except ValueError:
         return ""
-    for sign, code in ((" ", "%20"), ("(", "%28"), (")", "%29"), ("<", "%3C"), (">", "%3E"), ("\n", ""), ("\t", "")):
-        address = address.replace(sign, code)
-    return address
+    return re.sub(r"[\s()<>]", lambda m: "" if m[0] in "\r\n\t" else quote(m[0]), address)
 
 
 def _address(el, base: str) -> str:
@@ -105,18 +103,22 @@ def add_pictures(text: str, marked: str, found: list[str]) -> str:
     lines, seen = text.split("\n"), marked.split("\n")
     keys = [_key(line) for line in lines]
     words = [m[0][2:].rpartition("](")[0] if (m := _PICTURE.search(picture)) else "" for picture in found]
+    linked = [f"[{told}{picture[picture.rindex(']('):]}" if told and picture.startswith("[!") else told for told, picture in zip(words, found)]
     known = set(keys)
 
-    def seen_key(line: str) -> str:  # a table cell with nothing but a picture shows its description
-        told = _key(_MARK.sub(lambda m: words[int(m[1])] if int(m[1]) < len(words) else "", line))
-        return told if told in known else _key(line)
+    def seen_key(line: str) -> str:
+        """Without pictures, a link or a table cell with nothing but a picture shows its description."""
+        for told in (linked, words):
+            key = _key(_MARK.sub(lambda m: told[int(m[1])] if int(m[1]) < len(told) else "", line))
+            if key and key in known:
+                return key
+        return _key(line) or _MARK.sub("", line) + _SIGN * bool(_MARK.search(line))  # only a picture: like no line of the text
 
     seen_keys = [seen_key(line) for line in seen]
-    same: dict[int, int] = {}  # line of the other reading: line of the text
+    same: dict[int, int] = {}  # line of the second reading: line of the text
     for block in SequenceMatcher(None, keys, seen_keys, autojunk=len(keys) > 2000).get_matching_blocks():
         same.update((block.b + n, block.a + n) for n in range(block.size))
-    worded = [n for n, line in enumerate(seen) if _worded(line)]
-    own = set(worded)
+    own = {n for n, line in enumerate(seen) if _worded(line) or n in same and _MARK.search(line)}
     before, after = [None] * len(seen), [None] * len(seen)
     for order, into in ((range(len(seen)), before), (range(len(seen) - 1, -1, -1), after)):
         last = None
@@ -124,23 +126,26 @@ def add_pictures(text: str, marked: str, found: list[str]) -> str:
             into[n] = last
             last = n if n in own else last
 
+    code, fence = [False] * len(lines), ""
+    for n, line in enumerate(lines):
+        sign = re.match(r"\s*(`{3,}|~{3,})", line)
+        if sign:
+            fence = "" if fence and sign[1].startswith(fence) else fence or sign[1]
+        code[n] = bool(fence)
     extra: dict[int, list[str]] = {}  # pictures that stand alone, by the line of the text they follow
     for n, line in enumerate(seen):
         if not _MARK.search(line):
             continue
         if n in own:
-            if n in same:
+            if n in same and not code[same[n]]:
                 lines[same[n]] = line
-        elif not worded or before[n] in same:
-            extra.setdefault(same[before[n]] if worded else -1, []).append(line)
+        elif not own or before[n] in same:
+            extra.setdefault(same[before[n]] if own else -1, []).append(line)
         elif after[n] in same:
             extra.setdefault(same[after[n]] - 1, []).append(line)
-    closed, fence = [False] * len(lines), ""  # True: nothing can go behind this line, it is in a table or in code
-    for n, line in enumerate(lines):
-        sign = re.match(r"\s*(`{3,}|~{3,})", line)
-        if sign:
-            fence = "" if fence and sign[1].startswith(fence) else fence or sign[1]
-        closed[n] = bool(fence) or line.startswith("|") and n + 1 < len(lines) and lines[n + 1].startswith("|")
+    # True: nothing can go behind this line, it is in a table or in code
+    closed = [inside or line.startswith("|") and n + 1 < len(lines) and lines[n + 1].startswith("|")
+              for n, (line, inside) in enumerate(zip(lines, code))]
     out, waiting = [], extra.get(-1, [])
     for n in range(-1, len(lines)):
         if n >= 0:

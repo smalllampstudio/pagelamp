@@ -190,7 +190,7 @@ async def _read(args) -> int:
             # A file is named without its folder: that would put the name of the user into the output.
             source = os.path.basename(p.url) if p.url in files else p.url
             head = f"<!-- {source} · {p.mode} · {length}{_hidden_note(p)} -->\n"
-            first = p.markdown.lstrip().split("\n", 1)[0]
+            first = next((line for line in p.markdown.split("\n") if line.strip() and not line.startswith(("![", "[!["))), "")
             show_title = p.title and not first.startswith("# ") and not p.section \
                 and not (p.mode == "docx" and f"\n# {p.title}\n" in p.markdown)  # its title is its first heading
             parts.append(head + (f"# {p.title}\n\n" if show_title else "") + p.markdown)
@@ -511,12 +511,14 @@ def _looks_like_url(arg: str) -> bool:
 COMMANDS = {"read", "site", "watch", "map", "shot", "mcp", "serve", "setup", "report"}
 
 
-def _names_command(parser: argparse.ArgumentParser, argv: list[str]) -> bool:
-    """True when a command stands behind the options; in `--section setup report.pdf` it is a value."""
+def _command_at(parser: argparse.ArgumentParser, argv: list[str]) -> int | None:
+    """Where a command stands behind the options; in `--section setup report.pdf` it is a value."""
     read = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices["read"]
     flags = {name for action in read._actions if action.nargs == 0 for name in action.option_strings}
-    return any(word in COMMANDS and not (before.startswith("--") and "=" not in before and before not in flags)
-               for before, word in zip(["", *argv], argv))
+    for at, (before, word) in enumerate(zip(["", *argv], argv)):
+        if word in COMMANDS and not (before.startswith("-") and "=" not in before and before not in flags):
+            return at
+    return None
 
 
 def _files_of(names: list[str]) -> list[str]:
@@ -532,9 +534,11 @@ def main(argv: list[str] | None = None) -> None:
     _utf8_output()
     # `pagelamp https://...` is short for `pagelamp read https://...`, also with options in front
     parser = build_parser()
-    if argv and (_looks_like_url(argv[0]) or argv[0].startswith("--") and argv[0] not in ("--help", "--version")
-                 and not _names_command(parser, argv)):
+    if argv and _looks_like_url(argv[0]):
         argv.insert(0, "read")
+    elif argv and argv[0].startswith("-") and argv[0] not in ("-h", "--help", "--version"):
+        at = _command_at(parser, argv)
+        argv.insert(0, "read" if at is None else argv.pop(at))
     args = parser.parse_args(argv)
     if args.command in ("read", "shot") and args.timeout > 300:
         parser.error("--timeout must be 300 seconds or less")

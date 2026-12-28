@@ -67,6 +67,22 @@ def test_pictures_leave_the_text_alone():
     assert page.replace("![shop](https://x.test/0.png)\n\n", "").replace(r"![one \| first](https://x.test/1.png)", r"one \| first") == plain
 
 
+@pytest.mark.parametrize("html, shown", [
+    ('<p><a href="/big.jpg"><img src="/b.jpg" alt="The burner"></a> The burner sits under the glass.</p>',
+     "[![The burner](https://x.test/b.jpg)](https://x.test/big.jpg) The burner sits under the glass."),
+    ('<ul><li>One</li><li><a href="/big.jpg"><img src="/b.jpg" alt="The burner"></a></li></ul>', "[![The burner](https://x.test/b.jpg)](https://x.test/big.jpg)"),
+    ('<p>Before.</p><p><img src="/Bild 9.57\u202fAM.png" alt=""></p>', "![](https://x.test/Bild%209.57%E2%80%AFAM.png)"),
+])
+def test_a_picture_with_its_link(html, shown):
+    page = read(f"<html><body><main><h1>Lamps</h1><p>{TEXT}</p>{html}<p>{TEXT}</p></main></body></html>", images=True)
+    assert page.markdown.count(shown) == 1 and page.markdown.count("big.jpg") == shown.count("big.jpg")
+
+
+def test_no_picture_in_code():
+    html = f'<html><body><main><h1>Lamps</h1><p>{TEXT}</p><pre>a = 1 <img src="/copy.png" alt="Copy the code"></pre><p>{TEXT}</p></main></body></html>'
+    assert "copy.png" not in read(html, images=True).markdown
+
+
 def test_only_the_figure():
     page = read(images=True, selector="figure")
     assert page.ok and "burner%20%281%29.jpg" in page.markdown and "The burner before cleaning" in page.markdown

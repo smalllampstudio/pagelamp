@@ -104,142 +104,152 @@ def _join(pages: dict[int, str]) -> str:
     return "\n\n".join(f"<!-- page {n} -->\n\n{text}" for n, text in sorted(pages.items()) if text)
 
 
+# ---- headers, footers and page numbers ----
+#
+# LiteParse leaves out lines at the top and bottom of pages that look alike. In a file of eight
+# invoices these are also the numbers, dates and totals. So a page is only read without them when
+# every line left out is certain to be a page number, or a title that repeats page after page.
+# Every other page is read whole, and nothing is moved.
+
 _NUMBER = re.compile(r"\d+")
-_ROMAN = re.compile(r"^[ivxlc]+\s+(?=\S)|(?<=\S)\s+[ivxlc]+$")
-_LABEL = re.compile(r"[^\W\d_][^:：]{1,40}[:：](?=\s*\S)(?!//)")
-_FIELD = re.compile(rf"^{_LABEL.pattern}|[$€£¥]|\d[.,]\d\d(?![\d.])")  # "Passed: yes", "Total 310.50"
 _PAGE_WORD = r"(?:pages?|pg|p|seite|página|pagina|pág|pag|strana|strona|sida|side|sivu|стр|страница|trang|halaman|第|페이지|ページ|頁|页)"
-_TOTAL = r"(?: ?(?:/|of|von|de|di|sur|av|из|z) ?\d+)"
-_PAGE = re.compile(rf"\W*(?:{_PAGE_WORD}\W{{0,3}}\d+{_TOTAL}?|\d+{_TOTAL}?\W{{0,3}}{_PAGE_WORD}|\d+{_TOTAL}?)\W*", re.I)
-_MARKUP = re.compile(r"(?<=\])\((?:[^()\s]|\([^()\s]{0,200}\)){0,2000}\)|</?[a-z]{1,8}>")
-_DROP_SIGNS = re.compile(r"[\W_]+")
+_TOTAL = r"(?: ?(?:/|of|von|de|di|sur|av|из|z|共) ?\d+)"
+_ROMAN = r"(?:[ivxl]{1,8}|[IVXL]{1,8})"
+_PAGE = re.compile(rf"\W*(?:{_PAGE_WORD}\W{{0,3}}(?:\d+|{_ROMAN}){_TOTAL}?|\d+{_TOTAL}?\W{{0,3}}{_PAGE_WORD}(?:\W{{0,3}}共?\W?\d+\W?{_PAGE_WORD})?|\d{{1,5}}{_TOTAL}?|{_ROMAN})\W*", re.I)
+_MONEY = re.compile(r"[$€£¥]|\d[.,]\d\d(?![\d.])")
+_VALUE = re.compile(rf"[^\W\d_][^:：]{{1,40}}[:：](?=\s*\S)(?!//)|{_MONEY.pattern}")  # "Passed: yes", "Total 310.50"
+_FEW = 3  # pages in a row on which a line has to stand
+_MANY = 8  # pages that make a pattern certain where a few could be chance
 
 
 def _letters(text: str) -> str:
-    return _DROP_SIGNS.sub("", text)
-
-
-def _bare(markdown: str) -> str:
-    """The letters of a Markdown text without link addresses and tags."""
-    return _letters(_MARKUP.sub("", markdown))
-
-
-def _has(letters: str, words: str) -> bool:
-    """True when most of the words are there; a footnote sign or a hyphen may stand between them."""
-    words = _letters(words)
-    if words in letters or len(words) < 16:
-        return words in letters
-    pieces = [words[n:n + 8] for n in range(0, len(words) - 7, 4)]
-    return sum(piece in letters for piece in pieces) >= .5 * len(pieces)
+    return re.sub(r"[\W_]+", "", text)
 
 
 @dataclass
-class _Line:
-    """A line at the edge of a page that LiteParse left out."""
+class _Row:
+    """A line at the edge of a page that LiteParse left out, or a part of one."""
     page: int
-    top: bool
-    parts: list[str]  # what a wide space separates
-    large: bool = False  # in larger type than the text of the page
+    title: str  # without the page number
+    number: str = ""  # what may be the page number
     text: str = ""
+    sure: bool = False  # a title or a page number, nothing else
+    first: bool = False  # where a title stands for the first time
+    often: bool = False  # on so many pages that it is no question of a form
 
-    def __post_init__(self):
-        self.text = "  ".join(self.parts)
 
-
-def _left_out(page) -> list[_Line]:
-    there = _bare(page.markdown or "")
+def _left_out(page) -> list[_Row]:
     rows = [line.strip() for line in page.text.splitlines() if _letters(line)]
-    sizes = sorted(item.font_size or 0 for item in page.text_items)
-    usual = sizes[len(sizes) // 2] if sizes else 0
-    large = {_letters(item.text) for item in page.text_items if (item.font_size or 0) > 1.2 * usual} - {""}
+    markdown = re.sub(r"(?<=\])\([^()\s]*\)|</?[a-z]{1,8}>", "", page.markdown or "")
+    plain, there = _letters(page.text), _letters(markdown)
+    numbers = Counter(_NUMBER.findall(page.text)) - Counter(_NUMBER.findall(markdown))
+
+    def missing(row: str) -> bool:
+        words = _letters(row)
+        if words in there:
+            return plain.count(words) > there.count(words)
+        if len(words) < 16 or any(numbers[number] for number in _NUMBER.findall(row)):
+            return True
+        pieces = [words[n:n + 8] for n in range(0, len(words) - 7, 4)]  # a footnote sign or a hyphen may stand between
+        return sum(piece in there for piece in pieces) < .5 * len(pieces)
+
     out = []
     for at, row in enumerate(rows):
-        if at < EDGE or at >= len(rows) - EDGE:
-            parts = [part for part in re.split(r"\s{3,}", row) if not _has(there, part)]
-            if parts:
-                out.append(_Line(page.page_num, at < EDGE, parts, any(words in _letters(row) for words in large)))
+        if (at < EDGE or at >= len(rows) - EDGE) and missing(row):
+            parts = re.split(r"\s{3,}", row)
+            number = next((part for part in (parts[-1], parts[0]) if _PAGE.fullmatch(part)), "")
+            if not number and (m := re.search(rf"\s({_ROMAN}|\d{{1,5}})$|^({_ROMAN}|\d{{1,5}})\s", row)) and not _NUMBER.search(m[0]):
+                number = m[0]
+            title = " ".join((row[:-len(number)] if number and row.endswith(number) else row[len(number):] if number else row).split())
+            out.append(_Row(page.page_num, title, number.strip(), row))
     return out
 
 
-def _without_page_number(lines: list[_Line]) -> list[_Line]:
-    """The same lines without the part that is the number of the page. Only what is certain goes: a
-    number that stands alone and is close to the count of the pages, one next to a word for "page",
-    or in a long line exactly the count, which the page marks show too. "Invoice 1001", then
-    "Invoice 1002" on the next page and so on stays."""
-    out = []
-    for n, part in enumerate(lines[0].parts):
-        same = [line.parts[n] for line in lines if len(line.parts) > n]
-        far = Counter(int(m[0]) - line.page for line, text in zip(lines, same) if (m := _NUMBER.search(text)) and len(m[0]) < 6)
-        steps, often = far.most_common(1)[0] if far else (0, 0)
-        counts = often >= .8 * len(same) and (len(set(same)) > 1 or len(lines) == 1)
-        if counts and _PAGE.fullmatch(part) and (abs(steps) <= 50 or re.search(r"[^\W\d]", part)):
-            continue
-        out.append(n)
-    number = _page_column(lines) if len(out) == len(lines[0].parts) else None
-    if number is not None and not lines[0].large and len(re.findall(r"[^\W\d_]{2,}", lines[0].text)) >= 4:
-        found = [list(_NUMBER.finditer(line.text))[number] for line in lines]
-        return [replace(line, parts=[(line.text[:m.start()] + line.text[m.end():]).strip()]) for line, m in zip(lines, found)]
-    return [replace(line, parts=[part for n, part in enumerate(line.parts) if n in out or n >= len(lines[0].parts)]) for line in lines]
+def _runs(pages: list[int]) -> set[int]:
+    """The pages that belong to a run of at least three: every page, or every second one."""
+    out: set[int] = set()
+    there = set(pages)
+    for page in there:
+        for step in (1, 2):
+            run = [page + step * n for n in range(-_FEW + 1, _FEW)]
+            if any(all(p in there for p in run[at:at + _FEW]) for at in range(_FEW)):
+                out.add(page)
+    return out
 
 
-def _page_column(lines: list[_Line]) -> int | None:
-    """Which number of these lines is the page, when nothing else changes in them."""
-    changing = [(n, column) for n, column in enumerate(zip(*(_NUMBER.findall(line.text) for line in lines))) if len(set(column)) > 1]
-    if len(lines) > 2 and len(changing) == 1 and all(int(number) == line.page for number, line in zip(changing[0][1], lines)):
-        return changing[0][0]
-    return None
+def _judge(rows: list[_Row]) -> None:
+    """Mark the rows that are page numbers or repeating titles for sure."""
+    def mark(same: list[_Row]) -> None:
+        for row in same:
+            row.sure, row.often = True, row.often or len(same) >= _MANY
+        same[0].first = True
+
+    numbers: dict[int, set[int]] = {}
+    for row in rows:
+        if m := _NUMBER.search(row.number):
+            numbers.setdefault(int(m[0]) - row.page, set()).add(row.page)
+    counted = {far: _runs(list(pages)) for far, pages in numbers.items() if abs(far) <= 50 or len(pages) >= 20}
+
+    def is_page(row: _Row) -> bool:
+        m = _NUMBER.search(row.number)
+        return not row.number or not m or row.page in counted.get(int(m[0]) - row.page, ())
+
+    titles: dict[str, list[_Row]] = {}
+    for row in rows:
+        if row.title:
+            titles.setdefault(row.title, []).append(row)
+        elif is_page(row):
+            row.sure = row.often = True
+    for title, same in titles.items():
+        run = _runs([row.page for row in same])
+        same = [row for row in same if row.page in run]
+        # "Free copies: https://..." on many pages is a title, "Passed: yes" is not
+        value = _MONEY if len(run) >= _MANY and len(_letters(title)) >= 30 else _VALUE
+        if same and len(_letters(title)) >= 8 and not value.search(title) and all(map(is_page, same)):
+            mark(same)
+    # A long title with the number of the page inside it, "L 119/12 EN Official Journal of ..."
+    inside: dict[str, list[_Row]] = {}
+    for row in rows:
+        if len(re.findall(r"[^\W\d_]{2,}", row.text)) >= 4 and not _MONEY.search(row.text):
+            for m in re.finditer(rf"(?<!\d){row.page}(?!\d)", row.text):
+                inside.setdefault(" ".join(f"{row.text[:m.start()]}#{row.text[m.end():]}".split()), []).append(row)
+    for same in inside.values():
+        if len(same) >= _MANY:
+            mark(same)
+
+
+def _cut(line: str, words: str, start: bool) -> str:
+    """The line without these letters at its start or its end; a header can run into a paragraph."""
+    letters = _letters(line)
+    if letters == words:
+        return ""
+    if len(words) < 8 or not (letters.startswith(words) if start else letters.endswith(words)):
+        return line
+    places = [n for n, sign in enumerate(line) if _letters(sign)]
+    return line[places[len(words)]:] if start else line[:places[-len(words) - 1] + 1]
 
 
 def _keep_content(pages: list, again) -> dict[int, str]:
-    """Put back what LiteParse took for a header or footer and is not: in a file of eight invoices
-    the lines "Invoice 4417" and "Total due: 310.50" have the same place and words on every page.
-    A title that repeats is kept once. `again(numbers)` reads pages with their headers and footers."""
+    """The text of the pages. `again(numbers)` reads pages with their headers and footers."""
     out = {page.page_num: (page.markdown or "").strip() for page in pages}
-    everything = _bare("\n".join(out.values()))
-    groups: dict[str, list[_Line]] = {}
-    for page in pages:
-        for line in _left_out(page):
-            label = _LABEL.match(line.text)  # the lines "Passed: yes" and "Passed: no" belong together
-            groups.setdefault(label[0] if label else _NUMBER.sub("0", _ROMAN.sub("", line.text)), []).append(line)
-    once: dict[int, list[_Line]] = {}
-    drop: dict[int, set[str]] = {}
-    whole: dict[int, list[_Line]] = {}  # pages with content among the lines that were left out
-    for lines in groups.values():
-        short = _without_page_number(lines)
-        for line in lines:
-            drop.setdefault(line.page, set()).add(_letters(line.text))
-        kept = [line for line in short if re.search(r"[^\W\d_]{2}", line.text)]
-        if not kept:
-            continue
-        titles = {_letters(_ROMAN.sub("", line.text)) for line in kept}
-        if len(titles) > 1 or len(lines) > 1 and _FIELD.search(kept[0].text):
-            for line in kept:
-                whole.setdefault(line.page, []).append(line)
-                drop[line.page].discard(_letters(line.text))
-        elif not _has(everything, _ROMAN.sub("", kept[0].text)):
-            once.setdefault(kept[0].page, []).append(replace(kept[0], large=False))
-    for number, text in (again(sorted(whole)) if whole else {}).items():
-        text = _less(text, out[number], drop[number])
-        if {_letters(line) for line in out[number].splitlines()} <= {_letters(line) for line in text.splitlines()}:
-            out[number] = text
-        else:  # a header that ran into a paragraph: the lines are put above and below instead
-            once.setdefault(number, []).extend(whole[number])
-    for number, lines in once.items():
-        lines = [line for line in lines if not _has(_bare(out[number]), line.text)]
-        out[number] = "\n\n".join(filter(None, [*("# " * line.large + line.text for line in lines if line.top), out[number], *(line.text for line in lines if not line.top)]))
+    rows = [row for page in pages for row in _left_out(page)]
+    _judge(rows)
+    everything = _letters("\n".join(out.values()))
+    whole = {row.page for row in rows if not row.sure or row.first and _letters(row.title) not in everything}
+    if whole:
+        drop: dict[int, set[str]] = {}
+        for row in rows:
+            if row.often and not row.first:
+                drop.setdefault(row.page, set()).add(_letters(row.text))
+        for number, text in again(sorted(whole)).items():
+            lines = text.strip().splitlines()
+            used = [n for n, line in enumerate(lines) if line.strip()]
+            for n in {*used[:EDGE], *used[-EDGE:]}:
+                for words in drop.get(number, ()):
+                    if "|" not in lines[n]:
+                        lines[n] = _cut(lines[n], words, start=n in used[:EDGE])
+            out[number] = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     return out
-
-
-def _less(text: str, clean: str, drop: set[str]) -> str:
-    """A page with its headers and footers, without those that are only a title or the page number."""
-    known = {_letters(line) for line in clean.splitlines()}
-    lines = text.strip().splitlines()
-    used = [n for n, line in enumerate(lines) if line.strip()]
-    for n in {*used[:EDGE], *used[-EDGE:]}:
-        words = _letters(lines[n])
-        if words not in known and (words in drop or _PAGE.fullmatch(lines[n].strip(" #*_"))):
-            lines[n] = ""
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 # ---- scans ----
@@ -259,10 +269,9 @@ def _is_scan(page) -> bool:
         return True
     if words < 12 and reasons & {"scanned", "no-text"}:  # not an empty page
         return bool((found.image_coverage or 0) > .02 or found.full_page_image or reasons & {"scanned", "vector-text"})
-    # A stamp, or the name of the scanning app, on the edge of a scanned page
-    edge = .12 * page.height
-    return bool("sparse-text" in reasons and found.full_page_image and (found.text_length or 0) < 200
-                and all(item.y + item.height < edge or item.y > page.height - edge for item in page.text_items if item.text.strip()))
+    # A scan with a stamp, the name of an app or a signature on it, or a picture with some words
+    large = found.full_page_image or (found.largest_image_coverage or 0) > .6
+    return bool("sparse-text" in reasons and large and (found.text_length or 0) < 400)
 
 
 _EAST = r"[\u3001-\u303f\u3041-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff60]"  # Chinese and Japanese: no space between words
@@ -305,7 +314,7 @@ def read_pdf(body: bytes, furniture: bool = False) -> Read:
             read = 0
             for page in seen.pages:
                 text, before = (page.markdown or "").strip(), pages[page.page_num]
-                if text and (_unreadable(before) or len(text.split()) > len(before.split()) + 5 or not before):
+                if text and (not before or _unreadable(before) or len(text.split()) > len(before.split()) + 20):
                     pages[page.page_num] = _tight(text, page.text or "")
                     read += 1
             which = "this scan was" if len(pages) == 1 else "1 scanned page was" if read == 1 else f"{read} scanned pages were"
@@ -315,7 +324,6 @@ def read_pdf(body: bytes, furniture: bool = False) -> Read:
             if len(scans) > len(some):
                 notes.append(f"{len(scans) - len(some)} more scanned pages were not read")
         elif any(pages.values()):
-            which = "this page looks like a scan; its text is" if len(pages) == 1 else \
-                f"{len(scans)} of {len(pages)} pages look like scans; their text is"
-            note = f"{which} missing here. Run `pagelamp setup --ocr` once to read scans"
+            which = "this page is" if len(pages) == 1 else f"{len(scans)} of {len(pages)} pages: each is"
+            note = f"{which} mostly a picture, maybe a scan. Text in the picture is missing here; run `pagelamp setup --ocr` once to read scans"
     return Read(_join(pages), _title(body), "; ".join(filter(None, [*notes, note])) or None, scanned=len(scans))

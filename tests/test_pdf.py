@@ -136,7 +136,24 @@ def test_page_numbers_go(line):
     text = read(make_pdf(*[[*body(600), (290, 40, 9, line.format(n))] for n in range(1, 7)])).markdown
     assert not re.search(r"\d", re.sub(r"<!-- page \d+ -->", "", text))
     text = read(make_pdf(*[[(72, 760, 9, "Lamp Quarterly"), (500, 760, 9, line.format(n)), *body(600)] for n in range(1, 7)])).markdown
-    assert text.count("Lamp Quarterly") == 1 and not re.search(r"\d", re.sub(r"<!-- page \d+ -->", "", text))
+    assert text.count("Lamp Quarterly") == 1 and not re.search(r"\d", re.sub(r"<!-- page \d+ -->", "", text.split("<!-- page 2")[1][5:]))
+
+
+@pytest.mark.parametrize("lines", [
+    [["12/06/2026", "Dear Anna,"], ["13/06/2026", "Dear Tom,"], ["14/06/2026", "Dear Lucia,"]],
+    [["2019", "The first year"], ["2020", "The second year"], ["2021", "The third year"]],
+    [["41%", "of the guests"], ["48%", "of the staff"], ["55%", "of the owners"]],
+    [["Table 1", "Anna Berg"], ["Table 2", "Tom Reed"], ["Table 3", "Lucia Rossi"]],
+    [["Invoice 1", "Berg Hotels"], ["Invoice 2", "Reed Marine"], ["Invoice 3", "Berg Hotels"]],
+    [["Do you drive?", "Yes"], ["Do you smoke?", "Yes"], ["Do you swim?", "Yes"]],
+    [["Handout for day 1 of the course", "Oil"], ["Handout for day 2 of the course", "Wick"], ["Handout for day 3 of the course", "Glass"]],
+])
+def test_short_forms_keep_every_line_in_its_place(lines):
+    pages = [[(72, 740 - 22 * n, 11, line) for n, line in enumerate([*page, *WORDS])] for page in lines]
+    pages = [[*page, (72, 60, 11, "Total"), (400, 60, 11, f"{n},204.10")] for n, page in enumerate(pages, 3)]
+    text = " ".join(re.sub(r"[#*]", "", read(make_pdf(*pages)).markdown).split())
+    for n, page in enumerate(lines, 1):
+        assert f"<!-- page {n} --> {' '.join([*page, *WORDS])} Total {n + 2},204.10" in text
 
 
 def test_empty_pages_are_no_scans():
@@ -207,7 +224,7 @@ def test_some_pages_are_scans(monkeypatch, tmp_path):
     writer.write(out)
     page = read(out.getvalue())
     assert page.ok and "Annual lamp report" in page.markdown
-    assert page.note.startswith("1 of 2 pages look like scans; their text is missing here")
+    assert page.note.startswith("1 of 2 pages: each is mostly a picture, maybe a scan")
 
 
 @pytest.mark.skipif("eng" not in P.ocr_languages(), reason="needs `pagelamp setup --ocr`")
@@ -273,6 +290,16 @@ def test_a_value_that_is_also_a_command(tmp_path, capsys):
     assert not end.value.code and "# Setup" in capsys.readouterr().out
 
 
+def test_options_in_front(tmp_path, capsys):
+    path, out = tmp_path / "a.pdf", tmp_path / "a.md"
+    path.write_bytes(make_pdf(REPORT))
+    for words in (["-o", str(out), str(path)], ["--full-page", "read", "-o", str(out), str(path)]):
+        out.unlink(missing_ok=True)
+        with pytest.raises(SystemExit) as end:
+            main(words)
+        assert not end.value.code and "# Annual lamp report" in out.read_text()
+
+
 def test_a_stamp_on_a_scan_is_not_its_text(monkeypatch, tmp_path):
     """Phone apps write their name on every page they scan, courts a line with the case."""
     from pypdf import PdfReader, PdfWriter, Transformation
@@ -284,7 +311,7 @@ def test_a_stamp_on_a_scan_is_not_its_text(monkeypatch, tmp_path):
     out = io.BytesIO()
     writer.write(out)
     monkeypatch.setattr(P, "ocr_folder", lambda: tmp_path)
-    assert read(out.getvalue()).note.startswith("2 of 2 pages look like scans")
+    assert read(out.getvalue()).note.startswith("2 of 2 pages: each is mostly a picture")
 
 
 def test_text_that_can_be_read_is_never_replaced():
@@ -292,7 +319,7 @@ def test_text_that_can_be_read_is_never_replaced():
 
     def page(text, *reasons, picture=0.0):
         return Box(text=text, height=792, text_items=[], complexity=Box(
-            reasons=list(reasons), image_coverage=picture, full_page_image=picture > .9, text_length=len(text)))
+            reasons=list(reasons), image_coverage=picture, largest_image_coverage=picture, full_page_image=picture > .9, text_length=len(text)))
     words = " ".join(WORDS)
     assert not P._is_scan(page(words, "garbled")) and not P._is_scan(page(words, "garbled", "no-text"))
     assert P._is_scan(page("\x03-\x07\x05 \x0e\x0f\x03 fi \x10\x08", "garbled"))

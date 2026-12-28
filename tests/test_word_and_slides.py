@@ -84,6 +84,8 @@ def test_built_in_styles_for_a_list_inside_a_list():
     body = (p("a", style="ListBullet"), p("b", style="ListBullet2"), p("c", style="ListBullet"), p("Then."),
             p("d", style="ListNumber"), p("e", style="ListNumber2"), p("f", style="ListNumber2"), p("g", style="ListNumber"))
     assert word(*body, styles=styles, numbering=numbering) == "- a\n  - b\n- c\n\nThen.\n\n1. d\n   1. e\n   2. f\n2. g"
+    note = (*body[4:7], p("Note."), p("h", style="ListNumber2"), p("i", style="ListNumber"))
+    assert word(*note, styles=styles, numbering=numbering) == "1. d\n   1. e\n   2. f\n\nNote.\n\n3. h\n\n2. i"
     alone = (p("Bring:"), p("b", style="ListBullet2"), p("c", style="ListBullet2"), p("Then."), p("e", style="ListNumber2"), p("f", style="ListNumber2"))
     assert word(*alone, styles=styles, numbering=numbering) == "Bring:\n\n- b\n- c\n\nThen.\n\n1. e\n2. f"
 

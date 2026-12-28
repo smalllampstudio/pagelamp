@@ -68,6 +68,8 @@ def mark_numbers(body: bytes) -> bytes:
     seen: set[tuple[str, int]] = set()
     marked = moved = False
     above: list[int] = []  # how far in the styles of the list items right above are
+    before: list[int] = []  # the same, for the items in front of a paragraph between them
+    outer = 0  # levels without an item since that paragraph
     for p in doc.iter(_W + "p"):
         num, depth = _val(p, "pPr/numPr/numId"), _val(p, "pPr/numPr/ilvl")
         name = style = _val(p, "pPr/pStyle")
@@ -78,16 +80,19 @@ def mark_numbers(body: bytes) -> bytes:
             depth = depth or styled
             name = parent.get(name)
         if num not in lists:
-            above = []
+            above, before, outer = [], above or before, 0
             continue
         deep = inside.get(style, 0) if _val(p, "pPr/numPr/numId") is None else _int(depth)
-        above = [*(d for d in above if d < deep), deep]
+        if not above and before and before[-1] == deep:  # goes on after a note or a picture
+            above, outer = before, len(before) - 1
+        above, before = [*(d for d in above if d < deep), deep], []
+        outer = min(outer, len(above) - 1)
         if _val(p, "pPr/numPr/numId") is None:  # its style makes it a list
             if style in inside and not _int(depth) and len(above) > 1:  # "List Bullet 2" is a list of its own, only set further in
                 depth = str(len(above) - 1)
                 moved = _add_level(numbering, lists[num][0], levels, len(above) - 1) or moved
             made = etree.Element(_W + "numPr")
-            etree.SubElement(made, _W + "ilvl").set(_W + "val", str(_int(depth)))
+            etree.SubElement(made, _W + "ilvl").set(_W + "val", str(max(0, _int(depth) - outer)))
             etree.SubElement(made, _W + "numId").set(_W + "val", num)
             p.find(_W + "pPr").append(made)
         kind, begin = lists[num]
