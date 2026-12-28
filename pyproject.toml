@@ -30,6 +30,7 @@ dependencies = [
   "lxml>=5",
   "cssselect>=1.2",
   "trafilatura>=2.4,<3",
+  "liteparse>=2.26,<3",
   "pypdf>=5",
   "mammoth>=1.6",
   "python-pptx>=1.0",

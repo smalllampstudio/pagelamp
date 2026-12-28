@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 (not released yet)
+
+- **PDFs come out with their headings, paragraphs, lists and tables.** Until now a PDF was plain text, line by line. The layout is found by [LiteParse](https://github.com/run-llama/liteparse), which brings its own PDFium and needs nothing else. On the 200 PDFs of opendataloader-bench the score went from 0.575 to 0.865: tables from 0 to 0.780, headings from 0 to 0.770, reading order from 0.868 to 0.909. 200 pages take about two seconds. The install grows by about 37 MB.
+- `--outline` and `--section` work on PDFs.
+- A header or footer that repeats on every page of a PDF appears once, and page numbers are left out; `--full-page` keeps them all. Lines that only look alike, such as the number and the total of each invoice in one file, stay.
+- **Scanned PDFs can be read.** Run `pagelamp setup --ocr` once (about 4 MB, for English). From then on, pages that are only a picture of text are read with Tesseract, on your computer, and a note says so. Other languages: `pagelamp setup --ocr deu` or `--ocr eng+chi_sim`. Old handwriting is mostly not recognised.
+- When some pages of a PDF are scans that were not read, a note says how many. A PDF with a password says that it is locked.
+- **`--images` keeps the pictures of a web page's text** as `![description](address)`. Icons, pictures that count visits, and those of menus and side columns stay out. MCP `read_page` has `include_images`, the HTTP API `images`.
+- Word: items in the styles "List Bullet 2" and "List Number 2" (up to 5) are set inside the item above them.
+- `pagelamp *.pdf` works in the Windows command line, and options may come before the address: `pagelamp --outline report.pdf`.
+- `--why` no longer says "nothing was left out" for files, where it does not list the parts.
+
 ## 0.2.0
 
 This version is much smaller, starts faster, and has a reader of its own for pages that are not news articles. Until now every page went through an article reader made for news, and repairs were added afterwards. The new reader goes through the page once, leaves out whole parts (menus, footers, pop-ups, boxes with other products) for a reason it writes down, and turns the rest into Markdown in the order of the page. Articles and news keep the reader they had.

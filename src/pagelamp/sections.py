@@ -11,6 +11,7 @@ _UNDERLINE = re.compile(r" {0,3}(=+|-+)[ \t]*$")
 # A line that cannot be the text of an underlined heading: a list, quote, table, heading or indented code.
 _NOT_A_TITLE = re.compile(r"\s*$| {4}|\t| {0,3}(?:[-*+>|]|\d{1,9}[.)] |#{1,6}(?:\s|$)|(?:[-*_] *){3,}$|`{3}|~{3})")
 _FRONT_MATTER = re.compile(r"[\w.-]+[ \t]*:")
+_PAGE_MARK = re.compile(r"<!-- page \d+ -->")  # of a PDF, see pdf.py
 MAX_TITLE = 1000  # characters of a heading line that are looked at
 MAX_OUTLINE = 6000  # characters; a longer outline leaves out its deepest headings
 
@@ -138,7 +139,8 @@ def find_sections(text: str, underlined: bool = False) -> list[Section]:
     found = _headings(text, underlined)
     out: list[Section] = []
     first = found[0][0] if found else len(text)
-    if text[:first].strip():
+    before = text[:first].strip()
+    if before and not _PAGE_MARK.fullmatch(before):
         out.append(Section(0, "(text before the first heading)", 0, 0, first))
     ends = [len(text)] * len(found)
     depths = []

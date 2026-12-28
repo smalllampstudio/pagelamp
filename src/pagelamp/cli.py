@@ -5,6 +5,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 
 from . import __version__
@@ -94,6 +95,10 @@ def _print_hidden(p: Page) -> None:
 
 
 def _print_left_out(p: Page) -> None:
+    if p.left_out is None and p.mode not in ("http", "browser", "html"):
+        print(f"pagelamp: {p.url}: --why lists parts of web pages; pictures, page numbers, and headers that "
+              "repeat on every page are left out of files", file=sys.stderr)
+        return
     parts = p.left_out or []
     if not parts:
         print(f"pagelamp: {p.url}: nothing was left out", file=sys.stderr)
@@ -112,6 +117,7 @@ def _print_left_out(p: Page) -> None:
 
 async def _read(args) -> int:
     async with Reader(_settings(args)) as reader:
+        args.urls = _files_of(args.urls)
         files = {u for u in args.urls if _is_local_file(u)}
         missing = {u for u in args.urls if u not in files and _looks_like_missing_file(u)}
         web = [u for u in args.urls if u not in files and u not in missing]
@@ -120,7 +126,7 @@ async def _read(args) -> int:
                                          start=args.start, selector=args.selector,
                                          wait_for=args.wait_for, section=args.section, outline=args.outline,
                                          keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
-                                         why=args.why, keep=args.keep) if web else []
+                                         why=args.why, keep=args.keep, images=args.images) if web else []
         by_url = dict(zip(web, fetched))
         for path in files:
             try:
@@ -135,7 +141,7 @@ async def _read(args) -> int:
                                                    raw=args.full_page, max_chars=args.max_chars,
                                                    start=args.start, keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
                                                    section=args.section, outline=args.outline,
-                                                   why=args.why, keep=args.keep, selector=args.selector)
+                                                   why=args.why, keep=args.keep, selector=args.selector, images=args.images)
             by_url[path].url = path
         for path in missing:
             by_url[path] = Page(url=path, ok=False, mode="file", error="there is no such file")
@@ -359,6 +365,22 @@ def _setup(always: bool = False) -> int:
     return 0
 
 
+def _setup_ocr(wanted: str) -> int:
+    """Fetch what is needed to read scanned PDF pages: one small file for each language."""
+    from .pdf import download_ocr, ocr_languages
+
+    for language in filter(None, re.split(r"[+, ]+", wanted)):
+        try:
+            path = download_ocr(language)
+        except Exception as e:
+            print(f"pagelamp: could not fetch the text recognition file for {language}: {e}", file=sys.stderr)
+            return 1
+        print(f"Saved {path} ({path.stat().st_size / 1e6:.0f} MB)")
+    print(f"Scanned PDF pages are now read as: {', '.join(ocr_languages())}. Fewer languages read faster and better; "
+          "delete the files of those you do not need.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="pagelamp",
@@ -386,6 +408,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--mode", choices=MODES, default="auto",
                    help="auto: plain request first, browser only when needed (default)")
     r.add_argument("--full-page", action="store_true", help="keep menus, footers and sidebars")
+    r.add_argument("--images", action="store_true", help="keep the pictures of web pages, as ![description](address)")
     r.add_argument("--max-chars", type=_positive, help="cut each page at this many characters")
     r.add_argument("--timeout", type=_positive, default=30, help="seconds per page (default 30, at most 300)")
     r.add_argument("--start", type=int, default=0,
@@ -436,8 +459,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=_port, default=8787)
 
-    st = sub.add_parser("setup", help="check for a browser, and download a small one if there is none")
+    st = sub.add_parser("setup", help="check for a browser, and download a small one if there is none; --ocr is for scanned PDFs")
     st.add_argument("--download", action="store_true", help="download it even when Chrome is installed")
+    st.add_argument("--ocr", metavar="LANGUAGES", nargs="?", const="eng",
+                    help="instead of a browser, fetch what reads scanned PDF pages (about 4 MB, once); "
+                         "for other languages than English: --ocr deu or --ocr eng+chi_sim")
 
     rp = sub.add_parser("report", parents=[common],
                         help="report a page PageLamp read badly: opens a filled-in GitHub issue")
@@ -482,11 +508,23 @@ def _looks_like_url(arg: str) -> bool:
     return not arg.startswith("-") and ("://" in arg or "." in arg or arg.startswith("localhost"))
 
 
+COMMANDS = {"read", "site", "watch", "map", "shot", "mcp", "serve", "setup", "report"}
+
+
+def _files_of(names: list[str]) -> list[str]:
+    """The files that `*.pdf` stands for: Windows leaves that to the program."""
+    from glob import glob
+
+    return [found for name in names
+            for found in ("://" not in name and re.search(r"[*?]", name) and sorted(glob(name)) or [name])]
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     _utf8_output()
-    # `pagelamp https://...` is short for `pagelamp read https://...`
-    if argv and _looks_like_url(argv[0]):
+    # `pagelamp https://...` is short for `pagelamp read https://...`, also with options in front
+    if argv and (_looks_like_url(argv[0]) or argv[0].startswith("--") and argv[0] not in ("--help", "--version")
+                 and not COMMANDS.intersection(argv)):
         argv.insert(0, "read")
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -512,4 +550,4 @@ def main(argv: list[str] | None = None) -> None:
         from .http_server import serve
         serve(args.host, args.port, _settings(args))
     elif args.command == "setup":
-        sys.exit(_setup(args.download))
+        sys.exit(_setup_ocr(args.ocr) if args.ocr is not None else _setup(args.download))
