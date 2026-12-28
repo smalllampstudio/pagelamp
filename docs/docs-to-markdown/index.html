@@ -20,7 +20,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/docs-to-markdown/#page","url":"https://pagelamp.smalllampstudio.com/docs-to-markdown/","name":"Docs site to Markdown from the command line | PageLamp","description":"Read a whole documentation section into one Markdown file with one command, or take a single chapter. Free, open source, runs on your own computer.","inLanguage":"en","dateModified":"2026-12-27","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Turn a docs site into Markdown","item":"https://pagelamp.smalllampstudio.com/docs-to-markdown/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/docs-to-markdown/#faq","mainEntity":[{"@type":"Question","name":"How do I give the docs to Claude, ChatGPT or Cursor?","acceptedAnswer":{"@type":"Answer","text":"Attach llms-full.txt to the chat, or save it in your project folder and point the assistant to it. If your assistant supports MCP, it can also read the pages itself: see reading whole pages in Claude Code."}},{"@type":"Question","name":"How long does a large site take?","acceptedAnswer":{"@type":"Answer","text":"Requests to one site are about a second apart, so 26 pages took 27 seconds and 300 pages take at least five minutes."}},{"@type":"Question","name":"Do I get one Markdown file per page?","acceptedAnswer":{"@type":"Answer","text":"Not from site, which writes one combined file. For separate files, run pagelamp URL -o name.md for each address that pagelamp map lists."}},{"@type":"Question","name":"Some docs sites already have llms-full.txt. Do I need this?","acceptedAnswer":{"@type":"Answer","text":"No. Try /llms-full.txt at the root of the site first. PageLamp helps when there is no such file, or when it covers far more than the section you want."}}]}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/docs-to-markdown/#page","url":"https://pagelamp.smalllampstudio.com/docs-to-markdown/","name":"Docs site to Markdown from the command line | PageLamp","description":"Read a whole documentation section into one Markdown file with one command, or take a single chapter. Free, open source, runs on your own computer.","inLanguage":"en","dateModified":"2026-12-28","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Turn a docs site into Markdown","item":"https://pagelamp.smalllampstudio.com/docs-to-markdown/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/docs-to-markdown/#faq","mainEntity":[{"@type":"Question","name":"How do I give the docs to Claude, ChatGPT or Cursor?","acceptedAnswer":{"@type":"Answer","text":"Attach llms-full.txt to the chat, or save it in your project folder and point the assistant to it. If your assistant supports MCP, it can also read the pages itself: see reading whole pages in Claude Code."}},{"@type":"Question","name":"How long does a large site take?","acceptedAnswer":{"@type":"Answer","text":"Requests to one site are about a second apart, so 26 pages took 27 seconds and 300 pages take at least five minutes."}},{"@type":"Question","name":"Do I get one Markdown file per page?","acceptedAnswer":{"@type":"Answer","text":"Not from site, which writes one combined file. For separate files, run pagelamp URL -o name.md for each address that pagelamp map lists."}},{"@type":"Question","name":"Some docs sites already have llms-full.txt. Do I need this?","acceptedAnswer":{"@type":"Answer","text":"No. Try /llms-full.txt at the root of the site first. PageLamp helps when there is no such file, or when it covers far more than the section you want."}}]}]}</script>
 <link rel="stylesheet" href="../style.css">
 </head>
 <body>
@@ -44,7 +44,7 @@
   <div class="hero-text">
     <h1>Turn a docs site into Markdown</h1>
     <p class="sub">Give PageLamp a docs folder. It reads every page under it and writes the text into one file your AI tool can open.</p>
-    <div class="install"><div class="code"><pre>uv tool install pagelamp</pre><button class="copy" type="button" data-copy="uv tool install pagelamp" aria-label="Copy install command">Copy</button></div><div class="code"><pre>pagelamp site https://docs.example.com/guide/</pre><button class="copy" type="button" data-copy="pagelamp site https://docs.example.com/guide/" aria-label="Copy command">Copy</button></div><p class="hint">Python 3.11 or later, macOS or Linux. With pipx: <code class="nb">pipx install pagelamp</code></p></div>
+    <div class="install"><div class="code"><pre>uv tool install pagelamp</pre><button class="copy" type="button" data-copy="uv tool install pagelamp" aria-label="Copy install command">Copy</button></div><div class="code"><pre>pagelamp site https://docs.example.com/guide/</pre><button class="copy" type="button" data-copy="pagelamp site https://docs.example.com/guide/" aria-label="Copy command">Copy</button></div><p class="hint">Python 3.11 or later on macOS, Windows or Linux. With pipx: <code class="nb">pipx install pagelamp</code></p></div>
     <a class="btn" href="https://github.com/smalllampstudio/pagelamp">View on GitHub</a>
   </div>
   <div class="term solo" aria-label="Terminal"><div class="term-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">Terminal</span></div><div class="term-body"><pre tabindex="0"><span class="p">$</span> <span class="cmd-line">pagelamp site https://docs.astral.sh/uv/guides/ --out uv</span>
@@ -55,15 +55,15 @@
 <span class="ok">ok</span> https://docs.astral.sh/uv/guides/projects/
 <span class="ok">ok</span> https://docs.astral.sh/uv/guides/package/
 [20 more pages]
-Read 26 pages (0 failed). Wrote uv/llms.txt and uv/llms-full.txt.</pre></div><p class="term-note">Real output from PageLamp 0.1.8. This run took 27 seconds.</p></div>
+Read 26 pages (0 failed). Wrote uv/llms.txt and uv/llms-full.txt.</pre></div><p class="term-note">Real output from PageLamp 0.3.0. This run took 27 seconds.</p></div>
 </section>
 
 <section class="sect wrap split" id="result">
   <div class="head">
     <h2>One file, with every page's address in it</h2>
-    <p><code>llms-full.txt</code> holds the full text, page after page. <code>llms.txt</code> is the list of pages. These 26 pages of the uv docs came to 200 KB.</p>
+    <p><code>llms-full.txt</code> holds the full text, page after page. <code>llms.txt</code> is the list of pages. These 26 pages of the uv docs came to 168 KB.</p>
   </div>
-  <figure class="md"><div class="chrome"><span class="file">uv/llms-full.txt</span><span class="size">199,779 bytes</span></div><pre tabindex="0"><span class="c">Source: https://docs.astral.sh/uv/guides/tools/</span>
+  <figure class="md"><div class="chrome"><span class="file">uv/llms-full.txt</span><span class="size">167,787 bytes</span></div><pre tabindex="0"><span class="c">Source: https://docs.astral.sh/uv/guides/tools/</span>
 
 <span class="h"># Using tools | uv</span>
 
@@ -102,10 +102,10 @@ $ uv tool run ruff
 
 <section class="sect wrap duo">
   <div>
-    <h2>What comes through</h2><ul class="plain"><li>Headings, tables, links and lists.</li><li>Code blocks in their own fences, with the language the page names. In our check of 429 saved docs pages, 7,163 of 7,506 blocks came through.</li><li>The site's own Markdown, when it offers one.</li></ul>
+    <h2>What comes through</h2><ul class="plain"><li>Headings, tables, links and lists.</li><li>Code blocks in their own fences, with the language the page names. On 148 saved docs pages with 8,440 blocks, about 22 did not come out word for word.</li><li>The site's own Markdown, when it offers one.</li><li>Pages that need JavaScript. They open, hidden, in the Chrome, Edge, Brave or Chromium you already have. If you have none, run <code>pagelamp setup</code> once.</li></ul>
   </div>
   <div>
-    <h2>What doesn't</h2><ul class="plain"><li>Pages behind a login or a bot check.</li><li>Pages that need JavaScript, until you run <code>pagelamp setup</code> once. It downloads a browser.</li><li>Pictures and diagrams. They are not mentioned in the text.</li><li>Pages outside the folder you gave. End the address with a slash: <code>/guide/</code> reads that folder, <code>/guide</code> also reads what sits next to it.</li><li>Anything robots.txt rules out.</li></ul>
+    <h2>What doesn't</h2><ul class="plain"><li>Pages behind a login or a bot check.</li><li>Pictures and diagrams. When you read a single page, <code>--images</code> keeps them.</li><li>Pages outside the folder you gave.</li><li>Anything robots.txt rules out.</li></ul>
   </div>
 </section>
 
@@ -124,7 +124,7 @@ $ uv tool run ruff
 
 <section class="sect wrap" id="guides">
   <div class="head"><h2>Also with PageLamp</h2></div>
-  <ul class="guides"><li><a href="../llms-txt-generator/"><b>Make llms.txt from the command line</b><span>Both files, written from the pages you already have.</span></a></li><li><a href="../claude-code-web-pages/"><b>Read whole web pages in Claude Code</b><span>The page's own text, for when an answer about it is not enough.</span></a></li></ul>
+  <ul class="guides"><li><a href="../llms-txt-generator/"><b>Make llms.txt from the command line</b><span>Both files, written from the pages you already have.</span></a></li><li><a href="../word-to-markdown/"><b>Convert Word files to Markdown</b><span>Headings, lists and tables from .docx, one file or a folder.</span></a></li><li><a href="../claude-code-web-pages/"><b>Read whole web pages in Claude Code</b><span>The page's own text, for when an answer about it is not enough.</span></a></li></ul>
 </section>
 </main>
 

@@ -20,7 +20,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/#page","url":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/","name":"Read whole web pages in Claude Code, no API key | PageLamp","description":"Claude Code's WebFetch usually returns an answer about a page. Add PageLamp as an MCP server and Claude gets the page's own text, whole or by section.","inLanguage":"en","dateModified":"2026-12-27","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Read whole web pages in Claude Code","item":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/#faq","mainEntity":[{"@type":"Question","name":"Can Claude Code read websites without this?","acceptedAnswer":{"@type":"Answer","text":"Yes, WebFetch is built in. You can also ask Claude to run curl, which brings in the raw HTML with its menus and scripts."}},{"@type":"Question","name":"Does it fix “403” errors from WebFetch?","acceptedAnswer":{"@type":"Answer","text":"Usually not. When a site answers 403 or shows a CAPTCHA, PageLamp stops and says so. It does not try to get around the block."}},{"@type":"Question","name":"Will it use more tokens?","acceptedAnswer":{"@type":"Answer","text":"Often, yes, because Claude reads the text and not a short answer. Going by section keeps it down: on 65 long pages we tested, the outline plus one section came to about 9% of the page (median)."}},{"@type":"Question","name":"Can it read pages behind a login?","acceptedAnswer":{"@type":"Answer","text":"No. It does not use your browser's cookies or accounts."}},{"@type":"Question","name":"Does it work in Claude Desktop, Cursor or Codex?","acceptedAnswer":{"@type":"Answer","text":"Yes, and in other MCP clients. The commands are on the project page."}},{"@type":"Question","name":"Is PageLamp made by Anthropic?","acceptedAnswer":{"@type":"Answer","text":"No. It is an open-source tool by Small Lamp Studio. Claude Code is a product of Anthropic."}}]}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/#page","url":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/","name":"Read whole web pages in Claude Code, no API key | PageLamp","description":"Claude Code's WebFetch usually returns an answer about a page. Add PageLamp as an MCP server and Claude gets the page's own text, whole or by section.","inLanguage":"en","dateModified":"2026-12-28","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Read whole web pages in Claude Code","item":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/claude-code-web-pages/#faq","mainEntity":[{"@type":"Question","name":"Can Claude Code read websites without this?","acceptedAnswer":{"@type":"Answer","text":"Yes, WebFetch is built in. You can also ask Claude to run curl, which brings in the raw HTML with its menus and scripts."}},{"@type":"Question","name":"Does it fix “403” errors from WebFetch?","acceptedAnswer":{"@type":"Answer","text":"Usually not. When a site answers 403 or shows a CAPTCHA, PageLamp stops and says so. It does not try to get around the block."}},{"@type":"Question","name":"Will it use more tokens?","acceptedAnswer":{"@type":"Answer","text":"Often, yes, because Claude reads the text and not a short answer. Going by section keeps it down: on 65 long pages we tested, the outline plus one section came to about 9% of the page (median)."}},{"@type":"Question","name":"Can it read pages behind a login?","acceptedAnswer":{"@type":"Answer","text":"No. For pages that need JavaScript it starts your browser with an empty profile, so your cookies and accounts are not in it."}},{"@type":"Question","name":"Does it work in Claude Desktop, Cursor or Codex?","acceptedAnswer":{"@type":"Answer","text":"Yes, and in other MCP clients. The commands are on the project page."}},{"@type":"Question","name":"Is PageLamp made by Anthropic?","acceptedAnswer":{"@type":"Answer","text":"No. It is an open-source tool by Small Lamp Studio. Claude Code is a product of Anthropic."}}]}]}</script>
 <link rel="stylesheet" href="../style.css">
 </head>
 <body>
@@ -49,26 +49,19 @@
   </div>
   <div class="term solo" aria-label="Two calls to PageLamp"><div class="term-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">What Claude asks for, and gets</span></div><div class="term-body"><pre tabindex="0"><span class="cmd-line">read_page</span><span class="c">("https://docs.python.org/3/library/subprocess.html", outline=true)</span>
 
-1. subprocess — Subprocess management (57,105)
-  2. Using the subprocess Module (29,040)
-    3. Frequently Used Arguments (4,027)
-    4. Popen Constructor (16,064)
-    5. Exceptions (1,093)
-  6. Security Considerations (991)
+1. subprocess — Subprocess management (56,558)
+  2. Using the subprocess Module (28,725)
+    3. Frequently Used Arguments (3,929)
+    4. Popen Constructor (15,998)
+    5. Exceptions (1,091)
+  6. Security Considerations (990)
 [16 more headings]
 
 <span class="cmd-line">read_page</span><span class="c">("https://docs.python.org/3/library/subprocess.html", section="Security Considerations")</span>
 
 <span class="h">## Security Considerations</span>
 
-Unlike some other popen functions, this library will not
-implicitly choose to call a system shell.  This means that all characters,
-including shell metacharacters, can safely be passed to child processes.
-If the shell is invoked explicitly, via `shell=True`, it is the application’s
-responsibility to ensure that all whitespace and metacharacters are
-quoted appropriately to avoid
-shell injection
-vulnerabilities.</pre></div><p class="term-note">Real replies from PageLamp 0.1.8, shortened. The page is 57,105 characters; this section is 991.</p></div>
+Unlike some other popen functions, this library will not implicitly choose to call a system shell. This means that all characters, including shell metacharacters, can safely be passed to child processes. If the shell is invoked explicitly, via `shell=True`, it is the application’s responsibility to ensure that all whitespace and metacharacters are quoted appropriately to avoid shell injection vulnerabilities. On some platforms, it is possible to use `shlex.quote()` for this escaping.</pre></div><p class="term-note">Real replies from PageLamp 0.3.0, shortened. The page is 56,558 characters; this section is 990.</p></div>
 </section>
 
 <section class="sect wrap" id="difference">
@@ -76,7 +69,7 @@ vulnerabilities.</pre></div><p class="term-note">Real replies from PageLamp 0.1.
     <h2>What Claude sees</h2>
     <p>“For most pages, Claude doesn't see the full text,” say the <a class="arrowless" href="https://code.claude.com/docs/en/tools-reference#webfetch-tool-behavior">Claude Code docs</a>. A separate model call reads the page and answers a question about it.</p>
   </div>
-  <div class="tscroll"><table class="cmp two"><thead><tr><th class="corner" scope="col"><span class="vh">Question</span></th><th class="us" scope="col">PageLamp</th><th scope="col">Built-in WebFetch</th></tr></thead><tbody><tr><th scope="row">What Claude gets</th><td class="us">The page's text as Markdown</td><td>For most pages, an answer about it</td></tr><tr><th scope="row">Long pages</th><td class="us">20,000 characters at a time, until the end</td><td>The first 100,000 characters (about 48,000 through the web-fetch subagent), then the next part if you ask</td></tr><tr><th scope="row">One section by its heading</th><td class="us">Yes</td><td>Ask for it in the question</td></tr><tr><th scope="row">Room it takes in the conversation</th><td class="us">The text you asked for</td><td>Only the answer</td></tr><tr><th scope="row">Setup</th><td class="us">One command</td><td>None</td></tr></tbody></table></div><p class="more">WebFetch figures are from the Claude Code docs, checked on 27 December 2026.</p>
+  <div class="tscroll"><table class="cmp two"><thead><tr><th class="corner" scope="col"><span class="vh">Question</span></th><th class="us" scope="col">PageLamp</th><th scope="col">Built-in WebFetch</th></tr></thead><tbody><tr><th scope="row">What Claude gets</th><td class="us">The page's text as Markdown</td><td>For most pages, an answer about it</td></tr><tr><th scope="row">Long pages</th><td class="us">20,000 characters at a time, until the end</td><td>The first 100,000 characters (about 48,000 through the web-fetch subagent), then the next part if you ask</td></tr><tr><th scope="row">One section by its heading</th><td class="us">Yes</td><td>Ask for it in the question</td></tr><tr><th scope="row">Room it takes in the conversation</th><td class="us">The text you asked for</td><td>Only the answer</td></tr><tr><th scope="row">Something missing?</th><td class="us">It can list what was left out, and why</td><td>Ask again, and say what to look for</td></tr><tr><th scope="row">Setup</th><td class="us">One command</td><td>None</td></tr></tbody></table></div><p class="more">WebFetch figures are from the Claude Code docs, checked on 28 December 2026.</p>
 </section>
 
 <section class="sect wrap duo">
@@ -93,7 +86,7 @@ vulnerabilities.</pre></div><p class="term-note">Real replies from PageLamp 0.1.
     <h2>Tell Claude when to use it</h2>
     <p>Claude picks between the two by itself. To make it reach for the page text, add this line to your <code>CLAUDE.md</code>.</p>
   </div>
-  <div class="steps"><div class="code"><pre>When exact wording, code or numbers from a web page matter, read it with the pagelamp read_page tool, not WebFetch. For a long page, get the outline first and then the section.</pre><button class="copy" type="button" data-copy="When exact wording, code or numbers from a web page matter, read it with the pagelamp read_page tool, not WebFetch. For a long page, get the outline first and then the section." aria-label="Copy line">Copy</button></div><p class="hint">Check that it is connected: run <code>/mcp</code> in Claude Code and look for pagelamp.</p><p class="hint">Pages that need JavaScript: run <code>uvx pagelamp setup</code> once. It downloads a browser.</p></div>
+  <div class="steps"><div class="code"><pre>When exact wording, code or numbers from a web page matter, read it with the pagelamp read_page tool, not WebFetch. For a long page, get the outline first and then the section.</pre><button class="copy" type="button" data-copy="When exact wording, code or numbers from a web page matter, read it with the pagelamp read_page tool, not WebFetch. For a long page, get the outline first and then the section." aria-label="Copy line">Copy</button></div><p class="hint">Check that it is connected: run <code>/mcp</code> in Claude Code and look for pagelamp.</p><p class="hint">Pages that need JavaScript use the Chrome, Edge, Brave or Chromium you already have. If you have none, run <code>uvx pagelamp setup</code> once.</p></div>
 </section>
 
 <section class="sect wrap split faq-split" id="faq">
@@ -105,7 +98,7 @@ vulnerabilities.</pre></div><p class="term-note">Real replies from PageLamp 0.1.
     <details><summary><h3>Can Claude Code read websites without this?</h3></summary><p>Yes, WebFetch is built in. You can also ask Claude to run <code>curl</code>, which brings in the raw HTML with its menus and scripts.</p></details>
     <details><summary><h3>Does it fix “403” errors from WebFetch?</h3></summary><p>Usually not. When a site answers 403 or shows a CAPTCHA, PageLamp stops and says so. It does not try to get around the block.</p></details>
     <details><summary><h3>Will it use more tokens?</h3></summary><p>Often, yes, because Claude reads the text and not a short answer. Going by section keeps it down: on 65 long pages we tested, the outline plus one section came to about 9% of the page (median).</p></details>
-    <details><summary><h3>Can it read pages behind a login?</h3></summary><p>No. It does not use your browser's cookies or accounts.</p></details>
+    <details><summary><h3>Can it read pages behind a login?</h3></summary><p>No. For pages that need JavaScript it starts your browser with an empty profile, so your cookies and accounts are not in it.</p></details>
     <details><summary><h3>Does it work in Claude Desktop, Cursor or Codex?</h3></summary><p>Yes, and in other MCP clients. The commands are <a class="arrowless" href="../#assistants">on the project page</a>.</p></details>
     <details><summary><h3>Is PageLamp made by Anthropic?</h3></summary><p>No. It is an open-source tool by Small Lamp Studio. Claude Code is a product of Anthropic.</p></details>
   </div>
@@ -113,7 +106,7 @@ vulnerabilities.</pre></div><p class="term-note">Real replies from PageLamp 0.1.
 
 <section class="sect wrap" id="guides">
   <div class="head"><h2>Also with PageLamp</h2></div>
-  <ul class="guides"><li><a href="../docs-to-markdown/"><b>Turn a docs site into Markdown</b><span>A whole section in one file, or only the chapter you need.</span></a></li><li><a href="../llms-txt-generator/"><b>Make llms.txt from the command line</b><span>Both files, written from the pages you already have.</span></a></li></ul>
+  <ul class="guides"><li><a href="../docs-to-markdown/"><b>Turn a docs site into Markdown</b><span>A whole section in one file, or only the chapter you need.</span></a></li><li><a href="../llms-txt-generator/"><b>Make llms.txt from the command line</b><span>Both files, written from the pages you already have.</span></a></li><li><a href="../word-to-markdown/"><b>Convert Word files to Markdown</b><span>Headings, lists and tables from .docx, one file or a folder.</span></a></li></ul>
 </section>
 </main>
 

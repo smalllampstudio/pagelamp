@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convert Word (.docx) to Markdown, free command line tool | PageLamp</title>
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta name="description" content="Turn .docx files into Markdown on your own computer. Headings, lists, tables and links are kept. Works on a folder of files, and on PowerPoint and Excel.">
+<link rel="canonical" href="https://pagelamp.smalllampstudio.com/word-to-markdown/">
+<link rel="icon" href="../img/icon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PageLamp">
+<meta property="og:url" content="https://pagelamp.smalllampstudio.com/word-to-markdown/">
+<meta property="og:title" content="Convert Word files to Markdown">
+<meta property="og:description" content="Turn .docx files into Markdown on your own computer. Headings, lists, tables and links are kept. Works on a folder of files, and on PowerPoint and Excel.">
+<meta property="og:image" content="https://pagelamp.smalllampstudio.com/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PageLamp turning a web page into Markdown in a terminal">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/word-to-markdown/#page","url":"https://pagelamp.smalllampstudio.com/word-to-markdown/","name":"Convert Word (.docx) to Markdown, free command line tool | PageLamp","description":"Turn .docx files into Markdown on your own computer. Headings, lists, tables and links are kept. Works on a folder of files, and on PowerPoint and Excel.","inLanguage":"en","dateModified":"2026-12-28","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Convert Word files to Markdown","item":"https://pagelamp.smalllampstudio.com/word-to-markdown/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/word-to-markdown/#faq","mainEntity":[{"@type":"Question","name":"Can it convert old .doc files?","acceptedAnswer":{"@type":"Answer","text":"No, only .docx. PageLamp tells you when it gets a .doc file. Open the file in Word, LibreOffice or Google Docs and save it as .docx first."}},{"@type":"Question","name":"Does it do PowerPoint and Excel too?","acceptedAnswer":{"@type":"Answer","text":"Yes, with the same command. Slides become headings with their bullet points, tables and speaker notes. Each sheet becomes a table, up to its first 500 rows."}},{"@type":"Question","name":"Is my document uploaded anywhere?","acceptedAnswer":{"@type":"Answer","text":"No. A file on your disk is read on your computer. If you give a link instead, PageLamp downloads the file from that address."}},{"@type":"Question","name":"How large can a file be?","acceptedAnswer":{"@type":"Answer","text":"Up to 25 MB."}}]}]}</script>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="../"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="shade" d="M10.5 4h11l4.5 11H6z"/><rect class="stand" x="15" y="15" width="2" height="9"/><rect class="stand" x="9.5" y="24" width="13" height="3" rx="1.5"/></svg><span>PageLamp</span></a>
+    <nav aria-label="Main">
+      <a class="wide-only" href="../#formats">Formats</a>
+      <a href="../#assistants">MCP</a>
+      <a class="wide-only" href="../#benchmark">Benchmark</a>
+      <a href="../#faq">FAQ</a>
+      <a href="https://github.com/smalllampstudio/pagelamp#readme">Docs</a>
+      <a class="gh" href="https://github.com/smalllampstudio/pagelamp" aria-label="PageLamp on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.87.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero wrap guide">
+  <div class="hero-text">
+    <h1>Convert Word files to Markdown</h1>
+    <p class="sub">One command, and your document stays on your computer. Headings, lists, tables and links come through.</p>
+    <div class="install"><div class="code"><pre>uv tool install pagelamp</pre><button class="copy" type="button" data-copy="uv tool install pagelamp" aria-label="Copy install command">Copy</button></div><div class="code"><pre>pagelamp report.docx -o report.md</pre><button class="copy" type="button" data-copy="pagelamp report.docx -o report.md" aria-label="Copy command">Copy</button></div><p class="hint">Python 3.11 or later on macOS, Windows or Linux. With pipx: <code class="nb">pipx install pagelamp</code></p></div>
+    <a class="btn" href="https://github.com/smalllampstudio/pagelamp">View on GitHub</a>
+  </div>
+  <div class="stack"><figure class="browser"><div class="chrome"><span class="file">opening-hours.docx</span></div><div class="seen paper"><p class="seen-h">Library opening hours, spring term</p><p>The reading room opens earlier from <b>2 February</b>. Loans and returns keep their current times.</p><p class="ph">Hours by day</p><table><tr><th scope="col">Day</th><th scope="col">Reading room</th><th scope="col">Loans desk</th></tr><tr><th scope="row">Monday to Thursday</th><td>08:00 to 21:00</td><td>09:00 to 17:00</td></tr><tr><th scope="row">Friday</th><td>08:00 to 18:00</td><td>09:00 to 16:00</td></tr><tr><th scope="row">Saturday</th><td>10:00 to 16:00</td><td>Closed</td></tr></table><p class="ph">Before the change</p><ol><li>Print new door signs</li><li>Update the booking page</li><li>Tell the evening staff</li></ol><p>Questions go to the <u>front desk</u>.</p></div></figure><figure class="md"><div class="chrome"><span class="file">opening-hours.md</span><span class="size">515 chars</span></div><pre tabindex="0"><span class="c">&lt;!-- opening-hours.docx · docx · 515 chars --&gt;</span>
+<span class="h"># Library opening hours, spring term</span>
+
+The reading room opens earlier from **2 February**. Loans and returns keep their current times.
+
+<span class="h">## Hours by day</span>
+
+| Day | Reading room | Loans desk |
+| --- | --- | --- |
+| Monday to Thursday | 08:00 to 21:00 | 09:00 to 17:00 |
+| Friday | 08:00 to 18:00 | 09:00 to 16:00 |
+| Saturday | 10:00 to 16:00 | Closed |
+
+<span class="h">## Before the change</span>
+
+1. Print new door signs
+2. Update the booking page
+3. Tell the evening staff
+
+Questions go to the <span class="l">[front desk]</span><span class="c">(https://example.com/front-desk)</span>.</pre></figure></div>
+</section>
+
+<section class="sect wrap split" id="folder">
+  <div class="head">
+    <h2>A folder at a time</h2>
+    <p>Get a Markdown file for each document, or put them all in one file to hand to an assistant.</p>
+  </div>
+  <div class="steps"><p class="hint">One .md per document, in a macOS or Linux terminal</p><div class="code"><pre>for f in *.docx; do pagelamp "$f" -o "${f%.docx}.md"; done</pre><button class="copy" type="button" data-copy="for f in *.docx; do pagelamp &quot;$f&quot; -o &quot;${f%.docx}.md&quot;; done" aria-label="Copy command">Copy</button></div><p class="hint">The same in PowerShell on Windows</p><div class="code"><pre>Get-ChildItem *.docx | % { pagelamp $_.FullName -o ($_.BaseName + ".md") }</pre><button class="copy" type="button" data-copy="Get-ChildItem *.docx | % { pagelamp $_.FullName -o ($_.BaseName + &quot;.md&quot;) }" aria-label="Copy command">Copy</button></div><p class="hint">Everything in one file</p><div class="code"><pre>pagelamp *.docx -o all.md</pre><button class="copy" type="button" data-copy="pagelamp *.docx -o all.md" aria-label="Copy command">Copy</button></div><p class="hint">Each file starts with a comment line that names the document, its type and its length.</p><p class="hint">From a link</p><div class="code"><pre>pagelamp https://example.com/report.docx</pre><button class="copy" type="button" data-copy="pagelamp https://example.com/report.docx" aria-label="Copy command">Copy</button></div></div>
+</section>
+
+<section class="sect wrap duo">
+  <div>
+    <h2>What is kept</h2><ul class="plain"><li>The title, and headings that use Word's heading styles.</li><li>Bold, italic and strikethrough.</li><li>Bulleted and numbered lists, with their levels and the numbers the document shows. A sub-item that follows a paragraph can lose its indent.</li><li>Tables, with merged cells in their right columns. Several lines in one cell are joined with <code>&lt;br&gt;</code>.</li><li>Equations, as LaTeX between dollar signs.</li><li>Links and footnotes.</li><li>Tracked changes, as if you had accepted them all.</li></ul>
+  </div>
+  <div>
+    <h2>What is left out</h2><ul class="plain"><li>Pictures and charts. The text does not say where they were.</li><li>Comments, page headers and page footers.</li><li>Colours, fonts and page layout.</li><li>The grid of a table inside another table's cell. Its text stays in that cell, one line for each row.</li><li>Automatic heading numbers.</li><li>Large bold text used as a heading stays bold text.</li></ul>
+  </div>
+</section>
+
+<section class="sect wrap" id="which">
+  <div class="head">
+    <h2>Pandoc, MarkItDown or PageLamp?</h2>
+    <p>We ran the same test documents through all three on 27 and 28 December 2026.</p>
+  </div>
+  <div class="tscroll"><table class="cmp"><thead><tr><th class="corner" scope="col"><span class="vh">Need</span></th><th class="us" scope="col">PageLamp</th><th scope="col">Pandoc 3.9</th><th scope="col">MarkItDown 0.1.10</th></tr></thead><tbody><tr><th scope="row">Headings, bullets, simple tables</th><td class="us">Yes</td><td>Yes</td><td>Yes</td></tr><tr><th scope="row">Numbers that go on after a paragraph</th><td class="us">Go on: 3, 4</td><td>Go on: 3, 4</td><td>Start again at 1</td></tr><tr><th scope="row">Pictures</th><td class="us">Left out</td><td>Saved as files with <code class=nb>--extract-media</code></td><td>Placeholder with the alt text</td></tr><tr><th scope="row">Tables with merged cells</th><td class="us">Columns stay in place; the merged cell's text is in its first column or row</td><td>Kept, as an HTML table in GitHub Markdown</td><td>Kept across; columns can shift when merged down</td></tr><tr><th scope="row">Markdown back to Word</th><td class="us">No</td><td>Yes</td><td>No</td></tr><tr><th scope="row">Web pages, with menus left out</th><td class="us">Yes</td><td>No</td><td>No</td></tr></tbody></table></div><p class="more">Need the pictures, or a way back to Word? Use <a href="https://pandoc.org/">Pandoc</a>. PageLamp fits when Word files are one of several things you feed to an assistant, next to web pages, slides and spreadsheets.</p>
+</section>
+
+<section class="sect wrap split faq-split" id="faq">
+  <div class="head">
+    <h2>Questions</h2>
+    <p>Not answered here? <a class="arrowless" href="https://github.com/smalllampstudio/pagelamp/issues">Ask on GitHub</a>.</p>
+  </div>
+  <div class="faq">
+    <details><summary><h3>Can it convert old .doc files?</h3></summary><p>No, only .docx. PageLamp tells you when it gets a .doc file. Open the file in Word, LibreOffice or Google Docs and save it as .docx first.</p></details>
+    <details><summary><h3>Does it do PowerPoint and Excel too?</h3></summary><p>Yes, with the same command. Slides become headings with their bullet points, tables and speaker notes. Each sheet becomes a table, up to its first 500 rows.</p></details>
+    <details><summary><h3>Is my document uploaded anywhere?</h3></summary><p>No. A file on your disk is read on your computer. If you give a link instead, PageLamp downloads the file from that address.</p></details>
+    <details><summary><h3>How large can a file be?</h3></summary><p>Up to 25&nbsp;MB.</p></details>
+  </div>
+</section>
+
+<section class="sect wrap" id="guides">
+  <div class="head"><h2>Also with PageLamp</h2></div>
+  <ul class="guides"><li><a href="../docs-to-markdown/"><b>Turn a docs site into Markdown</b><span>A whole section in one file, or only the chapter you need.</span></a></li><li><a href="../llms-txt-generator/"><b>Make llms.txt from the command line</b><span>Both files, written from the pages you already have.</span></a></li><li><a href="../claude-code-web-pages/"><b>Read whole web pages in Claude Code</b><span>The page's own text, for when an answer about it is not enough.</span></a></li></ul>
+</section>
+</main>
+
+<footer class="foot wrap">
+  <span>© 2026 <a href="https://smalllampstudio.com/">Small Lamp Studio</a></span>
+  <nav aria-label="Elsewhere"><a href="https://github.com/smalllampstudio/pagelamp">GitHub</a><a href="https://pypi.org/project/pagelamp/">PyPI</a><a href="https://apify.com/smalllampstudio/pagelamp">Apify</a><a href="https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md">Changelog</a></nav>
+</footer>
+<script src="../app.js" defer></script>
+</body>
+</html>
