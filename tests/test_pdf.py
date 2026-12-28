@@ -1,6 +1,7 @@
 """PDFs: headings, paragraphs, tables, scans, and files that cannot be read."""
 import asyncio
 import io
+import re
 
 import pytest
 
@@ -113,9 +114,40 @@ def test_a_line_whose_number_is_not_the_page_stays():
     assert text.index("Invoice 4502") > text.index("<!-- page 2 -->") > text.index("Total due: 52.50")
 
 
+@pytest.mark.parametrize("line", ["Invoice {}", "Certificate no. {}", "Row C Seat {}", "Day {}", "Quote ref Q-{}", "Invoice no.          {}"])
+@pytest.mark.parametrize("place", [(740, 11), (740, 20), (60, 11)])
+def test_numbers_that_go_up_with_the_pages_stay(line, place):
+    y, size = place
+    text = read(make_pdf(*[[(72, y, size, line.format(1000 + n)), *body(600)] for n in range(1, 7)])).markdown
+    for n in range(1, 7):
+        page = text.split(f"<!-- page {n} -->")[1].split("<!--")[0]
+        assert re.sub(r" +", " ", line.format(1000 + n)) in re.sub(r" +", " ", page)
+
+
+def test_the_same_answer_on_several_forms_stays():
+    answers = ("yes", "yes", "no", "yes", "yes", "yes")
+    text = read(make_pdf(*[[(72, 740, 11, f"Lamp {a}"), (72, 720, 11, f"Passed: {b}"), (72, 700, 11, "Rent 500.00"), *body(600)]
+                           for a, b in zip("ACBDFE", answers)])).markdown
+    assert re.findall(r"Passed: (\w+)", text) == list(answers) and text.count("Rent 500.00") == 6
+
+
+@pytest.mark.parametrize("line", ["Page {}", "- {} -", "{} of 6", "Seite {} von 6", "{}"])
+def test_page_numbers_go(line):
+    text = read(make_pdf(*[[*body(600), (290, 40, 9, line.format(n))] for n in range(1, 7)])).markdown
+    assert not re.search(r"\d", re.sub(r"<!-- page \d+ -->", "", text))
+    text = read(make_pdf(*[[(72, 760, 9, "Lamp Quarterly"), (500, 760, 9, line.format(n)), *body(600)] for n in range(1, 7)])).markdown
+    assert text.count("Lamp Quarterly") == 1 and not re.search(r"\d", re.sub(r"<!-- page \d+ -->", "", text))
+
+
+def test_empty_pages_are_no_scans():
+    assert not read(make_pdf(REPORT, [], REPORT)).note
+    page = read(make_pdf([]))
+    assert not page.ok and "scan" not in page.error
+
+
 def test_titles_that_count_the_pages_stay():
     text = read(make_pdf(*[[(72, 700, 20, f"Part {n}"), *body(660)] for n in range(1, 7)])).markdown
-    assert all(f"Part {n}\n" in text for n in range(1, 7))
+    assert all(f"# Part {n}\n" in text for n in range(1, 7))
 
 
 def test_quotes_and_dashes_stay():
@@ -175,7 +207,7 @@ def test_some_pages_are_scans(monkeypatch, tmp_path):
     writer.write(out)
     page = read(out.getvalue())
     assert page.ok and "Annual lamp report" in page.markdown
-    assert page.note.startswith("1 of 2 pages are scans without text and are missing here")
+    assert page.note.startswith("1 of 2 pages look like scans; their text is missing here")
 
 
 @pytest.mark.skipif("eng" not in P.ocr_languages(), reason="needs `pagelamp setup --ocr`")
@@ -231,3 +263,42 @@ def test_star_stands_for_files(tmp_path):
         (tmp_path / name).write_bytes(b"x")
     assert _files_of([str(tmp_path / "*.pdf"), "https://x.test/a?b=*"]) == [str(tmp_path / "a.pdf"), str(tmp_path / "b.pdf"), "https://x.test/a?b=*"]
     assert _files_of([str(tmp_path / "*.doc")]) == [str(tmp_path / "*.doc")]
+
+
+def test_a_value_that_is_also_a_command(tmp_path, capsys):
+    path = tmp_path / "a.pdf"
+    path.write_bytes(make_pdf([(72, 720, 24, "Setup"), *body(680), (72, 600, 24, "Use"), *body(560)]))
+    with pytest.raises(SystemExit) as end:
+        main(["--full-page", "--section", "setup", str(path)])
+    assert not end.value.code and "# Setup" in capsys.readouterr().out
+
+
+def test_a_stamp_on_a_scan_is_not_its_text(monkeypatch, tmp_path):
+    """Phone apps write their name on every page they scan, courts a line with the case."""
+    from pypdf import PdfReader, PdfWriter, Transformation
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(scan(make_pdf(REPORT, REPORT)))))
+    for page in writer.pages:
+        stamp = PdfReader(io.BytesIO(make_pdf([(150, 20, 9, "Scanned with CamScanner")]))).pages[0]
+        page.merge_transformed_page(stamp, Transformation().scale(float(page.mediabox.width) / 612))
+    out = io.BytesIO()
+    writer.write(out)
+    monkeypatch.setattr(P, "ocr_folder", lambda: tmp_path)
+    assert read(out.getvalue()).note.startswith("2 of 2 pages look like scans")
+
+
+def test_text_that_can_be_read_is_never_replaced():
+    from types import SimpleNamespace as Box
+
+    def page(text, *reasons, picture=0.0):
+        return Box(text=text, height=792, text_items=[], complexity=Box(
+            reasons=list(reasons), image_coverage=picture, full_page_image=picture > .9, text_length=len(text)))
+    words = " ".join(WORDS)
+    assert not P._is_scan(page(words, "garbled")) and not P._is_scan(page(words, "garbled", "no-text"))
+    assert P._is_scan(page("\x03-\x07\x05 \x0e\x0f\x03 fi \x10\x08", "garbled"))
+    assert P._is_scan(page("", "no-text", picture=.6)) and not P._is_scan(page("", "no-text"))
+
+
+def test_lines_of_chinese_are_joined_without_a_space():
+    assert P._tight("稳定的灯光很 受欢迎。 春天 PageLamp 灯", "稳定的灯光很\n受欢迎。\n春天 PageLamp 灯") == "稳定的灯光很受欢迎。春天 PageLamp 灯"
+    assert P._tight("第一章 总则", "第一章 总则") == "第一章 总则"

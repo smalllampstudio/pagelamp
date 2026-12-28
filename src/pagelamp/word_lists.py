@@ -67,6 +67,7 @@ def mark_numbers(body: bytes) -> bytes:
     count: dict[str, dict[int, int]] = {}
     seen: set[tuple[str, int]] = set()
     marked = moved = False
+    above: list[int] = []  # how far in the styles of the list items right above are
     for p in doc.iter(_W + "p"):
         num, depth = _val(p, "pPr/numPr/numId"), _val(p, "pPr/numPr/ilvl")
         name = style = _val(p, "pPr/pStyle")
@@ -77,11 +78,14 @@ def mark_numbers(body: bytes) -> bytes:
             depth = depth or styled
             name = parent.get(name)
         if num not in lists:
+            above = []
             continue
+        deep = inside.get(style, 0) if _val(p, "pPr/numPr/numId") is None else _int(depth)
+        above = [*(d for d in above if d < deep), deep]
         if _val(p, "pPr/numPr/numId") is None:  # its style makes it a list
-            if style in inside and not _int(depth):  # "List Bullet 2" is a list of its own, only set further in
-                depth = str(inside[style])
-                moved = _add_level(numbering, lists[num][0], levels, inside[style]) or moved
+            if style in inside and not _int(depth) and len(above) > 1:  # "List Bullet 2" is a list of its own, only set further in
+                depth = str(len(above) - 1)
+                moved = _add_level(numbering, lists[num][0], levels, len(above) - 1) or moved
             made = etree.Element(_W + "numPr")
             etree.SubElement(made, _W + "ilvl").set(_W + "val", str(_int(depth)))
             etree.SubElement(made, _W + "numId").set(_W + "val", num)

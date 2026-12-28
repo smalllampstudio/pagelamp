@@ -39,7 +39,7 @@ from .headings import restore_headings
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
-from .images import lift_images, mark_images, put_images
+from .images import add_pictures, lift_images, mark_images, put_images
 from .overlays import drop_overlays, forget_looks
 from .robots import Robots
 from .tables import square_tables
@@ -1317,10 +1317,15 @@ class Reader:
         if selector and not _selector_matches(html, selector):
             return Page(url=page_url, ok=False, mode=mode, status=status,
                         error=f"nothing on the page matches the selector {selector!r}")
-        pictures: list[str] = []
-        source = html
         if want.images:
-            html, pictures = mark_images(html, base)
+            read = functools.partial(Reader._to_page, page_url=page_url, mode=mode, status=status, docs=docs)
+            page = read(html, want=replace(want, images=False), found=found, notes=notes)
+            marked, pictures = mark_images(html, base, figures=bool(selector)) if page.ok else (html, [])
+            if pictures:
+                again = read(marked, want=replace(want, images=False, why=False), found=None, notes=notes)
+                page.markdown = add_pictures(page.markdown, again.markdown, pictures)
+                page.chars = len(page.markdown)
+            return page
 
         @functools.cache
         def whole() -> str:
@@ -1358,10 +1363,6 @@ class Reader:
             if reading and _article_lost(reading, text, marked_story):
                 text = reading.markdown
         left_out = _left_out(reading, text) if want.why and reading else [] if want.why else None
-        if pictures:
-            text = put_images(text, pictures)
-            left_out = left_out and [dict(part, text=" ".join(put_images(part["text"], []).split())) for part in left_out]
-            html = source
         title = page_title(html)
         hidden = None
         if notes and SKIPPED in notes:

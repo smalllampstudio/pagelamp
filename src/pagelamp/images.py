@@ -1,10 +1,12 @@
 """Pictures of a page in the Markdown, when they are asked for.
 
-A mark takes the place of every picture before the page is read. The marks that are still in the
-text become ![description](address), so pictures of menus and side columns go with those parts."""
+The page is read twice: as always, which gives the text, and once more with a mark in the place of
+every picture. The marks next to a line of the text go into it as ![description](address). So the
+words are the same as without pictures, and pictures of menus and side columns stay out."""
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from urllib.parse import urljoin
 
 import lxml.html
@@ -14,6 +16,9 @@ from .hidden import looks_like_instruction
 _SIGN = "\U0001013c"
 _TAG = re.compile(r"""<img\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.I)
 _FIGURE = re.compile(r"<(/?)figure\b", re.I)  # the article reader drops figures whole
+_SOURCE = re.compile(r"</?source\b[^>]*>", re.I)  # the parser takes what follows for its content
+_STAND_IN = re.compile(r"placeholder|spacer|blank|transparent|loading|lazy|1x1", re.I)
+_LINKED = re.compile(f"(<a\\b[^<>]{{0,2000}}>)\\s*{_SIGN}(\\d+){_SIGN}\\s*</a>", re.I)
 _MARK = re.compile(f"{_SIGN}(\\d+){_SIGN}")
 _PICTURE = re.compile(r"!\[(?:[^\[\]\\\n]|\\.){0,2000}\]\([^()\s]{1,2000}\)")
 _WORDS = re.compile(r"\b(?:emoji|math|tex|latex|mwe-math\S*)\b")  # a picture that stands for a sign or a formula; its description is written
@@ -21,21 +26,35 @@ _SMALL = 32  # pixels: icons, flags and pictures that only count visits
 _MAX_ADDRESS = 2000
 
 
+def _absolute(address: str, base: str) -> str:
+    try:
+        address = urljoin(base, address) if base else address
+    except ValueError:
+        return ""
+    for sign, code in ((" ", "%20"), ("(", "%28"), (")", "%29"), ("<", "%3C"), (">", "%3E"), ("\n", ""), ("\t", "")):
+        address = address.replace(sign, code)
+    return address
+
+
 def _address(el, base: str) -> str:
     """Where the picture is: pages that load pictures late have a stand-in in src."""
-    sets = [el.get(name) or "" for name in ("data-srcset", "srcset")]
-    names = ("data-src", "data-lazy-src", "data-original", "src")
-    for found in (*(el.get(name) or "" for name in names), *(s.split(",")[0].split(" ")[0] for s in map(str.strip, sets))):
+    sets = [(el.get(name) or "").split() for name in ("data-srcset", "srcset")]
+    listed = [words[0].rstrip(",") for words in sets if words]  # an address may hold commas, but no spaces
+    own = el.get("src") or ""
+    late = [el.get(name) or "" for name in ("data-src", "data-lazy-src", "data-lazy", "data-original")]
+    for found in (*late, *([*listed, own] if _STAND_IN.search(own.rsplit("/", 1)[-1]) else [own, *listed])):
         found = found.strip()
         if found and len(found) <= _MAX_ADDRESS and not re.match(r"(?:data|blob|about|javascript):", found, re.I):
-            try:
-                found = urljoin(base, found) if base else found
-            except ValueError:
-                continue
-            for sign, code in ((" ", "%20"), ("(", "%28"), (")", "%29"), ("<", "%3C"), (">", "%3E"), ("\n", ""), ("\t", "")):
-                found = found.replace(sign, code)
-            return found
+            if found := _absolute(found, base):
+                return found
     return ""
+
+
+def _tag(html: str):
+    try:
+        return next((el for el in lxml.html.fragments_fromstring(html) if not isinstance(el, str)), None)
+    except Exception:  # broken markup: no picture is worth losing the page
+        return None
 
 
 def _small(el) -> bool:
@@ -43,23 +62,98 @@ def _small(el) -> bool:
                for side in ("width", "height"))
 
 
-def mark_images(html: str, base: str) -> tuple[str, list[str]]:
-    """The page with marks for its pictures, and what each mark stands for."""
+def mark_images(html: str, base: str, figures: bool = False) -> tuple[str, list[str]]:
+    """The page with marks for its pictures, and what each mark stands for. `figures`: leave the <figure> tags."""
     found: list[str] = []
 
     def mark(match) -> str:
-        el = lxml.html.fragment_fromstring(match[0])
+        el = _tag(match[0])
+        if el is None:
+            return match[0]
         words = " ".join((el.get("alt") or "").split())
         sign = words and (len(words) <= 2 or _WORDS.search((el.get("class") or "").lower()))
         address = "" if sign or _small(el) else _address(el, base)
         if not address:
             return match[0]
-        words = "" if looks_like_instruction(words) else re.sub(r"([\[\]\\])", r"\\\1", words)
+        words = "" if looks_like_instruction(words) else re.sub(r"([\[\]\\|])", r"\\\1", words)
         found.append(f"![{words}]({address})")
         return f" {_SIGN}{len(found) - 1}{_SIGN} "
 
-    marked = _TAG.sub(mark, html.replace(_SIGN, ""))
-    return (_FIGURE.sub(r"<\1div", marked), found) if found else (html, [])
+    def link(match) -> str:
+        """The picture carries its link: a link without words is often left out as part of a menu."""
+        el = _tag(match[1])
+        to = "" if el is None else (el.get("href") or "").strip()
+        if to and len(to) <= _MAX_ADDRESS and not re.match(r"(?:javascript|data):|#", to, re.I) and (to := _absolute(to, base)):
+            found[int(match[2])] = f"[{found[int(match[2])]}]({to})"
+        return f" {_SIGN}{match[2]}{_SIGN} "
+
+    marked = _TAG.sub(mark, _SOURCE.sub("", html.replace(_SIGN, "")))
+    marked = _LINKED.sub(link, marked)
+    return (marked if figures else _FIGURE.sub(r"<\1div", marked), found) if found else (html, [])
+
+
+def _key(line: str) -> str:
+    return "".join(_MARK.sub("", line).split())
+
+
+def _worded(line: str) -> bool:
+    return bool(re.search(r"\w", re.sub(r"\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)", "", _MARK.sub("", line))))
+
+
+def add_pictures(text: str, marked: str, found: list[str]) -> str:
+    """The text, with the pictures of its second reading at the same places."""
+    lines, seen = text.split("\n"), marked.split("\n")
+    keys = [_key(line) for line in lines]
+    words = [m[0][2:].rpartition("](")[0] if (m := _PICTURE.search(picture)) else "" for picture in found]
+    known = set(keys)
+
+    def seen_key(line: str) -> str:  # a table cell with nothing but a picture shows its description
+        told = _key(_MARK.sub(lambda m: words[int(m[1])] if int(m[1]) < len(words) else "", line))
+        return told if told in known else _key(line)
+
+    seen_keys = [seen_key(line) for line in seen]
+    same: dict[int, int] = {}  # line of the other reading: line of the text
+    for block in SequenceMatcher(None, keys, seen_keys, autojunk=len(keys) > 2000).get_matching_blocks():
+        same.update((block.b + n, block.a + n) for n in range(block.size))
+    worded = [n for n, line in enumerate(seen) if _worded(line)]
+    own = set(worded)
+    before, after = [None] * len(seen), [None] * len(seen)
+    for order, into in ((range(len(seen)), before), (range(len(seen) - 1, -1, -1), after)):
+        last = None
+        for n in order:
+            into[n] = last
+            last = n if n in own else last
+
+    extra: dict[int, list[str]] = {}  # pictures that stand alone, by the line of the text they follow
+    for n, line in enumerate(seen):
+        if not _MARK.search(line):
+            continue
+        if n in own:
+            if n in same:
+                lines[same[n]] = line
+        elif not worded or before[n] in same:
+            extra.setdefault(same[before[n]] if worded else -1, []).append(line)
+        elif after[n] in same:
+            extra.setdefault(same[after[n]] - 1, []).append(line)
+    closed, fence = [False] * len(lines), ""  # True: nothing can go behind this line, it is in a table or in code
+    for n, line in enumerate(lines):
+        sign = re.match(r"\s*(`{3,}|~{3,})", line)
+        if sign:
+            fence = "" if fence and sign[1].startswith(fence) else fence or sign[1]
+        closed[n] = bool(fence) or line.startswith("|") and n + 1 < len(lines) and lines[n + 1].startswith("|")
+    out, waiting = [], extra.get(-1, [])
+    for n in range(-1, len(lines)):
+        if n >= 0:
+            out.append(lines[n])
+            waiting = waiting + extra.get(n, [])
+        if waiting and (n < 0 or not closed[n]):
+            for line in waiting:
+                out += [""] * bool(out and out[-1]) + [" ".join(mark[0] for mark in _MARK.finditer(line))]
+            out += [""] * bool(n + 1 < len(lines) and lines[n + 1])
+            waiting = []
+    for line in waiting:  # behind code that is not closed
+        out += ["", " ".join(mark[0] for mark in _MARK.finditer(line))]
+    return put_images("\n".join(out), found).strip()
 
 
 def lift_images(text: str) -> tuple[str, list[str]]:

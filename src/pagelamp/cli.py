@@ -511,6 +511,14 @@ def _looks_like_url(arg: str) -> bool:
 COMMANDS = {"read", "site", "watch", "map", "shot", "mcp", "serve", "setup", "report"}
 
 
+def _names_command(parser: argparse.ArgumentParser, argv: list[str]) -> bool:
+    """True when a command stands behind the options; in `--section setup report.pdf` it is a value."""
+    read = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices["read"]
+    flags = {name for action in read._actions if action.nargs == 0 for name in action.option_strings}
+    return any(word in COMMANDS and not (before.startswith("--") and "=" not in before and before not in flags)
+               for before, word in zip(["", *argv], argv))
+
+
 def _files_of(names: list[str]) -> list[str]:
     """The files that `*.pdf` stands for: Windows leaves that to the program."""
     from glob import glob
@@ -523,10 +531,10 @@ def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     _utf8_output()
     # `pagelamp https://...` is short for `pagelamp read https://...`, also with options in front
-    if argv and (_looks_like_url(argv[0]) or argv[0].startswith("--") and argv[0] not in ("--help", "--version")
-                 and not COMMANDS.intersection(argv)):
-        argv.insert(0, "read")
     parser = build_parser()
+    if argv and (_looks_like_url(argv[0]) or argv[0].startswith("--") and argv[0] not in ("--help", "--version")
+                 and not _names_command(parser, argv)):
+        argv.insert(0, "read")
     args = parser.parse_args(argv)
     if args.command in ("read", "shot") and args.timeout > 300:
         parser.error("--timeout must be 300 seconds or less")
