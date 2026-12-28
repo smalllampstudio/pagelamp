@@ -96,8 +96,8 @@ def _print_hidden(p: Page) -> None:
 
 def _print_left_out(p: Page) -> None:
     if p.left_out is None and p.mode not in ("http", "browser", "html"):
-        print(f"pagelamp: {p.url}: --why lists parts of web pages; pictures, page numbers, and headers that "
-              "repeat on every page are left out of files", file=sys.stderr)
+        print(f"pagelamp: {p.url}: --why lists parts of web pages; pictures are left out of files, and "
+              "headers and footers out of Word and PowerPoint files", file=sys.stderr)
         return
     parts = p.left_out or []
     if not parts:

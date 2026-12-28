@@ -239,10 +239,10 @@ def _declared_charset(ctype: str) -> str | None:
     return m.group(1).strip("'\"") if m else None
 
 
-def file_page(url: str, body: bytes, kind: str, charset: str | None = None, raw: bool = False) -> Page:
+def file_page(url: str, body: bytes, kind: str, charset: str | None = None) -> Page:
     """A Page for anything that is not an HTML page (PDF, Office, EPUB, JSON, CSV, feeds, text)."""
     if kind == "pdf":
-        return _pdf_page(url, body, raw)
+        return _pdf_page(url, body)
     if kind.startswith("unsupported:"):
         return Page(url=url, ok=False, mode="file",
                     error=f"{kind.split(':', 1)[1]} files are not supported; save it as .docx, .pptx or .xlsx")
@@ -259,12 +259,12 @@ def file_page(url: str, body: bytes, kind: str, charset: str | None = None, raw:
                 error=None if text else f"the {kind} file has no text")
 
 
-def _pdf_page(url: str, body: bytes, raw: bool = False) -> Page:
+def _pdf_page(url: str, body: bytes) -> Page:
     """A PDF as Markdown, page by page."""
     from .pdf import SCANNED, Locked, read_pdf
 
     try:
-        found = read_pdf(body, furniture=raw)
+        found = read_pdf(body)
     except Locked as e:
         return Page(url=url, ok=False, mode="pdf", status=200, error=str(e))
     except Exception as e:
@@ -1522,7 +1522,7 @@ class Reader:
             if want.selector:
                 return Page(url=final, ok=False, mode=kind, status=r.status_code,
                             error="selector works only on web pages")
-            page = await asyncio.to_thread(file_page, final, body, kind, _declared_charset(ctype), want.raw)
+            page = await asyncio.to_thread(file_page, final, body, kind, _declared_charset(ctype))
             page.status = r.status_code
             if kind == "markdown":
                 page.links = await asyncio.to_thread(markdown_links, page.markdown, final)
@@ -1820,7 +1820,7 @@ class Reader:
             page.ok = bool(page.markdown)
             page.error = None if page.ok else page.error if selector else "the file has no readable text"
         else:
-            page = await asyncio.to_thread(file_page, label, data, kind, None, want.raw)
+            page = await asyncio.to_thread(file_page, label, data, kind)
         await asyncio.to_thread(self._clean_document, page, keep_hidden, drop_hidden)
         if section or outline:
             page = await asyncio.to_thread(_by_section, page, section, outline)
