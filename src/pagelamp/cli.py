@@ -513,8 +513,8 @@ COMMANDS = {"read", "site", "watch", "map", "shot", "mcp", "serve", "setup", "re
 
 def _command_at(parser: argparse.ArgumentParser, argv: list[str]) -> int | None:
     """Where a command stands behind the options; in `--section setup report.pdf` it is a value."""
-    read = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices["read"]
-    flags = {name for action in read._actions if action.nargs == 0 for name in action.option_strings}
+    commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
+    flags = {name for command in commands.values() for action in command._actions if action.nargs == 0 for name in action.option_strings}
     for at, (before, word) in enumerate(zip(["", *argv], argv)):
         if word in COMMANDS and not (before.startswith("-") and "=" not in before and before not in flags):
             return at

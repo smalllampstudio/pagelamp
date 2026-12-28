@@ -76,16 +76,18 @@ def test_numbers_from_a_style():
 def test_built_in_styles_for_a_list_inside_a_list():
     """"List Bullet 2" is a list of its own with one level, that Word only sets further in."""
     numbering = f'<w:numbering {NS}>' + "".join(
-        f'<w:abstractNum w:abstractNumId="{a}">{level(0, kind)}</w:abstractNum>' for a, kind in enumerate(("bullet", "bullet", "decimal", "decimal"))
-    ) + "".join(f'<w:num w:numId="{a + 1}"><w:abstractNumId w:val="{a}"/></w:num>' for a in range(4)) + "</w:numbering>"
+        f'<w:abstractNum w:abstractNumId="{a}">{level(0, kind)}</w:abstractNum>' for a, kind in enumerate(("bullet", "bullet", "decimal", "decimal", "decimal"))
+    ) + "".join(f'<w:num w:numId="{a + 1}"><w:abstractNumId w:val="{a}"/></w:num>' for a in range(5)) + "</w:numbering>"
     styles = "".join(f'<w:style w:type="paragraph" w:styleId="{name.replace(" ", "")}"><w:name w:val="{name}"/>'
                      f'<w:pPr><w:numPr><w:numId w:val="{n}"/></w:numPr></w:pPr></w:style>'
-                     for n, name in enumerate(("List Bullet", "List Bullet 2", "List Number", "List Number 2"), 1))
+                     for n, name in enumerate(("List Bullet", "List Bullet 2", "List Number", "List Number 2", "List Number 3"), 1))
     body = (p("a", style="ListBullet"), p("b", style="ListBullet2"), p("c", style="ListBullet"), p("Then."),
             p("d", style="ListNumber"), p("e", style="ListNumber2"), p("f", style="ListNumber2"), p("g", style="ListNumber"))
     assert word(*body, styles=styles, numbering=numbering) == "- a\n  - b\n- c\n\nThen.\n\n1. d\n   1. e\n   2. f\n2. g"
     note = (*body[4:7], p("Note."), p("h", style="ListNumber2"), p("i", style="ListNumber"))
     assert word(*note, styles=styles, numbering=numbering) == "1. d\n   1. e\n   2. f\n\nNote.\n\n3. h\n\n2. i"
+    deep = (p("a", style="ListNumber"), p("b", style="ListNumber2"), p("Note."), p("c", style="ListNumber2"), p("d", style="ListNumber3"))
+    assert word(*deep, styles=styles, numbering=numbering) == "1. a\n   1. b\n\nNote.\n\n2. c\n   1. d"
     alone = (p("Bring:"), p("b", style="ListBullet2"), p("c", style="ListBullet2"), p("Then."), p("e", style="ListNumber2"), p("f", style="ListNumber2"))
     assert word(*alone, styles=styles, numbering=numbering) == "Bring:\n\n- b\n- c\n\nThen.\n\n1. e\n2. f"
 

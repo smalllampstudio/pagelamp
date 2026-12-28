@@ -96,10 +96,11 @@ def test_outline_and_section():
 
 
 def test_repeated_headers_once():
-    pages = [[(72, 760, 9, "Lamp Quarterly, volume 7"), (72, 700, 20, f"Part {word}"), *body(660), *body(560)] for word in ("one", "two", "three", "four")]
+    pages = [[(72, 760, 9, "Lamp Quarterly, volume 7"), (72, 700, 20, f"Part {word}"), *body(660), *body(560)] for word in "one two three four five six seven eight nine".split()]
     data = make_pdf(*pages)
     assert read(data).markdown.count("Lamp Quarterly") == 1
-    assert read(data, raw=True).markdown.count("Lamp Quarterly") == 4
+    assert read(data, raw=True).markdown.count("Lamp Quarterly") == 9
+    assert read(make_pdf(*pages[:4])).markdown.count("Lamp Quarterly") == 4  # too few to be certain
 
 
 def test_a_line_whose_number_is_not_the_page_stays():
@@ -110,7 +111,6 @@ def test_a_line_whose_number_is_not_the_page_stays():
     text = read(data).markdown
     for i, n in enumerate(numbers, 1):
         assert text.count(f"Invoice {n}") == 1 and f"Date: 2026-0{i}-1{i}" in text and f"Total due: {n % 97}.50 EUR" in text
-    assert text.count("Lamp Shop Ltd") == 1 and "Page 3 of 8" not in text  # once, and not at all
     assert text.index("Invoice 4502") > text.index("<!-- page 2 -->") > text.index("Total due: 52.50")
 
 
@@ -131,12 +131,33 @@ def test_the_same_answer_on_several_forms_stays():
     assert re.findall(r"Passed: (\w+)", text) == list(answers) and text.count("Rent 500.00") == 6
 
 
-@pytest.mark.parametrize("line", ["Page {}", "- {} -", "{} of 6", "Seite {} von 6", "{}"])
+@pytest.mark.parametrize("line", ["Page {}", "- {} -", "{} of 12", "Seite {} von 12", "{}"])
 def test_page_numbers_go(line):
-    text = read(make_pdf(*[[*body(600), (290, 40, 9, line.format(n))] for n in range(1, 7)])).markdown
+    text = read(make_pdf(*[[*body(600), (290, 40, 9, line.format(n))] for n in range(1, 13)])).markdown
     assert not re.search(r"\d", re.sub(r"<!-- page \d+ -->", "", text))
-    text = read(make_pdf(*[[(72, 760, 9, "Lamp Quarterly"), (500, 760, 9, line.format(n)), *body(600)] for n in range(1, 7)])).markdown
+    text = read(make_pdf(*[[(72, 760, 9, "Lamp Quarterly"), (500, 760, 9, line.format(n)), *body(600)] for n in range(1, 13)])).markdown
     assert text.count("Lamp Quarterly") == 1 and not re.search(r"\d", re.sub(r"<!-- page \d+ -->", "", text.split("<!-- page 2")[1][5:]))
+
+
+def test_what_only_looks_like_a_header_stays():
+    letter = ("We are writing to tell you that the workshop on North Road will", "close for two weeks in July. Please write to the address above.")
+    every = {
+        "We are writing": [[(72, 740, 11, f"Dear {name}nna,"), *body(716, letter), (72, 640, 11, "Peter Holm")] for name in "ABCDEFGHIJKL"],
+        "Reading plan for beginners": [[(72, 740, 18, f"Week {n}: Reading plan for beginners"), *body(690)] for n in range(1, 13)],
+        "No incidents": [[item for k in range(12) for item in ((72, 750 - 60 * k, 11, f"{n * 12 + k} March"), (72, 728 - 60 * k, 11, "No incidents"))] for n in range(12)],
+        "Contractors": [[(72, 760, 9, "Contract"), (72, 700, 11, f"Contractors shall deliver {n} lamps."), *body(686), (290, 40, 9, f"{n // 4}-{n % 4}")] for n in range(12)],
+    }
+    for words, pages in every.items():
+        assert read(make_pdf(*pages)).markdown.count(words) == sum(words in item[3] for page in pages for item in page), words
+    numbers = read(make_pdf(*[[(72, 740, 11, "Harbour Lamps Limited"), (480, 740, 11, str(20410 + n)), *body(690)] for n in range(24)])).markdown
+    assert all(str(20410 + n) in numbers for n in range(24))
+
+
+def test_a_header_that_comes_back_is_shown_again():
+    names, all_words = ("Anna Berg Hansen", "Tom Reed Olsen", "Anna Berg Hansen"), " ".join(WORDS).split()
+    text = read(make_pdf(*[[(72, 760, 9, names[n // 10]), *body(690, [" ".join(all_words[(n * 7 + k * 5) % 29:][:6]) for k in range(9)])] for n in range(30)])).markdown
+    shown = re.findall(r"Anna Berg Hansen|Tom Reed Olsen", text)
+    assert [name for name, before in zip(shown, [None, *shown]) if name != before] == list(names) and len(shown) < 15
 
 
 @pytest.mark.parametrize("lines", [
@@ -224,7 +245,7 @@ def test_some_pages_are_scans(monkeypatch, tmp_path):
     writer.write(out)
     page = read(out.getvalue())
     assert page.ok and "Annual lamp report" in page.markdown
-    assert page.note.startswith("1 of 2 pages: each is mostly a picture, maybe a scan")
+    assert page.note.startswith("a picture fills 1 of the 2 pages")
 
 
 @pytest.mark.skipif("eng" not in P.ocr_languages(), reason="needs `pagelamp setup --ocr`")
@@ -311,7 +332,7 @@ def test_a_stamp_on_a_scan_is_not_its_text(monkeypatch, tmp_path):
     out = io.BytesIO()
     writer.write(out)
     monkeypatch.setattr(P, "ocr_folder", lambda: tmp_path)
-    assert read(out.getvalue()).note.startswith("2 of 2 pages: each is mostly a picture")
+    assert read(out.getvalue()).note.startswith("a picture fills 2 of the 2 pages")
 
 
 def test_text_that_can_be_read_is_never_replaced():

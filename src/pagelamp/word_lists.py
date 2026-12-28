@@ -90,7 +90,8 @@ def mark_numbers(body: bytes) -> bytes:
         if _val(p, "pPr/numPr/numId") is None:  # its style makes it a list
             if style in inside and not _int(depth) and len(above) > 1:  # "List Bullet 2" is a list of its own, only set further in
                 depth = str(len(above) - 1)
-                moved = _add_level(numbering, lists[num][0], levels, len(above) - 1) or moved
+                for at in (len(above) - 1, len(above) - 1 - outer):
+                    moved = _add_level(numbering, lists[num][0], levels, at) or moved
             made = etree.Element(_W + "numPr")
             etree.SubElement(made, _W + "ilvl").set(_W + "val", str(max(0, _int(depth) - outer)))
             etree.SubElement(made, _W + "numId").set(_W + "val", num)
