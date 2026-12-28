@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+- **PDFs come out with their headings, paragraphs, lists and tables.** Until now a PDF was plain text, line by line. The layout is found by [LiteParse](https://github.com/run-llama/liteparse), which brings its own PDFium and needs nothing else. On the 200 PDFs of opendataloader-bench the score went from 0.575 to 0.866: tables from 0 to 0.780, headings from 0 to 0.773, reading order from 0.868 to 0.911. We looked at these files while working. On 280 PDFs of olmOCR-bench that were kept apart and scored once, 27.7% of the checks passed with 0.2.0, 43.3% now, and 46.8% with the files for scans. Dense small print (magazines, encyclopedias) came out worse there without those files, 28.2% against 41.2%; magazines were improved after that, encyclopedias were not. 200 pages take about two seconds. The install grows by about 37 MB.
+- `--outline` and `--section` work on PDFs.
+- Dense columns, as in a magazine, are read one after the other and not cut into the rows of a table. Old scans that carry text from an earlier recognition keep that text, with its mistakes and often with headings that are none.
+- Every line of a PDF page is kept, its header and page number too. In a file of many forms or invoices, a line that looks like a header is often the answer or the total.
+- **Scanned PDFs can be read.** Run `pagelamp setup --ocr` once (about 4 MB, for English). From then on, pages that are only a picture of text are read with Tesseract, on your computer, column by column, and a note says so. Headings and tables of a scan come out as plain lines. Text that can be read is never replaced. Other languages: `pagelamp setup --ocr deu` or `--ocr eng+chi_sim`. Old handwriting is mostly not recognised.
+- When some pages of a PDF are scans that were not read, a note says how many, also when they carry a stamp or a short signature. A PDF with a password says that it is locked.
+- **`--images` keeps the pictures of a web page's text** as `![description](address)`. The words of the page are the same with and without it. Icons, pictures that count visits, and those of menus and side columns stay out. MCP `read_page` has `include_images`, the HTTP API `images`.
+- Word: items in the styles "List Bullet 2" and "List Number 2" (up to 5) are set inside the item above them, and go on counting after a note in between.
+- `pagelamp *.pdf` works in the Windows command line, and options may come before the address: `pagelamp --outline report.pdf`.
+- `--why` no longer says "nothing was left out" for files, where it does not list the parts.
+- The temporary folder of the browser is also removed when a part of the browser ends a little late. On Windows it could stay behind.
+
 ## 0.2.0
 
 This version is much smaller, starts faster, and has a reader of its own for pages that are not news articles. Until now every page went through an article reader made for news, and repairs were added afterwards. The new reader goes through the page once, leaves out whole parts (menus, footers, pop-ups, boxes with other products) for a reason it writes down, and turns the rest into Markdown in the order of the page. Articles and news keep the reader they had.

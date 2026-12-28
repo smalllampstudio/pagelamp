@@ -30,7 +30,7 @@ uv tool install pagelamp      # or: pipx install pagelamp
 pagelamp setup                # is there a browser for pages that need JavaScript?
 ```
 
-The package and everything it needs take less than 100 MB. For pages drawn by JavaScript, PageLamp uses the Chrome, Edge, Brave or Chromium you already have, in a window you do not see and with an empty profile of its own, so it has none of your logins, cookies or extensions. If there is none, `pagelamp setup` downloads a small headless Chrome once. `pagelamp setup --download` does that even when you have one, and `PAGELAMP_BROWSER=/path/to/browser` picks another. Pages that do not need JavaScript are read without any browser.
+The package and everything it needs take less than 150 MB. For pages drawn by JavaScript, PageLamp uses the Chrome, Edge, Brave or Chromium you already have, in a window you do not see and with an empty profile of its own, so it has none of your logins, cookies or extensions. If there is none, `pagelamp setup` downloads a small headless Chrome once. `pagelamp setup --download` does that even when you have one, and `PAGELAMP_BROWSER=/path/to/browser` picks another. Pages that do not need JavaScript are read without any browser.
 
 Add it to Claude Code as an MCP server:
 
@@ -86,6 +86,7 @@ pagelamp URL --keep-hidden                        # bypass hidden checks and cha
 pagelamp URL --full-page                          # keep menus, footers and sidebars
 pagelamp URL --why                                # list what was left out, and why, on stderr
 pagelamp URL --keep footer                        # put back the parts that --why lists with this word
+pagelamp URL --images                             # keep the pictures of the text, as ![description](address)
 pagelamp URL --mode browser                       # always render JavaScript
 pagelamp URL --mode browser --wait-for ".prices"  # wait for this element before reading
 pagelamp URL --mode http                          # never open a browser
@@ -95,7 +96,8 @@ pagelamp URL --outline                            # its headings, numbered, with
 pagelamp URL --section "Installation"             # only the text under one heading (or --section 12)
 pagelamp site https://docs.example.com/guide/     # a docs section -> llms.txt + llms-full.txt
                                                   #   (--no-sitemap: follow links only)
-pagelamp slides.pptx data.xlsx                    # local files work too
+pagelamp paper.pdf slides.pptx data.xlsx          # local files work too (also *.pdf)
+pagelamp setup --ocr                              # once, to read scanned PDFs (--ocr deu for German)
 pagelamp map https://docs.example.com/            # list a site's pages without reading them
                                                   #   (--whole-site: not only that folder)
 pagelamp watch https://example.com/pricing        # what changed since the last run, as a diff
@@ -405,7 +407,7 @@ It adds three tools:
 
 | Tool | What it does |
 |---|---|
-| `read_page(url, mode, full_page, max_chars, start_index, selector, outline, section, left_out, keep, include_links)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. `outline` lists the headings of a long page, and `section` returns the text under one of them. `left_out` lists the parts that are not in the text, and `keep` puts one back. The next piece or section comes from memory for 10 minutes, so the page is fetched once. Links are plain text unless `include_links` is true. |
+| `read_page(url, mode, full_page, max_chars, start_index, selector, outline, section, left_out, keep, include_links, include_images)` | One page or PDF as Markdown, in pieces of 20,000 characters by default. `outline` lists the headings of a long page, and `section` returns the text under one of them. `left_out` lists the parts that are not in the text, and `keep` puts one back. The next piece or section comes from memory for 10 minutes, so the page is fetched once. Links are plain text unless `include_links` is true, and pictures are left out unless `include_images` is. |
 | `read_pages(urls, mode, max_chars_each, include_links)` | Up to 10 pages in one call, 15,000 characters each by default. |
 | `list_site_pages(url, max_pages)` | The pages of a docs site or section, with titles, so the assistant can pick one to read. |
 
@@ -421,7 +423,7 @@ curl -X POST http://127.0.0.1:8787/read -H 'Content-Type: application/json' \
      -d '{"url": "https://example.com", "max_chars": 20000}'
 ```
 
-`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `outline`, `section`, `why`, `keep`, `timeout` and `format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section (`&file=llms-full.txt` for the full text). It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the private-address rule refused it, 404 when the page has no such section, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before you expose it anywhere else.
+`/read` takes `url`, `mode`, `full_page`, `max_chars`, `start`, `selector`, `outline`, `section`, `why`, `keep`, `images`, `timeout` and `format` (`json` or `md`). `/site?url=...&max_pages=30` returns `llms.txt` for a docs section (`&file=llms-full.txt` for the full text). It answers 200 when the page was read, 400 for a bad request, 403 when robots.txt or the private-address rule refused it, 404 when the page has no such section, 429 when the site asked to slow down, and 502 for other failures. `/health` reports whether the browser is open. It listens on 127.0.0.1 by default and answers only requests whose Host header is a loopback name (or the address passed to `--host`). `/site` reads one site at a time, up to 50 pages. Put it behind your own authentication before you expose it anywhere else.
 
 ## Python
 
@@ -450,7 +452,7 @@ We built it for our own research after running out of hosted scraping credits. I
 - If a site shows a CAPTCHA or a "checking your browser" page, or refuses the request (403, 429), PageLamp stops and tells you. It does not try to get past those checks.
 - It refuses localhost, private network and cloud metadata addresses unless you pass `--allow-private`. Plain requests are checked when they connect, redirects included. In browser mode everything the page asks for goes through PageLamp, which looks up the name, checks the address and connects to that same address. For a hosted copy, still use a container without access to private networks.
 - If you use a proxy app in fake-IP mode (Clash, Surge, sing-box), every name resolves to 198.18.x.x and PageLamp refuses it until you pass `--allow-fake-ip` (or set `PAGELAMP_ALLOW_FAKE_IP=1`). With that on, the proxy decides where a name goes, so a name that points at a private address is no longer caught.
-- PDFs are read as text.
+- PDFs and scans are read on your computer too. Nothing is uploaded.
 - You can use it as a command, an MCP server for Claude, Cursor and other MCP clients, and a small HTTP API on localhost.
 
 ## What it will not do
@@ -490,7 +492,13 @@ PageLamp is one. It turns a URL into Markdown on your own machine, with no accou
 Add PageLamp as an MCP server: `claude mcp add pagelamp -- uvx pagelamp mcp`. Other clients are [above](#use-it-from-your-ai-assistant).
 
 **Can it convert a PDF, Word, PowerPoint or Excel file to Markdown?**
-Yes, from a link or from your disk: `pagelamp paper.pdf slides.pptx`. EPUB, CSV, JSON and RSS feeds work the same way.
+Yes, from a link or from your disk: `pagelamp paper.pdf slides.pptx`. EPUB, CSV, JSON and RSS feeds work the same way. PDFs keep their headings, lists and tables. Complicated tables can come out with a shifted header or in several pieces, and dense small print in magazines and old encyclopedias is sometimes out of order.
+
+**Can it read scanned PDFs?**
+Yes, after `pagelamp setup --ocr`, which fetches about 4 MB once. Pages that are only a picture of text are then read with Tesseract on your computer, and a note says so. English is the default; use `--ocr deu`, `--ocr eng+chi_sim` and so on for other languages. Headings and tables of a scan come out as plain lines, expect some wrong letters, and most handwriting is not recognised.
+
+**Can it keep the pictures?**
+For web pages, yes: `--images` writes the pictures of the text as `![description](address)`. Pictures inside PDF and Office files are left out.
 
 **How do I make llms.txt for a documentation site?**
 `pagelamp site https://docs.example.com/` writes `llms.txt` and `llms-full.txt`.
@@ -499,7 +507,7 @@ Yes, from a link or from your disk: `pagelamp paper.pdf slides.pptx`. EPUB, CSV,
 Yes. On 148 saved documentation pages with 8,440 code blocks, about 22 blocks did not come out word for word. We used these pages while testing, so expect a little less elsewhere. If a part is missing, `--why` says what was left out, and `--keep` puts it back.
 
 **Can it read just one part of a long page?**
-Yes. `pagelamp URL --outline` lists the headings of a page with the length of each section, and `pagelamp URL --section "Installation"` prints only that part, word for word as in a full read. Assistants get the same through `read_page`. On 65 long pages we tested, the outline plus one section came to about 9% of the page (median). It needs headings: PDFs, plain text and data files have no outline, and 18 of 84 long pages had too few headings for a useful one.
+Yes. `pagelamp URL --outline` lists the headings of a page with the length of each section, and `pagelamp URL --section "Installation"` prints only that part, word for word as in a full read. Assistants get the same through `read_page`. On 65 long pages we tested, the outline plus one section came to about 9% of the page (median). It works on PDFs with headings. Scans, plain text and data files have no outline, and 18 of 84 long pages had too few headings for a useful one.
 
 **Does it get past Cloudflare checks or CAPTCHAs?**
 No. It stops and tells you. See [What it will not do](#what-it-will-not-do).

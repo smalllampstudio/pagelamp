@@ -258,6 +258,23 @@ def test_nothing_is_left_when_the_reader_was_not_closed(tmp_path):
     assert not os.path.exists(profile)
 
 
+def test_the_folder_goes_when_a_part_of_the_browser_ends_late(tmp_path):
+    profile = tmp_path / "profile"
+    (profile / "part").mkdir(parents=True)
+    late = ("import os, sys, time\nos.chdir(sys.argv[1])\nheld = open('part/held', 'w')\nos.name == 'nt' or os.chmod('part', 0o500)\n"
+            "open('ready', 'w').close()\nos.chdir(os.path.expanduser('~'))\ntime.sleep(1.5)\nos.name == 'nt' or os.chmod(sys.argv[1] + '/part', 0o700)\n")
+    program = f"import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', {late!r}, sys.argv[1]])\ntime.sleep(60)\n"
+    keeper = subprocess.Popen([sys.executable, "-I", "-S", "-c", b._KEEPER, str(profile), sys.executable, "-c", program, str(profile)],
+                              stdin=subprocess.PIPE)
+    end = time.monotonic() + 20
+    while not (profile / "ready").exists() and time.monotonic() < end:
+        time.sleep(0.02)
+    assert (profile / "ready").exists()
+    keeper.stdin.close()
+    keeper.wait(20)
+    assert not profile.exists()
+
+
 async def test_a_program_that_is_no_browser_fails_at_once(monkeypatch, tmp_path):
     monkeypatch.setenv("PAGELAMP_BROWSER", sys.executable)
     start = time.monotonic()

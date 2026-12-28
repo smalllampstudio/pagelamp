@@ -261,7 +261,7 @@ class PublicProxy:
 
 # Runs beside PageLamp and ends the browser when PageLamp ends, also when it was killed.
 _KEEPER = """
-import os, shutil, subprocess, sys, threading
+import os, shutil, subprocess, sys, threading, time
 profile, *command = sys.argv[1:]
 browser = None
 def watch():
@@ -305,12 +305,11 @@ finally:
             os.rmdir(lock)  # only when nothing else is in it
         except OSError:
             pass
-    for _ in range(20):
+    for _ in range(40):  # Chrome's other processes end a moment later, and Windows keeps a folder while a file in it is open
         shutil.rmtree(profile, ignore_errors=True)
-        try:
-            open(profile + "/said.txt").close()
-        except OSError:
+        if not os.path.exists(profile):
             break
+        time.sleep(0.1)
 """
 
 

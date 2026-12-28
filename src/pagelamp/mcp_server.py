@@ -93,6 +93,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text and "
                                              "list the page's same-site links at the end. When false, "
                                              "links are shown as plain text.")] = False,
+        include_images: Annotated[bool, Field(description="Keep the pictures in a web page's text as "
+                                              "![description](address).")] = False,
         drop_hidden: Annotated[bool, Field(description="Omit small hidden HTML matches. Keep structured blocks and file lines.")] = False,
         keep_hidden: Annotated[bool, Field(description="Bypass checks and invisible character cleanup. "
                                              "Cannot be combined with drop_hidden.")] = False,
@@ -127,7 +129,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
                                      start=max(0, int(start_index or 0)), selector=selector or None,
                                      links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden,
                                      section=section.strip() or None, outline=outline,
-                                     why=left_out, keep=keep.split(","))
+                                     why=left_out, keep=keep.split(","), images=include_images)
         except ValueError as e:
             return f"Error: {e}"
         return _format(page, include_links and not outline and not page.section)

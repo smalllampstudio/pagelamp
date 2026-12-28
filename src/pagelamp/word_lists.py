@@ -8,6 +8,7 @@ import zipfile
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MARK = "\U0001013b"
+_DEEPER = re.compile(r"list (?:bullet|number) ([2-5])", re.I)  # Word's own styles for a list inside a list
 _NUMBER = re.compile(f"{_MARK}(\\d+){_MARK}")
 
 
@@ -55,17 +56,23 @@ def mark_numbers(body: bytes) -> bytes:
         for n in numbering.iter(_W + "num")}
     by_style: dict[str, tuple[str | None, str | None]] = {}
     parent: dict[str, str | None] = {}
+    inside: dict[str, int] = {}
     for style in styles.iter(_W + "style") if styles is not None else ():
         name = style.get(_W + "styleId")
         by_style[name] = (_val(style, "pPr/numPr/numId"), _val(style, "pPr/numPr/ilvl"))
         parent[name] = _val(style, "basedOn")
+        if m := _DEEPER.fullmatch(_val(style, "name") or ""):
+            inside[name] = int(m[1]) - 1
 
     count: dict[str, dict[int, int]] = {}
     seen: set[tuple[str, int]] = set()
-    marked = False
+    marked = moved = False
+    above: list[int] = []  # how far in the styles of the list items right above are
+    before: list[int] = []  # the same, for the items in front of a paragraph between them
+    outer = 0  # levels without an item since that paragraph
     for p in doc.iter(_W + "p"):
         num, depth = _val(p, "pPr/numPr/numId"), _val(p, "pPr/numPr/ilvl")
-        name = _val(p, "pPr/pStyle")
+        name = style = _val(p, "pPr/pStyle")
         for _ in range(10):
             if num is not None or name is None:
                 break
@@ -73,10 +80,20 @@ def mark_numbers(body: bytes) -> bytes:
             depth = depth or styled
             name = parent.get(name)
         if num not in lists:
+            above, before, outer = [], above or before, 0
             continue
+        deep = inside.get(style, 0) if _val(p, "pPr/numPr/numId") is None else _int(depth)
+        if not above and before and before[-1] == deep:  # goes on after a note or a picture
+            above, outer = before, len(before) - 1
+        above, before = [*(d for d in above if d < deep), deep], []
+        outer = min(outer, len(above) - 1)
         if _val(p, "pPr/numPr/numId") is None:  # its style makes it a list
+            if style in inside and not _int(depth) and len(above) > 1:  # "List Bullet 2" is a list of its own, only set further in
+                depth = str(len(above) - 1)
+                for at in (len(above) - 1, len(above) - 1 - outer):
+                    moved = _add_level(numbering, lists[num][0], levels, at) or moved
             made = etree.Element(_W + "numPr")
-            etree.SubElement(made, _W + "ilvl").set(_W + "val", str(_int(depth)))
+            etree.SubElement(made, _W + "ilvl").set(_W + "val", str(max(0, _int(depth) - outer)))
             etree.SubElement(made, _W + "numId").set(_W + "val", num)
             p.find(_W + "pPr").append(made)
         kind, begin = lists[num]
@@ -96,9 +113,28 @@ def mark_numbers(body: bytes) -> bytes:
             properties = p.find(_W + "pPr")
             p.insert(0 if properties is None else list(p).index(properties) + 1, run)
             marked = True
-    if not marked:
+    if not marked and not moved:
         return body
-    return rewrite(body, {"word/document.xml": etree.tostring(doc, encoding="UTF-8", xml_declaration=True)})
+    changed = {"word/document.xml": doc} | ({"word/numbering.xml": numbering} if moved else {})
+    return rewrite(body, {name: etree.tostring(root, encoding="UTF-8", xml_declaration=True) for name, root in changed.items()})
+
+
+def _add_level(numbering, kind: str | None, levels: dict, at: int) -> bool:
+    """Give a list with one level the same level again, further in."""
+    import copy
+
+    known = levels.get(kind) or {}
+    if at in known or 0 not in known:
+        return at in known
+    for a in numbering.iter(_W + "abstractNum"):
+        if a.get(_W + "abstractNumId") == kind:
+            first = next(lvl for lvl in a.iter(_W + "lvl") if _int(lvl.get(_W + "ilvl")) == 0)
+            deeper = copy.deepcopy(first)
+            deeper.set(_W + "ilvl", str(at))
+            first.addnext(deeper)
+            known[at] = known[0]
+            return True
+    return False
 
 
 def set_numbers(root) -> None:

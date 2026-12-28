@@ -39,6 +39,7 @@ from .headings import restore_headings
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
+from .images import add_from_whole, add_pictures, lift_images, mark_images, put_images
 from .overlays import drop_overlays, forget_looks
 from .robots import Robots
 from .tables import square_tables
@@ -121,6 +122,9 @@ class Page:
     # The text is the document a docs site marks in its HTML. Not part of the result.
     whole_document = False
 
+    # The text of a damaged PDF, without headings. Not part of the result.
+    plain_text = False
+
     # How many headings a page has that was cut before its end. Not part of the result.
     headings_ahead = 0
 
@@ -202,6 +206,7 @@ class Want:
     keep_hidden: bool = False  # bypass checks
     drop_hidden: bool = False  # omit matches instead of quoting them
     why: bool = False  # list the parts that were left out, with the reason
+    images: bool = False  # write the pictures of the page as ![description](address)
     keep: tuple[str, ...] = ()  # keep the parts with one of these words in the reason or tag
 
     def __post_init__(self):
@@ -237,7 +242,7 @@ def _declared_charset(ctype: str) -> str | None:
 def file_page(url: str, body: bytes, kind: str, charset: str | None = None) -> Page:
     """A Page for anything that is not an HTML page (PDF, Office, EPUB, JSON, CSV, feeds, text)."""
     if kind == "pdf":
-        return _pdf_page(url, body, 200)
+        return _pdf_page(url, body)
     if kind.startswith("unsupported:"):
         return Page(url=url, ok=False, mode="file",
                     error=f"{kind.split(':', 1)[1]} files are not supported; save it as .docx, .pptx or .xlsx")
@@ -254,27 +259,22 @@ def file_page(url: str, body: bytes, kind: str, charset: str | None = None) -> P
                 error=None if text else f"the {kind} file has no text")
 
 
-def _pdf_page(url: str, body: bytes, status: int) -> Page:
-    """Text of a PDF, page by page."""
-    import io
-
-    from pypdf import PdfReader
+def _pdf_page(url: str, body: bytes) -> Page:
+    """A PDF as Markdown, page by page."""
+    from .pdf import SCANNED, Locked, read_pdf
 
     try:
-        reader = PdfReader(io.BytesIO(body))
-        parts = []
-        for i, pg in enumerate(reader.pages, 1):
-            text = (pg.extract_text() or "").strip()
-            if text:
-                parts.append(f"<!-- page {i} -->\n{text}")
-        title = ((reader.metadata or {}).get("/Title") or "").strip() if reader.metadata else ""
+        found = read_pdf(body)
+    except Locked as e:
+        return Page(url=url, ok=False, mode="pdf", status=200, error=str(e))
     except Exception as e:
-        return Page(url=url, ok=False, mode="pdf", status=status, error=f"could not read the PDF: {e}"[:300])
-    text = "\n\n".join(parts)
-    if not text:
-        return Page(url=url, ok=False, mode="pdf", status=status,
-                    error="the PDF has no text layer (it may be scanned images)")
-    return Page(url=url, ok=True, mode="pdf", status=status, title=title, markdown=text, chars=len(text))
+        return Page(url=url, ok=False, mode="pdf", status=200, error=f"could not read the PDF: {e}"[:300])
+    if not found.text:
+        return Page(url=url, ok=False, mode="pdf", status=200, title=found.title,
+                    error=SCANNED if found.scanned and not found.note else "the PDF has no text that can be read")
+    page = Page(url=url, ok=True, mode="pdf", status=200, title=found.title, markdown=found.text, chars=len(found.text), note=found.note or "")
+    page.plain_text = not found.layout
+    return page
 
 
 def _site_key(parts) -> tuple[str, int | None]:
@@ -1170,8 +1170,8 @@ def _without_copies(page: Page) -> tuple[str, str]:
 def _sections_of(page: Page, text: str) -> list:
     from .sections import find_sections
 
-    # A "# line" in a plain text file, a PDF or data is a comment or a number sign, not a heading.
-    if page.mode in ("pdf", "text", "json", "csv", "tsv"):
+    # A "# line" in a plain text file or data is a comment or a number sign, not a heading.
+    if page.plain_text or page.mode in ("text", "json", "csv", "tsv"):
         return []
     return find_sections(text, underlined=page.mode == "markdown")
 
@@ -1317,6 +1317,18 @@ class Reader:
         if selector and not _selector_matches(html, selector):
             return Page(url=page_url, ok=False, mode=mode, status=status,
                         error=f"nothing on the page matches the selector {selector!r}")
+        if want.images:
+            read = functools.partial(Reader._to_page, page_url=page_url, mode=mode, status=status, docs=docs)
+            page = read(html, want=replace(want, images=False), found=found, notes=notes)
+            marked, pictures = mark_images(html, base, figures=bool(selector)) if page.ok else (html, [])
+            if pictures:
+                again = read(marked, want=replace(want, images=False, why=False), found=None, notes=notes)
+                text = add_pictures(page.markdown, again.markdown, pictures)
+                if text == page.markdown and not (selector or raw):
+                    text = add_from_whole(text, whole_page(marked, base), pictures)
+                page.markdown = text
+                page.chars = len(page.markdown)
+            return page
 
         @functools.cache
         def whole() -> str:
@@ -1576,7 +1588,7 @@ class Reader:
                    selector: str | None = None, wait_for: str | None = None,
                    fresh: bool = False, links: bool = True, keep_hidden: bool = False, drop_hidden: bool = False,
                    section: str | None = None, outline: bool = False, why: bool = False,
-                   keep: str | list[str] | tuple[str, ...] = ()) -> Page:
+                   keep: str | list[str] | tuple[str, ...] = (), images: bool = False) -> Page:
         """Read one page. fresh=True skips the cache (the result still refreshes it).
 
         HTML and file matches stay in place with copies at the end. Set
@@ -1597,6 +1609,8 @@ class Reader:
         why=True lists in page.left_out the parts of the page that are not in the text, each
         with the reason. keep="footer" (or a list of words) reads the page again with the parts
         that have the word in their reason or tag.
+
+        images=True keeps the pictures of the text as ![description](address).
         """
         section = _check_section(section)
         if mode not in MODES:
@@ -1612,7 +1626,7 @@ class Reader:
                 raise ValueError(f"{name} must be a CSS selector of at most 500 characters")
         want = Want(raw=raw, selector=(selector or "").strip() or None,
                     wait_for=(wait_for or "").strip() or None, keep_hidden=bool(keep_hidden),
-                    drop_hidden=bool(drop_hidden), why=bool(why), keep=_keep_words(keep))
+                    drop_hidden=bool(drop_hidden), why=bool(why), keep=_keep_words(keep), images=bool(images))
         key = (url.strip(), mode, want)
         page = None if fresh else self._cache_get(key)
         if page is None:
@@ -1623,7 +1637,8 @@ class Reader:
             if page.ok:
                 self._cache_put(key, page)
         if not links and page.ok:
-            text = await asyncio.to_thread(drop_link_targets, page.markdown)
+            text, pictures = lift_images(page.markdown) if images else (page.markdown, [])
+            text = put_images(await asyncio.to_thread(drop_link_targets, text), pictures)
             page = replace(page, markdown=text, chars=len(text), total_chars=len(text))
         if section or outline:
             page = await asyncio.to_thread(_by_section, page, section, outline)
@@ -1793,12 +1808,12 @@ class Reader:
                          max_chars: int | None = None, start: int = 0,
                          keep_hidden: bool = False, drop_hidden: bool = False,
                          section: str | None = None, outline: bool = False, why: bool = False,
-                         keep: str | list[str] | tuple[str, ...] = (), selector: str | None = None) -> Page:
+                         keep: str | list[str] | tuple[str, ...] = (), selector: str | None = None, images: bool = False) -> Page:
         """Read a document you already have (a local file, an upload): HTML, PDF, Office,
         EPUB, JSON, CSV, feeds or text. Nothing is fetched; links in HTML are not followed."""
         section = _check_section(section)
         selector = (selector or "").strip() or None
-        want = Want(raw=raw, selector=selector, keep_hidden=keep_hidden, drop_hidden=drop_hidden, why=bool(why), keep=_keep_words(keep))
+        want = Want(raw=raw, selector=selector, keep_hidden=keep_hidden, drop_hidden=drop_hidden, why=bool(why), keep=_keep_words(keep), images=bool(images))
         label = name if "://" in name else "file://" + name
         kind = kind_of(data, "", label if "://" in name else "file:///" + name.lstrip("/"))
         if kind == "html":

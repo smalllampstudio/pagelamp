@@ -6,4 +6,6 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 PageLamp uses trafilatura (https://github.com/adbar/trafilatura) by Adrien Barbaresi,
 licensed under the Apache License, Version 2.0, and pypdf (https://github.com/py-pdf/pypdf),
 licensed under the BSD 3-Clause License.
+It reads PDFs with LiteParse (https://github.com/run-llama/liteparse), licensed under the Apache License,
+Version 2.0, which contains PDFium (BSD 3-Clause) and Tesseract (Apache License, Version 2.0).
 It also uses mammoth (BSD 2-Clause), python-pptx (MIT) and openpyxl (MIT) to read Office files, and charset-normalizer (MIT) to guess page encodings.
