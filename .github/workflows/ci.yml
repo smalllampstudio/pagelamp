@@ -37,7 +37,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
-      - run: uv venv && uv pip install -e .
+      - run: uv venv && uv pip install -e . packaging   # check_size.py reads the lists of packages with it
       # The packages, before the test tools: at most 300 MB, and 500 MB with the browser.
       - run: uv run python scripts/check_size.py
       - run: uv pip install -e ".[test]"
