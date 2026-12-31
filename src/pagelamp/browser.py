@@ -122,7 +122,7 @@ def _platform() -> str:
 
 
 def download(tell=lambda text: None) -> str:
-    """Fetch Google's headless Chrome (about 110 MB, 160 to 245 MB on disk) and return its path."""
+    """Fetch Google's headless Chrome (about 110 MB, 215 to 260 MB on disk) and return its path."""
     import zipfile
 
     import httpx

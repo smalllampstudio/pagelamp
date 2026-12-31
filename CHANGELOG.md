@@ -10,7 +10,7 @@ Ask a page or a whole docs site a question and get the passages that answer it, 
 - We tried this once on questions that others wrote. On 24 long pages, 65 of 72 were answered, in 2,500 characters instead of 22,700. On 18 sites, 27 of 36.
 - **PageLamp has its own model for telling the content of a page from the rest** (1.2 MB). On 1,615 pages kept out of its training, the mean score went from 0.810 to 0.846. Pages that came back with less than half of their content and no word about it went from 38 to 21; 7 of those 21 are articles whose readers' comments count as content in that collection and are left out here.
 - A note says when the main content of a page seems to be missing. On about 1 of 200 complete short pages it is wrong.
-- The install is now about 235 MB on Linux. The downloaded browser takes 50 MB less than before, because the words of its menus in 90 languages stay out.
+- The install is now about 235 MB on Linux. On Linux and Windows the downloaded browser takes almost 50 MB less than before, because the words of its menus in 90 languages stay out.
 - PowerPoint files are read without python-pptx and Pillow. Text in grouped boxes used to be missing, and words on both sides of a line break ran together.
 - **Parts of an article that used to go missing are put back**: paragraphs, steps, ingredients, lines with a time, code in boxes for copying, and lists whose heading stood over nothing. We checked them on more than 700 links people had shared.
 - A note says when an address leads to another page, when the page is gone though the site answers as if it were there, when a site marks an article as one for subscribers, and when only the frame of a page was sent.
