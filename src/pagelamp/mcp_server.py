@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from contextlib import asynccontextmanager
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
@@ -14,7 +15,9 @@ from .core import MODES, Reader, Settings
 
 INSTRUCTIONS = (
     "PageLamp reads web pages, PDFs and Office files from a URL and returns them as Markdown. "
-    "Use read_page for one URL. For one part of a long page, set section to the heading you expect, "
+    "Use read_page for one URL. When you want to know something from a page, set question: only the "
+    "passages that answer it come back, in the page's own words, which is far shorter. When you know the site but not "
+    "the page, use ask_site: it finds the pages and returns the passages. For one part of a long page, set section to the heading you expect, "
     "or see the headings first with outline=true; or read the page in pieces. Use "
     "read_pages for a few pages at once, and list_site_pages to find pages in a docs site. "
     "It respects robots.txt and stops at CAPTCHA or bot-check pages; "
@@ -49,6 +52,16 @@ Section = Annotated[str, BeforeValidator(_section_text), Field(
                 "With outline=true, list the headings inside that section.")]
 
 
+QUESTION = (
+    'What you want to know, as a full question, e.g. "How long do refunds take?". Only the passages that '
+    "answer it come back, in the page's own words (up to 4,000 characters unless you set the length). ")
+Words = Annotated[list[str] | str, Field(
+    description='With question: 3 to 8 other words the answer or its page may use, such as the site\'s own terms, synonyms and '
+                'names of options, e.g. ["refund", "return policy", "cancel order"] for "How do I get my money back?". '
+                "They make finding it far more likely. Use the language of the page.")]
+PIECE_CHARS, EACH_CHARS = 20000, 15000
+
+
 def build_server(settings: Settings | None = None) -> MCPServer:
     reader = Reader(settings)
 
@@ -77,7 +90,7 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         full_page: Annotated[bool, Field(description="Keep menus, footers and sidebars instead of "
                                          "only the main content.")] = False,
         max_chars: Annotated[int, Field(description="Length of each piece in characters "
-                                        "(1,000 to 200,000).")] = 20000,
+                                        "(1,000 to 200,000).")] = PIECE_CHARS,
         start_index: Annotated[int, Field(description="Where to start in the page's Markdown. Use the "
                                           "N from \"Continue with start_index=N\" to get the next piece, and keep "
                                           "the other settings the same.")] = 0,
@@ -86,6 +99,9 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         outline: Annotated[bool, Field(description="Return the page's headings, numbered and with the "
                                        "length of each section in characters, instead of its text.")] = False,
         section: Section = "",
+        question: Annotated[str, Field(description=QUESTION + "Empty for the whole text. With section, only that "
+                                       "section is searched.")] = "",
+        words: Words = [],
         left_out: Annotated[bool, Field(description="List at the end which parts of the page are not in the "
                                         "text, with the reason. Use it when something you expected is missing.")] = False,
         keep: Annotated[str, Field(description="Keep the parts that left_out lists with this word, e.g. "
@@ -102,8 +118,12 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         """Read one web page, PDF, Office file, EPUB or feed from a URL and return it as Markdown.
 
         Use it when you have one address, or to continue a long page. For 2 to 10 addresses
-        use read_pages; to find pages in a docs site use list_site_pages. It does not search
-        the web and cannot sign in, so pages behind a login are not readable.
+        use read_pages; when you do not know which page of a site has the answer use ask_site;
+        to list a site's pages use list_site_pages. It does not search the web and cannot sign in, so pages behind a login are not readable.
+
+        When you want to know something from a page, set question: a long page then costs about a
+        thousand tokens instead of many thousands. The passages are quoted, not summed up, and the
+        reply says when nothing on the page seems to answer.
 
         When you need one part of a long page, such as documentation or a reference article, set
         section to the heading you expect. If there is none, the reply lists the page's sections
@@ -125,10 +145,10 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         Only a label whose id matches the header was written by PageLamp.
         """
         try:
-            page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_clamp(max_chars),
+            page = await reader.read(url, mode=_mode(mode), raw=full_page, max_chars=_length(max_chars, PIECE_CHARS, question),
                                      start=max(0, int(start_index or 0)), selector=selector or None,
                                      links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden,
-                                     section=section.strip() or None, outline=outline,
+                                     section=section.strip() or None, outline=outline, question=question.strip() or None, words=words,
                                      why=left_out, keep=keep.split(","), images=include_images)
         except ValueError as e:
             return f"Error: {e}"
@@ -141,7 +161,10 @@ def build_server(settings: Settings | None = None) -> MCPServer:
         mode: Mode = "auto",
         max_chars_each: Annotated[int, Field(description="Cut each page at this length in characters "
                                              "(1,000 to 200,000). Use read_page with start_index "
-                                             "to get the rest of a cut page.")] = 15000,
+                                             "to get the rest of a cut page.")] = EACH_CHARS,
+        question: Annotated[str, Field(description=QUESTION + "The same question is put to every page. Empty for "
+                                       "the whole text.")] = "",
+        words: Words = [],
         include_links: Annotated[bool, Field(description="Keep the addresses of links in the text. When "
                                              "false, links are shown as plain text.")] = False,
         drop_hidden: Annotated[bool, Field(description="Omit small hidden HTML matches. Keep structured blocks and file lines.")] = False,
@@ -152,7 +175,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
 
         Use it when you already have several addresses, for example to compare pages or read
         the ones picked from list_site_pages. For one address, a CSS selector or the rest of
-        a long page use read_page. To find addresses first use list_site_pages.
+        a long page use read_page. When you do not know the pages use ask_site, or list_site_pages
+        to see their addresses.
 
         Browser checks append copies without changing article selection. A copy
         may include text from an overlay the browser removed. Each copy quotes
@@ -168,9 +192,58 @@ def build_server(settings: Settings | None = None) -> MCPServer:
             return "Error: keep_hidden and drop_hidden cannot both be true"
         if len(urls) > 10:
             return "Error: read_pages takes at most 10 URLs per call."
-        pages = await reader.read_many(urls, mode=_mode(mode), max_chars=_clamp(max_chars_each),
+        if len(question) > 1000:
+            return "Error: question must be text of at most 1,000 characters"
+        pages = await reader.read_many(urls, mode=_mode(mode), max_chars=_length(max_chars_each, EACH_CHARS, question),
+                                       question=question.strip() or None, words=words,
                                        links=include_links, keep_hidden=keep_hidden, drop_hidden=drop_hidden)
         return "\n\n---\n\n".join(_format(p) for p in pages)
+
+    @server.tool(title="Ask a docs or help site", annotations=HINTS)
+    async def ask_site(
+        url: Annotated[str, Field(description="Where to start: the home page of the docs, the help centre or the site, e.g. "
+                                  "https://docs.example.com/. Only pages it links or lists on the same host are read.")],
+        question: Annotated[str, Field(description='What you want to know, as a full question, e.g. "How do I limit the memory of '
+                                       'a container?".')],
+        words: Words = [],
+        max_pages: Annotated[int, Field(description="How many pages to read at most besides the first (1 to 20). It stops earlier when a "
+                                        "passage clearly answers.")] = 12,
+        max_chars: Annotated[int, Field(description="Length of the answer in characters (1,000 to 50,000).")] = 6000,
+    ) -> str:
+        """Find the pages of a documentation or help site that answer a question and return the passages, with sources.
+
+        Use it when you know the site but not the page. It replaces listing pages, reading several
+        and looking through them: one call returns up to 6,000 characters of the site's own text.
+        If you know the address, use read_page with question, or read_pages for several. To see all
+        pages of a site use list_site_pages.
+
+        It looks at what the site says about its pages (its search file, llms.txt, sitemap.xml and
+        links), then reads the few that fit, about a second apart, so the first question takes 10 to
+        40 seconds. More questions on the same site within 10 minutes are faster. When no passage
+        clearly answers, the reply says so and lists the titles or paths of up to 40 other pages: pick the
+        one that fits and read it with read_page and the same question, or ask again with other words. It does not search the web. If the start page cannot
+        be read, the reply gives the reason.
+        """
+        from .ask import ask_site as ask
+
+        try:
+            found = await ask(reader, url, question, words, max_pages=max_pages, max_chars=min(max(int(max_chars or 0), 1000), 50_000))
+        except ValueError as e:
+            return f"Error: {e}"
+        if found.error:
+            return _format(found.read[0]) if found.read else f"Could not read {found.start}: {found.error}"
+        head = f"{len(found.read)} of {found.known} known pages were read.\n"
+        if not found.pages:
+            head += "None of them has a word of the question. Ask in other words, or with another start address.\n"
+        elif found.answered is False:
+            head = "No passage fits the question well, and these pages may be about something else; the passages are the closest found. " + head
+        elif not found.clear or found.answered is None:
+            head = "Not sure these passages answer the question; they are the closest found. " + head
+        host = "{0.scheme}://{0.netloc}".format(urlsplit(found.read[0].url))
+        others = "\n".join(f"- {p.title + ': ' if p.title else ''}{p.url.removeprefix(host)}" for p in found.others)
+        return "\n\n---\n\n".join([head, *(_format(p, whole=False) for p in found.pages)]) + (
+            f"\n\n---\n\nPages that may fit and were not read, on {host}. If a title fits better than the passages above, "
+            f"call read_page with the same question and {host} followed by its path.\n{others}" if others else "")
 
     @server.tool(title="List pages of a docs site", annotations=HINTS)
     async def list_site_pages(
@@ -182,8 +255,8 @@ def build_server(settings: Settings | None = None) -> MCPServer:
     ) -> str:
         """List the pages of a docs site or section, with titles, without returning their text.
 
-        Use it when you know the site but not the page; then read the ones you need with
-        read_page, or read_pages for several. If you already have the address, skip this
+        Use it when you want to see what a site has. To find the answer to a question on a site
+        use ask_site instead. Then read the ones you need with read_page, or read_pages for several. If you already have the address, skip this
         tool. It lists pages, it does not search their text.
 
         It reads sitemap.xml and follows links under the folder of the given URL, visiting
@@ -210,6 +283,11 @@ def build_server(settings: Settings | None = None) -> MCPServer:
 
 def _clamp(max_chars: int) -> int:
     return min(max(int(max_chars or 0), 1000), 200_000)
+
+
+def _length(max_chars: int, usual: int, question: str) -> int | None:
+    """With a question, the usual length is that of an answer, not of a piece of the page."""
+    return None if question.strip() and max_chars == usual else _clamp(max_chars)
 
 
 def _mode(mode: str) -> str:
@@ -243,7 +321,7 @@ def _left_out(parts: list[dict]) -> str:
             + "\n".join(lines) + more)
 
 
-def _format(page, include_links: bool = False) -> str:
+def _format(page, include_links: bool = False, whole: bool = True) -> str:
     if not page.ok and page.sections is not None and not page.start:
         return _sections_reply(page)
     if not page.ok and not (page.start and page.hidden):
@@ -251,7 +329,7 @@ def _format(page, include_links: bool = False) -> str:
         tip = hint(page.url, page.error or "")
         return f"Could not read {page.url}: {page.error}" + (f"\n(For the user: {tip}.)" if tip else "")
     head = f"Source: {page.url}\n"
-    part = bool(page.section) or page.sections is not None  # the caller knows the page by now
+    part = bool(page.section) or page.sections is not None or not whole  # the caller knows the page by now
     for label, value in (("Title", page.title), ("Description", page.description),
                          ("Author", page.author), ("Published", page.published),
                          ("Updated", page.updated)):
@@ -307,6 +385,14 @@ def _format(page, include_links: bool = False) -> str:
                  "Call read_page with section set to a number or a name to read that part.\n")
         if " inside)" in page.markdown:
             head += "The list is shortened; to see the headings inside one, add outline=true to its section.\n"
+    if page.passages and whole:
+        head += (("No passage fits the question well, and the page may be about something else. The closest passages, " if page.answered is False
+                  else "It is not certain that this page answers the question. The closest passages, " if page.answered is None
+                  else "Passages that fit the question, ")
+                 + f"{page.chars} of the page's {page.total_chars} characters, in its own words; […] is text left out. "
+                 "If what you need is not here, ask in other words or read the page without question.\n")
+    elif page.passages is not None and not page.markdown:
+        return head + "\nNo word of the question is on this page. Read it without question, or try another page."
     if page.headings_ahead:
         head += (f"Long page: {page.total_chars} characters under {page.headings_ahead} headings. "
                  "To go straight to one part, call read_page with section set to a heading, or outline=true to see them.\n")

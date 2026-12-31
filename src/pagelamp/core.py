@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -31,17 +32,24 @@ import httpcore
 import httpx
 
 from . import __version__
-from . import regions
+from . import learned, regions
 from .browser import Browser, BrowserError, NoBrowser, PrivateAddress, PublicProxy, missing
 from .codeblocks import mark_code, unmark_code
+from .doubles import no_empty_offers, once
 from .formats import convert, decode, kind_of
+from .gaps import (fill_sections, letters, no_stray_indents, only_frame_left, open_scripts, put_back, put_rest, put_stated, says_gone, stated,
+                   told_by_scripts, typed_code, walled)
 from .headings import restore_headings
 from .hidden import (SKIPPED, VISIBILITY_JS, copy_label, description_invisibles,
                      document_passages, drop_hidden_html, looks_like_instruction,
                      render_file, render_passages, strip_invisible, summary)
 from .images import add_from_whole, add_pictures, lift_images, mark_images, put_images
+from .metadata import json_ld
 from .overlays import drop_overlays, forget_looks
+from .prices import add_line, has_price, mend, offer
 from .robots import Robots
+from .video import card_address, from_card, page_of_player, read_video, video_id
+from .sites import Found, Got, NotFound, TryPage, part_to_read, read_site
 from .tables import square_tables
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -58,8 +66,18 @@ MAX_BYTES = 25_000_000  # refuse downloads larger than this
 ROBOTS_TTL = 3600  # seconds a robots.txt answer is kept
 MAX_CACHED_SITES = 2048
 CACHE_PAGES = 128
+DOUBTED = 5000  # letters; a longer text has something to read in any case
+AGREE = .9  # share of words; when the rules and the model in learned.py differ more than this, the model decides
+DOUBT = .12  # when the chance that a page has its content is below this, a browser is tried and the reader is told
 MIN_CHARS = 400  # below this, auto mode tries the browser unless the page looks complete
 NO_TEXT = "the page has no readable text"
+NO_CONTENT = "this may be only what stands around the content of the page; the content itself seems to be missing"
+ROBOTS_ERROR = ("robots.txt asks automated readers not to fetch this page; you can save it in your browser "
+                "and read the file: pagelamp saved-page.html")
+HUMAN_CHECK = "the site asked for a human check (CAPTCHA or bot challenge); PageLamp does not get around these"
+COOKIES_FIRST = ("the site asks about cookies before it shows the page; the browser mode answers \"Reject all\" "
+                 "(run `pagelamp setup` once if it is missing)")
+_COOKIE_PAGE = re.compile(r"^(?:consent|guce)\.")  # consent.youtube.com, consent.google.com, guce.yahoo.com
 MAX_ROBOTS_BYTES = 512_000
 MAX_LINKS = 500
 # trafilatura asks urllib3 for SOCKS on import; it fetches nothing here
@@ -68,9 +86,17 @@ warnings.filterwarnings("ignore", message="SOCKS support in urllib3")
 CHALLENGE_HINTS = re.compile(
     r"just a moment\.\.\.|checking your browser|verify you are human|"
     r"are you a robot|whether (or not )?you are a human|captcha|attention required|"
-    r"enable javascript and cookies to continue",
+    r"enable javascript and cookies to continue|robot or human\?|verifying your browser|"
+    r"unusual traffic from your (?:computer )?network|confirm you.re not a (?:ro)?bot|"
+    r"a required part of this site couldn.t load|your request is being verified|"
+    r"(?:verif\w+|confirm\w*|check\w*|mak\w+ sure|ensur\w+) (?:that )?you.{1,6}(?: are)? ?not a (?:ro)?bot",
     re.I,
 )
+_NOT_A_BOT = r"(?:verif\w+|confirm\w*|check\w*|mak\w+ sure|ensur\w+) (?:that )?you.{1,6}(?: are)? ?not a (?:ro)?bot"
+_ASKS_FIRST = re.compile(rf"\W*(?:please )?{_NOT_A_BOT}", re.I)  # the page begins with it and then explains itself at length
+_ANUBIS = re.compile(r"<script\b[^<>]*\bid=[\"']?anubis_challenge\b", re.I)  # a check that is used in many languages
+_SENT_TO_CHECK = re.compile(r"<meta[^<>]*http-equiv=.?refresh[^<>]*/(?:sgcaptcha|cdn-cgi/challenge|\.well-known/[^<>]{0,40}(?:captcha|challenge))", re.I)  # an empty page that leads to a check
+_AMAZON_ASKS = re.compile(r"<form[^>]*/errors(?:_page)?/validateCaptcha\b", re.I)  # its page has the language of the shop
 # Sites (SEC.gov, for one) that serve readers who give a name and contact address.
 DECLARE_HINTS = re.compile(r"undeclared automated tool|declare your traffic", re.I)
 _BLOCKED = "pagelamp: private network address"
@@ -109,6 +135,9 @@ class Page:
     section: str = ""  # the heading this text is under, with its parents, when one was asked for
     sections: list[dict] | None = None  # the page's headings, when an outline was asked for
 
+    passages: list[dict] | None = None  # where the text comes from, when a question was asked: heading, start, chars
+    answered: bool | None = None  # whether the passages seem to answer the question; None when that is not certain
+
     left_out: list[dict] | None = None  # the parts of the page that are not in the text, when asked for
 
     # Set while reading a page with little text, see short_page_kind(). Not part of the result.
@@ -117,8 +146,23 @@ class Page:
     # No content was found, so the text is all there is: usually the menus around it. Not part of the result.
     only_frame = False
 
+    # The model in learned.py thinks that the page came without its content. Not part of the result.
+    doubt = False
+
+    # The page sells something and names no price: its scripts fill it in. Not part of the result.
+    no_price = False
+
+    # The text is in the data for the page's scripts, see gaps.told_by_scripts(). Not part of the result.
+    in_scripts = False
+
+    # The words each link of the page is on, the file its search box reads and the address it leads to. Not part of the result.
+    link_words = None
+    search_file = ""
+    search_page = ""
+
     # The site made this Markdown from the whole page, see converted_with_menus(). Not part of the result.
     with_menus = False
+    by_cdn = False  # see converted_by_cdn()
     # The text is the document a docs site marks in its HTML. Not part of the result.
     whole_document = False
 
@@ -137,6 +181,8 @@ class Page:
             del d["sections"]
         if not self.section:
             del d["section"]
+        if self.passages is None:
+            del d["passages"], d["answered"]
         if self.left_out is None:
             del d["left_out"]
         return d
@@ -187,13 +233,28 @@ def _normalise(url: str) -> str:
     return url
 
 
+_FOR_SUBSCRIBERS = re.compile(r"\"isAccessibleForFree\\?\"\s*:\s*\\?\"?(?:https?://schema\.org/)?false", re.I)
+_EXPIRED = re.compile(r"expired|not_?-?found|unavailable|discontinued|sold_?-?out|(?:^|[=&_])404\b", re.I)
+_SIGN_IN = re.compile(r"/(?:log-?in|sign-?in|sso)(?:[/.]|$)|^/auth(?:enticate)?/?$", re.I)
+_FIRST_PAGE = {"overview", "introduction", "intro", "getting-started", "get-started", "welcome", "amp", "amphtml", "comments", "latest", "readme"}
 _WORD = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]|[^\W\u3040-\u30ff\u3400-\u9fff]+")  # Chinese and Japanese have no spaces
+
+
+def asks_about_cookies(asked: str, final: str) -> bool:
+    """The site sent the reader to its cookie question instead of the page that was asked for."""
+    host = (urlsplit(final).hostname or "").lower()
+    return bool(_COOKIE_PAGE.match(host)) and host != (urlsplit(asked).hostname or "").lower()
 
 
 def looks_like_challenge(markdown: str, status: int | None = None) -> bool:
     """A short page that asks the reader to prove they are human."""
+    # What came with an error is HTML. A page that is gone may be about such questions.
+    title = re.search(r"<title[^>]*>([^<]*)", markdown[:3000]) if status in (403, 429, 503) else None
+    if title and CHALLENGE_HINTS.search(title[1]):
+        return True
     if status is None or status < 400:  # a shop or a blog can have such a question in its form
-        return len(_WORD.findall(markdown)) < 150 and bool(CHALLENGE_HINTS.search(markdown))
+        words = len(_WORD.findall(markdown))
+        return words < 150 and bool(CHALLENGE_HINTS.search(markdown)) or words < 500 and bool(_ASKS_FIRST.match(markdown))
     return len(markdown) < 3000 and bool(CHALLENGE_HINTS.search(markdown))
 
 
@@ -286,52 +347,110 @@ def _site_key(parts) -> tuple[str, int | None]:
     return (parts.hostname or "").lower(), (None if port == default else port)
 
 
-def same_site_links(html: str, base_url: str) -> list[str]:
-    """Links on the page (menus included) that stay on the same host, at most MAX_LINKS."""
+def same_site_links(html: str, base_url: str) -> dict[str, str]:
+    """Links on the page (menus included) that stay on the same host, at most MAX_LINKS, with their text."""
     import lxml.html
 
     if not html.strip():
-        return []
+        return {}
     try:
-        hrefs = lxml.html.fromstring(html).xpath("//a/@href")
+        found = [(a.get("href"), a) for a in lxml.html.fromstring(html).xpath("//a[@href]")]
     except Exception:
-        return []
-    return _on_same_site(hrefs, base_url)
+        return {}
+    return _on_same_site(found, base_url)
 
 
 _MD_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)
 _MD_CODE = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
-_MD_IMAGE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)")
+_MD_IMAGE = re.compile(r"!\[[^\[\]\n]*\]\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)")  # never past the next opening bracket: no second look at a text
 _MD_LINK = re.compile(r"\]\(\s*<?((?:[^\s()<>]|\([^\s()<>]*\))+)|^ {0,3}\[[^\]\n]+\]:\s*<?([^\s>]+)"
                       r"|<(https?://[^\s<>]+)>", re.M)
 
 
-def markdown_links(text: str, base_url: str) -> list[str]:
+def markdown_links(text: str, base_url: str) -> dict[str, str]:
     """same_site_links() for a page the site sent as Markdown. Links inside code are left out."""
     from html import unescape
 
     for pattern in (_MD_FENCE, _MD_CODE, _MD_IMAGE):
         text = pattern.sub("", text)
-    found = (next(filter(None, groups)) for groups in _MD_LINK.findall(text))
-    return _on_same_site((re.sub(r"\\([_*()~&#-])", r"\1", unescape(href)) for href in found), base_url)
+    found = ((re.sub(r"\\([_*()~&#-])", r"\1", unescape(next(filter(None, m.groups())))), text[max(0, m.start() - 200):m.start()].rpartition("[")[2]
+              if m[1] else "") for m in _MD_LINK.finditer(text))
+    return _on_same_site(found, base_url)
 
 
-def _on_same_site(hrefs, base_url: str) -> list[str]:
+_SPHINX = re.compile(r"""<script\b[^<>]{0,300}?\bsrc=["']([^"'<>]{0,300}?)_static/documentation_options\.js""")
+_MKDOCS = re.compile(r"""<script\b[^<>]{0,300}?\bid=["']?__config\b[^<>]{0,300}>\s{0,99}\{[^<]{0,5000}?"base"\s*:\s*"([^"<]*)"|<script\b[^<>]{0,300}?\bsrc=["']([^"'<>]{0,300}?)search/main\.js""")
+
+
+_MDBOOK = re.compile(r"""\bpath_to_searchindex_js\s*=\s*["']([^"']+)|<script\b[^<>]{0,300}?\bsrc=["']([^"'<>]{0,300}?searchindex[^"'<>]{0,99}?\.js)""")
+
+
+def _join(url: str, part: str) -> str:
+    """The address a page's code leads to, or "" when it is none, such as "https://[tenant]/search"."""
+    from urllib.parse import urljoin
+
+    try:
+        whole = urljoin(url, part)
+        return whole if urlsplit(whole).netloc else ""
+    except ValueError:
+        return ""
+
+
+def search_file(html: str, url: str) -> str:
+    """The file with the words of all pages that the search box of a docs site loads (Sphinx, MkDocs, mdBook), or ""."""
+    if m := _SPHINX.search(html):
+        return _join(url, m[1] + "searchindex.js")
+    if m := _MKDOCS.search(html):
+        base = m[1] if m[1] is not None else m[2]
+        return _join(url, (base.rstrip("/") + "/" if base else "") + "search/search_index.json")
+    if m := _MDBOOK.search(html):
+        return _join(url, m[1] or m[2])
+    return ""
+
+
+def search_page(html: str, url: str) -> str:
+    """The address of the site's own search, up to the words to look for, or "". Only a plain search form that
+    leads to an address on the same site."""
+    from urllib.parse import quote, urlencode
+
+    import lxml.html
+
+    if not re.search(r"<form\b", html, re.I):
+        return ""
+    try:
+        forms = lxml.html.fromstring(html).forms
+    except Exception:
+        return ""
+    for form in forms:
+        boxes = [i for i in form.xpath('.//input[@name]') if (i.get("type") or "text").lower() in ("text", "search")]
+        if len(boxes) != 1 or (form.get("method") or "get").lower() != "get" or not form.get("action"):
+            continue
+        if boxes[0].get("type") != "search" and form.get("role") != "search" and "search" not in form.get("action").lower():
+            continue
+        fixed = [(i.get("name"), i.get("value") or "") for i in form.xpath('.//input[@name][@type="hidden"]')]
+        where = _join(url, form.get("action")).split("#")[0].split("?")[0]
+        if urlsplit(where).netloc.lower() == urlsplit(url).netloc.lower() and where.startswith("http"):
+            return where + "?" + (urlencode(fixed) + "&" if fixed else "") + quote(boxes[0].get("name")) + "="
+    return ""
+
+
+def _on_same_site(found, base_url: str) -> dict[str, str]:
+    """The addresses on this site and the first words each is linked with."""
     from urllib.parse import urljoin
 
     site = _site_key(urlsplit(base_url))
-    out: dict[str, None] = {}
-    for href in hrefs:
+    out: dict[str, str] = {}
+    for href, said in found:
         try:
             url = urljoin(base_url, str(href).strip()).split("#")[0]
             parts = urlsplit(url)
         except ValueError:
             continue  # "http://[broken"
-        if parts.scheme in ("http", "https") and _site_key(parts) == site:
-            out[url] = None
-            if len(out) >= MAX_LINKS:
+        if parts.scheme in ("http", "https") and _site_key(parts) == site and not out.get(url):
+            if url not in out and len(out) >= MAX_LINKS:
                 break
-    return list(out)
+            out[url] = " ".join((said if isinstance(said, str) else said.text_content()).split())[:200]
+    return out
 
 
 def converted_with_menus(headers, text: str) -> bool:
@@ -341,6 +460,44 @@ def converted_with_menus(headers, text: str) -> bool:
     menus can be told from the text.
     """
     return "x-rtd-project" in headers or text.lstrip().startswith("[Skip to ")
+
+
+_FRONT_MATTER = re.compile(r"---\n(.{0,20000}?)\n---\n", re.S)
+_CDN_KEYS = {"title", "description", "image"}
+
+
+def converted_by_cdn(headers, text: str) -> bool:
+    """Markdown that Cloudflare made from the whole web page, on the fly, for sites that turned this on.
+
+    It holds the menus, the footer and the page's data for search engines. It starts with the title,
+    the description and the picture of the page and nothing else; Markdown by the site says more."""
+    front = _FRONT_MATTER.match(text.lstrip())
+    if not front or "cloudflare" not in headers.get("server", "").lower():
+        return False
+    return set(re.findall(r"(?m)^([\w-]+):", front[1])) <= _CDN_KEYS
+
+
+def led_elsewhere(asked: str, final: str, text: str = "") -> str:
+    """What to say when an address leads to a page above the one that was asked for, or to a sign-in page.
+    text: the beginning of the page that came."""
+    def steps(url: str) -> list[str]:
+        parts = [part.lower() for part in urlsplit(url).path.split("/") if part]
+        return [part for part in parts if not re.fullmatch(r"(?:index|default|home)(?:\.\w+)?", part)]
+
+    wanted, got = steps(asked), steps(final)
+    if _SIGN_IN.search(urlsplit(final).path) and not _SIGN_IN.search(urlsplit(asked).path):
+        return f"the site sent the reader to a sign-in page, {final}; this is not the page that was asked for"
+    if _EXPIRED.search(urlsplit(final).query) and not _EXPIRED.search(urlsplit(asked).query):
+        return f"the address now leads to {final}; what was asked for may be gone"
+    if len(got) < len(wanted) and wanted[:len(got)] == got and len(wanted[-1]) > 5 and wanted[-1] not in _FIRST_PAGE and not urlsplit(final).query:
+        return f"the address now leads to {final}, a page above the one that was asked for, which may be gone"
+    # "eight-principles-of-great-design" led to "clients/js": none of the words is left.
+    named = re.sub(r"\.\w+$", "", wanted[-1]) if wanted else ""
+    words = [word for word in re.split(r"[-_+]|%20", named) if len(word) > 3]
+    if (len(words) > 2 or words == [named] and len(named) > 15) and re.fullmatch(r"[^\W\d]+", max(words, key=len)) \
+            and not any(word in urlsplit(final).path.lower() for word in words) and 2 * sum(word in text.lower() for word in words) <= len(words):
+        return f"the address now leads to {final}, which may be about something else"
+    return ""
 
 
 def is_private_ip(addr: str, fake_ip_ok: bool = False) -> bool:
@@ -537,7 +694,7 @@ def _prepare_html(html: str, keep_all: bool, keep_hidden: bool = False, *, brows
     found = None
     notes = []
     html = _open_body(_CONTROL.sub("", html.replace("\f", " ")))
-    html = _SLOT.sub(r"\1v-slot:", html)
+    html = typed_code(open_scripts(mend(_SLOT.sub(r"\1v-slot:", html))))
     if browser and drop_hidden:
         html = drop_overlays(html)  # what is left decides how much of the page the hidden text is
     if not keep_hidden:
@@ -579,12 +736,13 @@ def drop_consent_banners(html: str) -> str:
 
 
 def github_raw_url(url: str) -> str | None:
-    """github.com/o/r/blob/ref/path -> raw.githubusercontent.com/o/r/ref/path for text files."""
-    m = re.match(r"^https://github\.com/([^/]+)/([^/]+)/blob/(.+)$", url)
+    """github.com/o/r/blob/ref/path -> raw.githubusercontent.com/o/r/ref/path for text files and notebooks.
+    Colab and nbviewer show notebooks that are on GitHub."""
+    m = re.match(r"^https://(?:github\.com|colab\.research\.google\.com/github|nbviewer\.(?:jupyter\.)?org/github)/([^/]+)/([^/]+)/blob/(.+)$", url)
     if not m:
         return None
     path = m.group(3).split("#")[0].split("?")[0]
-    if re.search(r"\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|mp4|mov|ipynb)$", path, re.I):
+    if re.search(r"\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|mp4|mov)$", path, re.I):
         return None
     return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{path}"
 
@@ -667,6 +825,13 @@ def _infobox_after_intro(html: str) -> str:
     return lxml.html.tostring(doc, encoding="unicode") if moved else html
 
 
+# In a page from the browser this is text, tags and all, and trafilatura would print it
+_UNREAD = re.compile(r"<noscript\b[^>]*>(?:(?!</noscript)[^<])*&lt;(?:(?!</noscript)[^<])*</noscript\s*>", re.I)
+
+
+_FOLDED = re.compile(r"(?m)^\W*(\d[\d,]*) remaining items\W*$")
+
+
 def extract_main(html: str, url: str | None = None, wide: bool = False) -> str:
     """The page's main content as Markdown, found by trafilatura.
 
@@ -677,7 +842,7 @@ def extract_main(html: str, url: str | None = None, wide: bool = False) -> str:
         return ""
     import trafilatura
 
-    html = _infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", html)))
+    html = _infobox_after_intro(_EMPTY_ANCHORS.sub("", _EDIT_LINKS.sub("", _UNREAD.sub("", html))))
     try:
         html = mark_code(html)
     except Exception:
@@ -810,6 +975,9 @@ _INDEX_ADDRESS = re.compile(
     r"|https?://[^?#]*/(?:19|20)\d\d(?:/(?:0?[1-9]|1[012])(?:/[0-3]?\d)?)?/?(?:[?#]|$)"  # all of a year, a month, a day
     r"|https?://[^/?#]+/blogs/[^/?#-]+(?:-[^/?#-]+)?/?(?:[?#]|$)", re.I)  # a blog of a Shopify shop
 _PRODUCT = re.compile(r"^https?://[^?#]*/products?/[^/?#]|<meta[^>]{0,80}[\"'](?:product|og):price:amount[\"']", re.I)
+_A_STORY = re.compile(r"<meta\b[^>]*og:type[^>]*\barticle\b", re.I)
+_BUY = re.compile(r"add[\s_-]?to[\s_-]?(?:cart|bag|basket|trolley)|in den (?:waren|einkaufs)korb|ajouter au panier|a[ñn]adir (?:al carrito|a la cesta)"
+                  r"|aggiungi al carrello|adicionar ao carrinho|in winkelwagen|カートに入れる|加入购物车|加入購物車", re.I)
 _FORUM_ADDRESS = re.compile(
     r"//[^/]*forum|//(?:[\w-]+\.)?(?:community|discuss|answers|boards?)\.|/(?:forums?|threads?|topics?|t|comments|discussions?|questions?|showthread|viewtopic"
     r"|community|answers)(?:[/.?-]|$)", re.I)
@@ -822,7 +990,7 @@ def looks_like_forum(html: str, url: str) -> bool:
     return bool(_FORUM_ADDRESS.search(url) or _FORUM_PAGE.search(html[:400_000]))
 
 
-_PRICE = re.compile(r"[$€£¥]\s?\d[\d.,]*|\d[\d.,]*\s?(?:€|EUR|USD|kr\b|zł)")
+_PRICE = re.compile(r"(?:[$€£¥₹₽₩]|\b(?:CHF|Fr\.|EUR|USD|GBP|Rs\.?|Rp\.?))\s?\d[\d.,]*|\d[\d.,]*\s?(?:[€₽₩円]|EUR|USD|CHF|kr\b|zł|Kč)")
 
 
 def _facts(text: str) -> set[str]:
@@ -832,9 +1000,30 @@ def _facts(text: str) -> set[str]:
     return {re.sub(r"\W+", "", found) for found in _PRICE.findall(text) + lines} - {""}
 
 
+_PERSON = re.compile(r"\[([^\]\n]{2,40})\]\([^)\s]*/(?:users?|members?|profiles?|people|u|author)[/.?=-][^)\s]*\)", re.I)
+
+
+def _loses(text: str, shorter: str, article: str, story: bool) -> bool:
+    """True when another reading of the page is without the prices of what is sold, the names of those who wrote, or most
+    of the article. The model in learned.py was taught by people who did not always mark these."""
+    prices, people = set() if story else set(_PRICE.findall(text)), set(_PERSON.findall(text))
+    for found in (prices, people if len(people) > 2 else ()):
+        if sum(one in shorter for one in found) < .5 * len(found):
+            return True
+    words = Counter(learned.words(article))
+    return words.total() > 150 and (words & Counter(learned.words(shorter))).total() < .3 * words.total()
+
+
+def _in_tables(text: str) -> int:
+    """How many letters stand in tables. A line of a cell may begin without the sign."""
+    return sum(len(part) for part in text.split("\n\n") if part.lstrip().startswith("|") or part.rstrip().endswith("|"))
+
+
 def _article_lost(reading, article: str, marked: bool = True) -> bool:
     """True when the article reader kept too little of a page that calls itself an article: a page
     of links to stories, a gallery, a story set in cards."""
+    if article.count("\n|") + article.startswith("|") and _in_tables(article) > max(.5 * len(article), 3 * _in_tables(reading.markdown)):
+        return True  # it pressed the story into the cells of a table
     if not marked and _facts(reading.markdown) - _facts(article):
         return True  # only the address speaks of a story
     found, all_of_it = _prose(article), _prose(reading.markdown)
@@ -872,12 +1061,13 @@ def long_document_share(html: str, article_md: str) -> bool:
     return False
 
 
-def read_page(html: str, url: str, hidden: bool = False, keep: tuple[str, ...] = (), story: bool = False):
+def read_page(html: str, url: str, hidden: bool = False, keep: tuple[str, ...] = (), story: bool = False,
+              article: str | None = None):
     """The content of the page as regions.py finds it; None when the page cannot be read that way."""
     import lxml.html
 
     try:
-        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url, hidden, keep, story)
+        reading = regions.read(lxml.html.fromstring(_XML_DECL.sub("", html)), url, hidden, keep, story, article)
     except (Exception, RecursionError):
         return None
     return reading if reading.markdown else None
@@ -914,6 +1104,55 @@ def _left_out(reading, text: str) -> list[dict]:
             out.append({"reason": "outside the article", "where": "", "chars": sum(map(len, rest)),
                         "text": " ".join(rest[0].split())[:80]})
     return sorted(out, key=lambda d: -d["chars"])
+
+
+def rest_of_article(html: str, text: str, reading: str) -> str:
+    """See gaps.put_rest()."""
+    import lxml.html
+
+    try:
+        return put_rest(text, reading, lxml.html.fromstring(_XML_DECL.sub("", html)))
+    except Exception:
+        return text  # as the article reader has it
+
+
+def page_says(html: str, text: str, title: str, only_frame: bool) -> tuple[str | None, bool]:
+    """What a reader has to know about the page: that it is none, or that the text stops early; and whether
+    the text is no more than the frame around it."""
+    import lxml.html
+
+    size = len(letters(text))
+    if size < 1500 and says_gone(title):  # an article about the error is longer
+        return f"the site calls this page \"{' '.join(title.split())}\"; what was asked for may be gone", only_frame
+    try:
+        doc = lxml.html.fromstring(_XML_DECL.sub("", html))
+        only_frame = only_frame or only_frame_left(text, doc)
+        wall = walled(doc)
+    except Exception:
+        wall = ""
+    if wall:
+        return f"the page says \"{wall}\", so the text may stop early", only_frame
+    if size < 1500 and _FOR_SUBSCRIBERS.search(html):  # says that the site has a paywall, not that it stands here
+        return "the site marks this page as one for subscribers, so the text may stop early", only_frame
+    return None, only_frame
+
+
+def stated_pieces(html: str, text: str) -> list[str]:
+    """What the page tells programs it is about, see gaps.stated(). A page with little text, such as a video's,
+    says it in its description."""
+    if "ld+json" not in html:
+        return []
+    import lxml.html
+
+    try:
+        items = json_ld(lxml.html.fromstring(_XML_DECL.sub("", html)))
+    except Exception:
+        return []
+    pieces = stated(items)
+    if len(pieces) < 3 and _prose(text) < 300:
+        said = max((letters(html_unescape(str(item.get("description") or ""))) for item in items), key=len, default="")
+        return [said] if len(said) >= 80 else []
+    return pieces if len(pieces) >= 3 else []
 
 
 def whole_page(html: str, url: str, menus: bool = True) -> str:
@@ -991,6 +1230,9 @@ def short_page_kind(html: str, text: str, only_frame: bool = False) -> str:
     words = " ".join(re.findall(r"\w+", text))  # the footer may hold the only paragraph of the page
     told = (" ".join(re.findall(r"\w+", html_unescape(m.group(1)))[:8]) for m in _PARAGRAPH.finditer(html))
     return "complete" if any(start and start in words for start in told) else "unsure"
+
+
+PLAIN = ("text", "json", "csv", "tsv")  # not Markdown: "handlers[name](event)" is no link
 
 
 def drop_link_targets(md: str) -> str:
@@ -1157,6 +1399,46 @@ def _by_section(page: Page, section: str | None, outline: bool) -> Page:
     return replace(page, markdown=body, chars=len(body), total_chars=len(body), section=name)
 
 
+def _by_question(page: Page, question: str, limit: int | None, words: tuple[str, ...] = ()) -> Page:
+    """A copy of page holding only the passages that answer the question, unchanged."""
+    from . import passages as ps
+
+    if not page.ok:
+        return page
+    limit = limit or ps.ENOUGH
+    text, copies = _without_copies(page)
+    total = len(page.markdown)
+    if len(text) <= limit:
+        chosen, shown, sure = [], text, None
+    else:
+        ranked = ps.rank(text, question, page.title, headings=not page.plain_text and page.mode not in PLAIN, words=words)
+        sure = ps.sure(ranked, question, [text])
+        chosen = ps.pick(ranked, limit, [text]) if ranked else []
+        shown = ps.show(text, chosen, page.title or "")
+    if copies and shown:
+        shown += "\n\n" + copies
+    return replace(page, markdown=shown, chars=len(shown), total_chars=total, answered=sure,
+                   passages=[{"heading": p.path, "start": p.start, "chars": p.end - p.start} for p in chosen])
+
+
+def _check_question(question: str | None, section: str | None, outline: bool, start: int) -> str | None:
+    if question is None:
+        return None
+    if not isinstance(question, str) or not question.strip() or len(question) > 1000:
+        raise ValueError("question must be text of at most 1,000 characters")
+    if outline:
+        raise ValueError("question and outline cannot be used together")
+    if start:
+        raise ValueError("question looks at the whole page; leave start out")
+    return question.strip()
+
+
+def _check_words(words) -> tuple[str, ...]:
+    """The words a caller expects near the answer; a text is split at its commas."""
+    words = words.split(",") if isinstance(words, str) else words or ()
+    return tuple(w.strip()[:60] for w in words if isinstance(w, str) and w.strip())[:10]
+
+
 def _without_copies(page: Page) -> tuple[str, str]:
     """The page's own text, and the copies PageLamp put behind it: they are not part of the
     page's last section."""
@@ -1171,7 +1453,7 @@ def _sections_of(page: Page, text: str) -> list:
     from .sections import find_sections
 
     # A "# line" in a plain text file or data is a comment or a number sign, not a heading.
-    if page.plain_text or page.mode in ("text", "json", "csv", "tsv"):
+    if page.plain_text or page.mode in PLAIN:
         return []
     return find_sections(text, underlined=page.mode == "markdown")
 
@@ -1202,11 +1484,13 @@ class Reader:
         self._last_browser_use = 0.0
         self._reaper: asyncio.Task | None = None
         # origin -> (fetched at, parser or None when robots.txt could not be read)
+        self._html_hosts: set[str] = set()  # asked for HTML, see converted_by_cdn()
         self._docs_hosts: set[str] = set()  # asked for HTML, see converted_with_menus()
         self._robots: OrderedDict[str, tuple[float, Robots | bool]] = OrderedDict()
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._host_last: dict[str, float] = {}
         self._cache: OrderedDict = OrderedDict()  # (url, mode, Want) -> (time, Page)
+        self._places: dict = {}  # the pages of the sites asked last, see ask.py
         ua = self.settings.user_agent
         self._robots_token = PRODUCT_TOKEN if PRODUCT_TOKEN.lower() in ua.lower() \
             else (ua.split("/")[0].split() or ["*"])[0]
@@ -1340,8 +1624,10 @@ class Reader:
         many = many or bool(_PRODUCT.search(base) or _PRODUCT.search(html[:200_000]))
         marked_story = looks_like_article(html) and not many
         story = marked_story or not many and bool(_STORY_ADDRESS.search(base))
+        article = "" if raw or selector or keep else no_stray_indents(extract_main(html, base))
+        covered = keep_hidden or any(note.startswith("Kept") for note in notes or [])
         reading = None if raw or selector else read_page(
-            html, base, hidden=keep_hidden or any(note.startswith("Kept") for note in notes or []), keep=keep, story=story)
+            html, base, hidden=covered, keep=keep, story=story, article=None if keep or covered or SKIPPED in (notes or []) else article)
         if reading and not keep and len(reading.markdown) < regions.LEAST and _prose(whole()) > 1.5 * _prose(reading.markdown):
             reading = None  # a short page, or the wrong part of a long one: show all of it
         only_frame = not (raw or selector) and reading is None
@@ -1353,11 +1639,10 @@ class Reader:
         elif raw:
             text = tidy_markdown(whole())
         else:
-            article = extract_main(html, base)
             text = choose_content(article, reading.markdown if reading else "", whole,
                                   marked_story or reading is not None, long_document_share(html, article))
             if text == article.strip():
-                text = fuller_reading(text, extract_main(html, base, wide=True).strip())
+                text = fuller_reading(text, no_stray_indents(extract_main(html, base, wide=True)).strip())
                 try:
                     text = restore_headings(text, html)
                 except Exception:
@@ -1365,7 +1650,23 @@ class Reader:
             text = tidy_markdown(text)
             if reading and _article_lost(reading, text, marked_story):
                 text = reading.markdown
+            elif reading:
+                text = fill_sections(put_back(rest_of_article(html, text, reading.markdown), reading.markdown), reading.markdown)
+            if reading:
+                text = put_stated(text, reading.markdown, stated_pieces(html, text))
+        if reading and reading.learned and len(reading.markdown) > MIN_CHARS and learned.alike(text, reading.learned) < AGREE \
+                and not _INDEX_ADDRESS.match(base) and not _loses(text, reading.learned, article, marked_story):
+            text = tidy_markdown(reading.learned)
         left_out = _left_out(reading, text) if want.why and reading else [] if want.why else None
+        no_price = False
+        if not (raw or selector):
+            text = no_empty_offers(once(text), regions.is_offer)
+            sold = offer(html)
+            if (sold is not None or regions.SOLD_HERE.search(base) and not _A_STORY.search(html)) and text and not has_price(text):
+                if sold and sold.get("low"):
+                    text = add_line(text, sold)
+                else:
+                    no_price = bool(_BUY.search(html)) and not (sold and sold.get("free"))
         title = page_title(html)
         hidden = None
         if notes and SKIPPED in notes:
@@ -1403,12 +1704,21 @@ class Reader:
                 hidden = {"notes": [SKIPPED]}
         links = same_site_links(html, page_url)
         page = Page(
-            links=links, **meta, hidden=hidden, left_out=left_out,
+            links=list(links), **meta, hidden=hidden, left_out=left_out,
             url=page_url, ok=bool(text), markdown=text, title=title, mode=mode,
             status=status, chars=len(text), error=None if text else NO_TEXT,
         )
+        page.link_words, page.search_file, page.search_page = links, search_file(html, page_url), search_page(html, page_url)
         page.whole_document = bool(document)
+        more = _FOLDED.search(text) if "://github.com/" in page_url else None
+        if more:
+            page.note = f"{more[1]} more comments and events of this discussion are behind \"Load more\" and are not in the text"
         page.only_frame = only_frame
+        page.no_price = no_price
+        page.doubt = bool(reading and reading.there < DOUBT and len(text) < DOUBTED and not _INDEX_ADDRESS.match(base))
+        if page.ok and not (raw or selector):
+            says, page.only_frame = page_says(html, text, title, only_frame)
+            page.note = page.note or says
         if keep and reading and not reading.kept and reading.markdown and page.ok:
             page.note = "no part that was left out has one of the words given with keep; ask why=True for the list"
         return page
@@ -1444,6 +1754,7 @@ class Reader:
         if self._client is None:
             self._client = self._make_client()
         last_error: Exception | None = None
+        begun = time.monotonic()
         for attempt in range(2 if retry else 1):
             try:
                 headers = {"Accept": HTML_ACCEPT} if html_only else None
@@ -1466,6 +1777,8 @@ class Reader:
                 last_error = e
             except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError) as e:
                 last_error = e
+            if time.monotonic() - begun > timeout:
+                break  # it has had its time
             if attempt == 0 and retry:
                 await asyncio.sleep(3)
         raise last_error or RuntimeError("fetch failed")
@@ -1480,7 +1793,13 @@ class Reader:
             await self._wait_turn(url)
             again = await self._fetch_http_once(url, want, timeout)
             return again if again.ok else page
-        page = await self._fetch_http_once(url, want, timeout, html_only=bool(want.selector))
+        page = await self._fetch_http_once(url, want, timeout, html_only=bool(want.selector) or host in self._html_hosts)
+        if page.ok and page.by_cdn:
+            await self._wait_turn(url)
+            again = await self._fetch_http_once(url, want, timeout, html_only=True)
+            if again.ok and len(self._html_hosts) < MAX_CACHED_SITES:
+                self._html_hosts.add(host)
+            return again if again.ok else page
         if docs and page.ok and page.with_menus:
             await self._wait_turn(url)
             again = await self._fetch_http_once(url, want, timeout, docs=True)
@@ -1520,6 +1839,10 @@ class Reader:
             text = body[:20000].decode("utf-8", "replace")
             return Page(url=final, ok=False, mode="http", status=r.status_code,
                         markdown=text if "html" in ctype else "", error=f"HTTP {r.status_code}")
+        if asks_about_cookies(url, final):
+            return Page(url=url, ok=False, mode="http", status=r.status_code, error=COOKIES_FIRST)
+        if r.status_code == 202 and (r.headers.get("x-amzn-waf-action") or b"awsWafCookieDomainList" in body):
+            return Page(url=final, ok=False, mode="http", status=r.status_code, error=HUMAN_CHECK)
         kind = kind_of(body, ctype, final)
         if kind != "html":
             if want.selector:
@@ -1528,16 +1851,34 @@ class Reader:
             page = await asyncio.to_thread(file_page, final, body, kind, _declared_charset(ctype))
             page.status = r.status_code
             if kind == "markdown":
-                page.links = await asyncio.to_thread(markdown_links, page.markdown, final)
+                page.link_words = await asyncio.to_thread(markdown_links, page.markdown, final)
+                page.links = list(page.link_words)
                 page.with_menus = converted_with_menus(r.headers, page.markdown)
+                page.by_cdn = converted_by_cdn(r.headers, page.markdown)
             return page
         html = decode(body, _declared_charset(ctype))
         page = await self._read_html(html, final, "http", want, r.status_code, docs)
-        if page.status == 200 and (len(page.markdown) < 3000 or page.only_frame) and not (want.raw or want.selector):
+        if page.status == 200 and (len(page.markdown) < 3000 or page.only_frame) and not (want.raw or want.selector) and page.short_kind != "complete":
             page.short_kind = short_page_kind(html, page.markdown, page.only_frame)
+        page.in_scripts = page.ok and not (want.raw or want.selector) and await asyncio.to_thread(told_by_scripts, html, page.markdown)
         return page
 
     async def _read_html(self, html: str, url: str, mode: str, want: Want, status: int | None = None, docs: bool = False) -> Page:
+        if re.search(r"(?:^|\.)amazon\.", urlsplit(url).hostname or "") and len(html) < 30_000 \
+                and _AMAZON_ASKS.search(html) and not want.raw:
+            return Page(url=url, ok=False, mode=mode, status=status, error=HUMAN_CHECK)
+        if len(html) < 60_000 and _ANUBIS.search(html) or len(html) < 2000 and _SENT_TO_CHECK.search(html):
+            return Page(url=url, ok=False, mode=mode, status=status, error=HUMAN_CHECK)
+        if video_id(url) and not (want.raw or want.selector):
+            try:
+                found = await asyncio.to_thread(read_video, html, url)
+            except Exception as e:  # YouTube changed its data: the page is read like any other
+                logging.getLogger("pagelamp").debug("%s: %s", url, e)
+                found = None
+            if found:
+                page = self._found_page(found, url, mode, status)
+                page.short_kind = "complete"
+                return page
         html, found, notes = await asyncio.to_thread(
             _prepare_html, html, want.raw or bool(want.selector), want.keep_hidden, browser=mode == "browser",
             selector=want.selector, drop_hidden=want.drop_hidden)
@@ -1553,6 +1894,10 @@ class Reader:
                 browser = await self._get_browser()
                 async with browser.tab() as tab:
                     answer = await tab.open(url, timeout)
+                    if asks_about_cookies(url, answer.url):
+                        if not await tab.decline(timeout) or asks_about_cookies(url, tab.answer.url):
+                            return failed("the site asks about cookies before it shows the page, and offers no \"Reject all\"", 200)
+                        answer = tab.answer
                     if (answer.status or 200) < 400 and answer.kind and "html" not in answer.kind and not answer.kind.startswith("text/"):
                         return await self._fetch_http(url, want, timeout)  # a PDF or another file
                     if (answer.status or 200) >= 400:
@@ -1588,7 +1933,8 @@ class Reader:
                    selector: str | None = None, wait_for: str | None = None,
                    fresh: bool = False, links: bool = True, keep_hidden: bool = False, drop_hidden: bool = False,
                    section: str | None = None, outline: bool = False, why: bool = False,
-                   keep: str | list[str] | tuple[str, ...] = (), images: bool = False) -> Page:
+                   keep: str | list[str] | tuple[str, ...] = (), images: bool = False, question: str | None = None,
+                   words: list[str] | tuple[str, ...] = ()) -> Page:
         """Read one page. fresh=True skips the cache (the result still refreshes it).
 
         HTML and file matches stay in place with copies at the end. Set
@@ -1611,8 +1957,19 @@ class Reader:
         that have the word in their reason or tag.
 
         images=True keeps the pictures of the text as ![description](address).
+
+        question="How do I cancel?" returns only the passages that answer it, in the page's own
+        words and in its order, up to max_chars (4,000 when not given); a shorter page comes whole.
+        Links come as plain text. page.passages says where each is (start counts in the text read
+        with links=False). page.answered is None when it is not certain that they answer, and False
+        when no passage fits well and the page may be about something else; the closest passages are returned then too.
+        They are found on this machine, in any language.
+        With section, only that section is searched. words are other words the answer may use,
+        such as ["refund"] for "How do I get my money back?"; they help to find it.
         """
         section = _check_section(section)
+        question, words = _check_question(question, section, outline, start), _check_words(words)
+        links = links and not question
         if mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}")
         if max_chars is not None and (isinstance(max_chars, bool) or max_chars < 1):
@@ -1627,6 +1984,23 @@ class Reader:
         want = Want(raw=raw, selector=(selector or "").strip() or None,
                     wait_for=(wait_for or "").strip() or None, keep_hidden=bool(keep_hidden),
                     drop_hidden=bool(drop_hidden), why=bool(why), keep=_keep_words(keep), images=bool(images))
+        page = await self._whole(url, mode, want, timeout, fresh)
+        if not links and page.ok:
+            text, pictures = lift_images(page.markdown) if images else (page.markdown, [])
+            text = put_images(text if page.mode in PLAIN else await asyncio.to_thread(drop_link_targets, text), pictures)
+            page = replace(page, markdown=text, chars=len(text), total_chars=len(text))
+        if section or outline:
+            page = await asyncio.to_thread(_by_section, page, section, outline)
+        if question:
+            return await asyncio.to_thread(_by_question, page, question, max_chars, words)
+        piece = _cut(page, start, max_chars)
+        if piece.next_start and not start and not section and not outline:
+            found = await asyncio.to_thread(_sections_of, page, _without_copies(page)[0])
+            piece.headings_ahead = len([s for s in found if s.number]) if len(found) > 2 else 0
+        return piece
+
+    async def _whole(self, url: str, mode: str, want: Want, timeout: int, fresh: bool = False) -> Page:
+        """The whole page, from memory if it was read within the last minutes."""
         key = (url.strip(), mode, want)
         page = None if fresh else self._cache_get(key)
         if page is None:
@@ -1636,17 +2010,7 @@ class Reader:
                 page = await self._read(url, mode, want, timeout)
             if page.ok:
                 self._cache_put(key, page)
-        if not links and page.ok:
-            text, pictures = lift_images(page.markdown) if images else (page.markdown, [])
-            text = put_images(await asyncio.to_thread(drop_link_targets, text), pictures)
-            page = replace(page, markdown=text, chars=len(text), total_chars=len(text))
-        if section or outline:
-            page = await asyncio.to_thread(_by_section, page, section, outline)
-        piece = _cut(page, start, max_chars)
-        if piece.next_start and not start and not section and not outline:
-            found = await asyncio.to_thread(_sections_of, page, _without_copies(page)[0])
-            piece.headings_ahead = len([s for s in found if s.number]) if len(found) > 2 else 0
-        return piece
+        return page
 
     def _cache_get(self, key) -> Page | None:
         hit = self._cache.get(key)
@@ -1667,11 +2031,80 @@ class Reader:
             self._cache.popitem(last=False)
 
 
+    async def _from_its_own_place(self, url: str, want: Want, timeout: int) -> Page | None:
+        """The content from the place where the site keeps it for programs: the raw file of a page on
+        GitHub, or what sites.py knows. None: read the page itself."""
+        raw_url = github_raw_url(url)
+        if raw_url:
+            if self.settings.respect_robots and not await self.allowed_by_robots(raw_url):
+                return None
+            await self._wait_turn(raw_url)
+            page = await self._fetch_http(raw_url, want, timeout)
+            page.url = url
+            return page if page.ok else None
+
+        async def get(address: str) -> Got:
+            if self.settings.respect_robots and not await self.allowed_by_robots(address):
+                raise TryPage
+            await self._wait_turn(address)
+            try:
+                r, body = await self._download(address, timeout)
+            except _Blocked:
+                raise TryPage from None
+            except Exception as e:
+                logging.getLogger("pagelamp").debug("%s: %s", address, e)
+                raise TryPage from None
+            return Got(r.status_code, body, str(r.url), r.headers)
+
+        try:
+            found = await read_site(url, get, want.images)
+        except NotFound as e:
+            return Page(url=url, ok=False, mode="api", error=str(e))
+        if found is None:
+            return None
+        if found.file is not None:
+            page = await asyncio.to_thread(file_page, url, found.file, found.kind)
+            if not page.ok:
+                return None
+        else:
+            page = Page(url=url, ok=True, mode="api", markdown=found.markdown)
+        return await asyncio.to_thread(self._found_page, found, url, page.mode, 200, page)
+
+    async def _video_card(self, url: str, page: Page, timeout: int) -> Page | None:
+        """The title and the channel, when YouTube does not show its page to us."""
+        address = card_address(url)
+        if self.settings.respect_robots and not await self.allowed_by_robots(address):
+            return None
+        try:
+            r, body = await self._download(address, timeout)
+            if r.status_code in (400, 404):
+                return Page(url=url, ok=False, mode="api", status=r.status_code, error="YouTube has no public video at this address")
+            why = page.error or ""
+            if page.status == 429 or looks_like_challenge(page.markdown, page.status):
+                why = "YouTube asked for a human check before showing its page; PageLamp does not get around these"
+            return self._found_page(from_card(json.loads(body), why), url, "api", 200)
+        except (httpx.HTTPError, _Blocked, ValueError, KeyError, TypeError, RuntimeError):
+            return None
+
+    @staticmethod
+    def _found_page(found: Found, url: str, mode: str, status: int | None, page: Page | None = None) -> Page:
+        page = page or Page(url=url, ok=True, mode=mode, markdown=found.markdown)
+        page.status, page.chars = status, len(page.markdown)
+        for name in ("title", "author", "published", "updated", "description", "site_name", "note"):
+            setattr(page, name, getattr(found, name) or getattr(page, name))
+        page.link_words = markdown_links(page.markdown, url)
+        page.links = list(page.link_words)
+        return page
+
     async def _read(self, url: str, mode: str, want: Want, timeout: int) -> Page:
         try:
             url = _normalise(url)
         except ValueError as e:
             return Page(url=url, ok=False, mode="invalid", error=str(e))
+        if not (want.raw or want.selector) and (watch := page_of_player(url)):
+            page = await self._read(watch, mode, want, timeout)
+            page.url = url
+            return page
         if not self.settings.allow_private_hosts and \
                 await is_private_host(url, self.settings.allow_fake_ip):
             if not await _resolves(url):
@@ -1681,34 +2114,48 @@ class Reader:
             if not self.settings.allow_fake_ip and await only_fake_ips(url):
                 error = FAKE_IP_ERROR
             return Page(url=url, ok=False, mode="blocked", error=error)
-        if self.settings.respect_robots and not await self.allowed_by_robots(url):
-            return Page(url=url, ok=False, mode="robots",
-                        error="robots.txt asks automated readers not to fetch this page")
-        await self._wait_turn(url)
-
-        raw_url = github_raw_url(url) if not want.selector and not want.raw else None
-        if raw_url and self.settings.respect_robots and not await self.allowed_by_robots(raw_url):
-            raw_url = None
-        if raw_url and mode in ("auto", "http"):
-            page = await self._fetch_http(raw_url, want, timeout)
-            if page.ok:
-                page.url = url
+        if mode in ("auto", "http") and not (want.raw or want.selector or want.wait_for):
+            page = await self._from_its_own_place(url, want, timeout)
+            if page is not None:
                 await asyncio.to_thread(self._clean_document, page, want.keep_hidden, want.drop_hidden)
                 return page
+        if self.settings.respect_robots and not await self.allowed_by_robots(url):
+            return Page(url=url, ok=False, mode="robots", error=ROBOTS_ERROR)
+        await self._wait_turn(url)
+
+        part = part_to_read(url) if mode == "auto" and not (want.raw or want.selector or want.wait_for or want.keep or want.why) else None
+        page = await self._fetch_browser(url, replace(want, selector=part), timeout) if part else None
+        if page and page.ok and len(page.markdown) >= MIN_CHARS // 4:
+            await asyncio.to_thread(self._clean_document, page, want.keep_hidden, want.drop_hidden)
+            return page
         if mode in ("auto", "http"):
             page = await self._fetch_http(url, want, timeout)
             if page.status is None:
                 page.status = error_status(page.error)
             # Only a page that loaded but came back nearly empty (a JavaScript app)
             # is worth a browser. Errors, refusals and rate limits are not.
-            empty_shell = not page.ok and page.status == 200 and page.error == NO_TEXT
+            empty_shell = not page.ok and page.status == 200 and page.error in (NO_TEXT, COOKIES_FIRST)
             thin = empty_shell or (page.ok and (
-                ((page.chars < MIN_CHARS or page.only_frame) and page.short_kind != "complete")
+                ((page.chars < MIN_CHARS or page.only_frame or page.doubt) and page.short_kind != "complete")
+                or page.no_price or page.in_scripts
                 or (page.chars < 3000 and JS_SHELL_HINTS.search(page.markdown))))
             if mode == "auto" and thin and page.mode == "http" \
                     and not looks_like_challenge(page.markdown, page.status):
                 plain, page = page, await self._fetch_browser(url, want, timeout)
-                if page.error == missing() and plain.ok and (plain.short_kind == "unsure" or plain.only_frame and plain.chars >= MIN_CHARS):
+                if plain.no_price and (not page.ok or page.chars < plain.chars // 2):
+                    page = plain
+                    page.note = "this looks like a shop's page, but the text it sends names no price"
+                elif plain.in_scripts and (not page.ok or page.chars < plain.chars):
+                    page = plain
+                    page.note = "scripts write most of this page, and the text it sends without them is short"
+                elif plain.ok and (plain.only_frame or plain.doubt) and not page.ok and page.error not in (missing(), HUMAN_CHECK) \
+                        and not looks_like_challenge(page.markdown, page.status):
+                    page = plain
+                    page.note = "this may be only the frame of the page; the browser could not read it either"
+                elif page.error == missing() and plain.ok and plain.doubt and plain.chars >= MIN_CHARS and not plain.only_frame:
+                    page = plain
+                    page.note = NO_CONTENT + "; run `pagelamp setup` once and read it again with the headless browser"
+                elif page.error == missing() and plain.ok and (plain.short_kind == "unsure" or plain.only_frame and plain.chars >= MIN_CHARS):
                     # Better a short text with a note than nothing at all.
                     page = plain
                     page.note = ("this short page was read without the headless browser; if something "
@@ -1716,6 +2163,10 @@ class Reader:
         else:
             page = await self._fetch_browser(url, want, timeout)
 
+        if video_id(url) and not page.ok:
+            card = await self._video_card(url, page, timeout)
+            if card:
+                return card
         if page.status == 429:
             return Page(url=url, ok=False, mode=page.mode, status=429,
                         error="the site says too many requests; wait before trying again")
@@ -1725,10 +2176,15 @@ class Reader:
                               "add --user-agent \"Your Name you@example.com\"")
         if looks_like_challenge(page.markdown, page.status):
             return Page(url=url, ok=False, mode=page.mode, status=page.status,
-                        error="the site asked for a human check (CAPTCHA or bot challenge); "
-                              "PageLamp does not get around these")
+                        error=HUMAN_CHECK)
         if not page.ok and page.status in (401, 403):
             page.error = f"the site refused the request (HTTP {page.status})"
+        if not page.ok and page.mode == "http":
+            page.markdown = ""  # the HTML of an error page
+        if page.ok and not page.note and page.doubt and page.short_kind != "complete":
+            page.note = NO_CONTENT
+        if page.ok and not page.note:
+            page.note = led_elsewhere(url, page.url, f"{page.title} {page.markdown[:3000]}")
         await asyncio.to_thread(self._clean_document, page, want.keep_hidden, want.drop_hidden)
         return page
 
@@ -1777,7 +2233,7 @@ class Reader:
                 await is_private_host(url, self.settings.allow_fake_ip):
             return None, PRIVATE_ERROR
         if self.settings.respect_robots and not await self.allowed_by_robots(url):
-            return None, "robots.txt asks automated readers not to fetch this page"
+            return None, ROBOTS_ERROR
         await self._wait_turn(url)
         if url.lower().split("?")[0].endswith(".pdf"):
             return None, "this address is a file, not a web page; screenshots work only on pages"
@@ -1808,10 +2264,12 @@ class Reader:
                          max_chars: int | None = None, start: int = 0,
                          keep_hidden: bool = False, drop_hidden: bool = False,
                          section: str | None = None, outline: bool = False, why: bool = False,
-                         keep: str | list[str] | tuple[str, ...] = (), selector: str | None = None, images: bool = False) -> Page:
+                         keep: str | list[str] | tuple[str, ...] = (), selector: str | None = None, images: bool = False,
+                         question: str | None = None, words: list[str] | tuple[str, ...] = ()) -> Page:
         """Read a document you already have (a local file, an upload): HTML, PDF, Office,
         EPUB, JSON, CSV, feeds or text. Nothing is fetched; links in HTML are not followed."""
         section = _check_section(section)
+        question, words = _check_question(question, section, outline, start), _check_words(words)
         selector = (selector or "").strip() or None
         want = Want(raw=raw, selector=selector, keep_hidden=keep_hidden, drop_hidden=drop_hidden, why=bool(why), keep=_keep_words(keep), images=bool(images))
         label = name if "://" in name else "file://" + name
@@ -1827,6 +2285,9 @@ class Reader:
         await asyncio.to_thread(self._clean_document, page, keep_hidden, drop_hidden)
         if section or outline:
             page = await asyncio.to_thread(_by_section, page, section, outline)
+        if question:
+            text = page.markdown if page.mode in PLAIN else await asyncio.to_thread(drop_link_targets, page.markdown)
+            return await asyncio.to_thread(_by_question, replace(page, markdown=text), question, max_chars, words)
         return _cut(page, start, max_chars)
 
     async def read_many(self, urls: list[str], **kw) -> list[Page]:  # noqa: D102

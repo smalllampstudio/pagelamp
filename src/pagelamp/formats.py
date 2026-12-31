@@ -19,7 +19,7 @@ _EXT = {
     ".pdf": "pdf", ".docx": "docx", ".pptx": "pptx", ".xlsx": "xlsx", ".xlsm": "xlsx",
     ".epub": "epub", ".json": "json", ".csv": "csv", ".tsv": "tsv", ".md": "markdown",
     ".markdown": "markdown", ".txt": "text", ".rss": "feed", ".atom": "feed", ".xml": "xml",
-    ".html": "html", ".htm": "html", ".xhtml": "html",
+    ".html": "html", ".htm": "html", ".xhtml": "html", ".ipynb": "notebook",
 }
 _UNSUPPORTED = {".doc": "old Word (.doc)", ".ppt": "old PowerPoint (.ppt)", ".xls": "old Excel (.xls)"}
 
@@ -48,6 +48,8 @@ def kind_of(body: bytes, ctype: str, url: str) -> str:
         return _zip_kind(body) or "binary"
     if ext in _UNSUPPORTED:
         return "unsupported:" + _UNSUPPORTED[ext]
+    if "ipynb" in ctype or ext == ".ipynb" and head[:1] == b"{":
+        return "notebook"
     if ctype in ("application/json", "text/json") or ctype.endswith("+json"):
         return "json"
     if ctype in ("application/rss+xml", "application/atom+xml", "application/feed+json"):
@@ -184,6 +186,8 @@ def convert(kind: str, body: bytes, text_charset: str | None = None) -> tuple[st
     text = decode(body, text_charset)
     if kind == "json":
         return _json(text), ""
+    if kind == "notebook":
+        return _notebook(text)
     if kind in ("csv", "tsv"):
         return _csv(text, "\t" if kind == "tsv" else None), ""
     if kind == "feed":
@@ -216,6 +220,64 @@ def _json(text: str) -> str:
     out = json.dumps(data, indent=2, ensure_ascii=False)
     fence = "`" * max(3, max((len(m) for m in re.findall(r"`+", out)), default=0) + 1)
     return f"{fence}json\n{out}\n{fence}"
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+MAX_OUTPUT = 5_000  # characters of one output in a notebook
+
+
+def _notebook(text: str) -> tuple[str, str]:
+    """A Jupyter notebook: the text, the code and what the code printed. Pictures are named, not shown."""
+    try:
+        book = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"the notebook could not be parsed: {e}") from None
+    cells = book.get("cells") if isinstance(book, dict) else None
+    if cells is None and isinstance(book, dict) and book.get("worksheets"):  # before version 4
+        cells = [c for sheet in book.get("worksheets") or [] for c in sheet.get("cells") or []]
+    if not isinstance(cells, list):
+        raise ValueError("it has no cells")
+    about = book.get("metadata") or {}
+    language = str((about.get("language_info") or {}).get("name") or (about.get("kernelspec") or {}).get("language") or "python").lower()
+
+    def joined(value) -> str:
+        return "".join(map(str, value)) if isinstance(value, list) else str(value or "")
+
+    def block(code: str, name: str = "") -> str:
+        fence = "`" * max(3, max((len(m) for m in re.findall(r"`+", code)), default=0) + 1)
+        return f"{fence}{name}\n{code.rstrip()}\n{fence}"
+
+    out = []
+    for cell in cells:
+        kind = cell.get("cell_type")
+        source = joined(cell.get("source", cell.get("input")))
+        if kind == "heading":
+            source = "#" * int(cell.get("level") or 1) + " " + source
+        if kind in ("markdown", "heading"):
+            # A picture kept inside the notebook is a long run of letters
+            out.append(re.sub(r"!\[([^\]]*)\]\((?:attachment|data):[^)]*\)", r"(picture: \1)", source).strip())
+            continue
+        if source.strip():
+            out.append(block(source, language if kind == "code" else ""))
+        for result in cell.get("outputs") or []:
+            data = result.get("data") or result  # before version 4 the kinds stood beside the rest
+            if result.get("output_type") in ("error", "pyerr"):
+                said = joined(["\n".join(map(str, result.get("traceback") or []))]) or f"{result.get('ename')}: {result.get('evalue')}"
+            elif "text/markdown" in data:
+                out.append(joined(data["text/markdown"]).strip())
+                continue
+            else:
+                said = joined(result.get("text") or data.get("text/plain") or data.get("text"))
+            said = _ANSI.sub("", said).strip("\n")
+            if any(k.startswith("image/") or k in ("png", "jpeg", "svg") for k in data) and not re.search(r"\n", said):
+                said = f"(picture) {said}".strip()
+            if len(said) > MAX_OUTPUT:
+                said = said[:MAX_OUTPUT] + f"\n[{len(said) - MAX_OUTPUT} more characters of this output are left out]"
+            if said.strip():
+                out += ["Output:", block(said, "text")]
+    text = "\n\n".join(filter(None, out))
+    first = re.search(r"(?m)^#{1,2} +(.+?)\s*#*$", next((o for o in out if o.startswith("#")), ""))
+    return text, str(about.get("title") or (first.group(1) if first else ""))
 
 
 def _csv(text: str, delimiter: str | None) -> str:

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .browser import cache_folder
-from .scans import is_torn, read_scan
+from .scans import has_columns, is_dense, is_torn, read_scan
 
 OCR_FILES = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/{}.traineddata"
 MOST_PAGES = 10_000  # LiteParse stops at 1,000 without a word
@@ -137,6 +137,27 @@ def _tight(text: str, plain: str) -> str:
     return _JOINT.sub(lambda m: " " if (m[1], m[2]) in spaced else "", text)
 
 
+_LINK = re.compile(r"(?<!!)\[((?:\\.|[^\[\]\\])+)\]\((<[^<>\n]+>|[^()\s<>]+)\)")
+
+
+def _whole_links(text: str) -> str:
+    """A link that runs over several lines is one link: `[a](x) [b](x)` becomes `[a b](x)`."""
+    out, at, before = [], 0, None
+    for link in _LINK.finditer(text):
+        between = text[at:link.start()]
+        goes_on = between == "\n\n" and before and len(before[0]) > 40 and before[0][-1] not in ".!?:"  # taken for two paragraphs
+        if before and before[1] == link[2] and (between in ("", " ", "\n") or goes_on):
+            between = " " if goes_on else between
+            word = before[0]
+            cut = between and len(word) > 1 and word[-1] == "-" and word[-2].isalpha() and link[1][0].islower()
+            before = (word[:-1] if cut else word + between) + link[1], link[2]
+        else:
+            out += [f"[{before[0]}]({before[1]})" if before else "", between]
+            before = link[1], link[2]
+        at = link.end()
+    return "".join([*out, f"[{before[0]}]({before[1]})" if before else "", text[at:]])
+
+
 _TABLE = re.compile(r"(?:^\|[^\n]*\n?)+|<table\b.*?</table>", re.M | re.S)
 
 
@@ -146,9 +167,15 @@ def _untorn(page) -> str:
     blocks, tables = [b for b in page.blocks if "table" in b.kind], list(_TABLE.finditer(text))
     if len(blocks) != len(tables):
         return text
-    for block, table in reversed(list(zip(blocks, tables))):
-        items = [page.text_items[at] for at in block.text_item_indices]
-        if is_torn(block, items, page.vector_graphics.lines if page.vector_graphics else ()):
+    parts = [[page.text_items[at] for at in block.text_item_indices] for block in blocks]
+    # An old scan with the text that someone's text recognition put behind it: the sizes of its letters
+    # are guesses, so lines of prose with uneven gaps were taken for tables
+    guessed = "invisible-text-layer" in (page.complexity.reasons if page.complexity else ())
+    false = [guessed and not has_columns(items) for items in parts]
+    if all(false) and (false or guessed and is_dense(page.text_items)):
+        return read_scan(page.text_items)
+    for block, table, items, wrong in reversed(list(zip(blocks, tables, parts, false))):
+        if wrong or is_torn(block, items, page.vector_graphics.lines if page.vector_graphics else ()):
             text = f"{text[:table.start()].rstrip()}\n\n{read_scan(items)}\n\n{text[table.end():].lstrip()}"
     return text
 
@@ -165,7 +192,7 @@ def read_pdf(body: bytes) -> Read:
             raise Locked(LOCKED) from None
         text = _join(dict(enumerate(_plain(body), 1)))
         return Read(text, _title(body), "the PDF is damaged: its text was read without headings and tables" if text else None, layout=False)
-    pages = {page.page_num: _tight(_untorn(page).strip(), page.text or "") for page in found.pages}
+    pages = {page.page_num: _whole_links(_tight(_untorn(page).strip(), page.text or "")) for page in found.pages}
     scans = [page.page_num for page in found.pages if _is_scan(page)]
     note = None
     notes = [f"only the first {len(pages):,} of {found.total_pages:,} pages were read"] if found.total_pages > len(pages) else []

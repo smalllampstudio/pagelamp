@@ -11,7 +11,7 @@ PARA = (
 
 ARTICLE = f"""<!doctype html><html><head><title>Test Article</title></head><body>
 <nav><a href="/">Home</a> <a href="/about">About</a> <a href="/menu-only">MenuOnlyLink</a></nav>
-<main><h1>Why visual timers work</h1>{PARA * 12}</main>
+<main><h1>Why visual timers work</h1>{"".join(PARA.replace("<p>", f"<p>Part {n}. ", 1) for n in range(12))}</main>
 <p><a href="https://elsewhere.example/x">OffSiteLink</a></p>
 <footer>FooterText Copyright 2026</footer>
 </body></html>"""

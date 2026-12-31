@@ -473,6 +473,7 @@ class Writer:
                     continue
                 text = " ".join(self._blocks(cell)) if cell in self.boxes else self._line(self._text(cell))
                 text = _SPACE.sub(" ", text.replace(_LINE, CELL_LINE).replace("\n", CELL_LINE))
+                text = re.sub(rf"(?<=\[) *{CELL_LINE}[ {CELL_LINE}]*|[ {CELL_LINE}]+(?=\]\()", "", text)  # a link around whole lines
                 cells.append(re.sub(rf"(?: *{CELL_LINE} *)+", "<br>", text.strip(f" {CELL_LINE}")))
             if any(cells):
                 rows.append(cells)

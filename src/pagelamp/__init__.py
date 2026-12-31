@@ -1,4 +1,4 @@
 """PageLamp: read web pages as clean Markdown, locally, without hogging your machine."""
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .core import Page, Reader, Settings  # noqa: E402,F401

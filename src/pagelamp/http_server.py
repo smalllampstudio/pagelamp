@@ -100,12 +100,18 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
                 section = str(section)
             if section is not None and (not isinstance(section, str) or len(section) > 500):
                 raise BadRequest("section must be a heading or its number, at most 500 characters")
+            words = params.get("words") or []
+            if not isinstance(words, (str, list)):
+                raise BadRequest("words must be a list, or a text with commas")
+            question = params.get("question")
+            if question is not None and (not isinstance(question, str) or len(question) > 1000):
+                raise BadRequest("question must be text of at most 1,000 characters")
         except BadRequest as e:
             return web.json_response({"error": str(e)}, status=400)
         try:
             page = await reader.read(url, mode=mode, raw=raw, max_chars=max_chars, timeout=timeout,
                                      start=start, selector=selector or None,
-                                     section=(section or "").strip() or None, outline=outline,
+                                     section=(section or "").strip() or None, outline=outline, question=(question or "").strip() or None, words=words,
                                      keep_hidden=keep_hidden, drop_hidden=drop_hidden, why=why, keep=keep, images=images)
         except ValueError as e:
             return web.json_response({"error": str(e)}, status=400)
@@ -149,6 +155,23 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
         text = result.llms_full_txt if which == "llms-full.txt" else result.llms_txt
         return web.Response(text=text, status=200, content_type="text/plain")
 
+    async def ask(request: web.Request) -> web.StreamResponse:
+        from .ask import ask_site
+
+        q = request.query
+        if not q.get("url", "").strip() or not q.get("question", "").strip():
+            return web.json_response({"error": "url and question are required"}, status=400)
+        if site_slot.locked():
+            return web.json_response({"error": "another site is being read; try again later"}, status=429)
+        async with site_slot:
+            try:
+                found = await ask_site(reader, q["url"], q["question"], q.get("words", "").split(","),
+                                       max_pages=_int(dict(q), "max_pages", 12, 1, 20), max_chars=_int(dict(q), "max_chars", None, 1, 200_000))
+            except (BadRequest, ValueError) as e:
+                return web.json_response({"error": str(e)}, status=400)
+        return web.json_response(found.to_dict(), status=_status_for(found.read[0]) if found.read else 502,
+                                 dumps=lambda o: json.dumps(o, ensure_ascii=False))
+
     site_slot = asyncio.Lock()  # one site at a time: a site read can take minutes
 
     async def cleanup(_app):
@@ -159,6 +182,7 @@ def build_app(settings: Settings | None = None, allowed_hosts: set[str] | None =
     app.router.add_route("POST", "/read", read)
     app.router.add_get("/health", health)
     app.router.add_get("/site", site)
+    app.router.add_get("/ask", ask)
     app.on_cleanup.append(cleanup)
     return app
 

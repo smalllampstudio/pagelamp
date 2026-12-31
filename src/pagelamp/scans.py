@@ -86,6 +86,28 @@ def _across(pieces: list[_Piece], size: float) -> tuple[list[_Piece], ...] | Non
     return None
 
 
+def _gutter(pieces: list[_Piece], size: float) -> float | None:
+    """The middle of a narrow white between two long columns, as in a dictionary or an encyclopedia.
+    It may be less than a letter wide and lines of the left column reach into it, but the right column starts there."""
+    lefts, rights = sorted(p.left for p in pieces), sorted(p.right for p in pieces)
+
+    def over(at: float) -> int:  # pieces that stand on both sides
+        return bisect_left(lefts, at - size) - bisect_right(rights, at + size)
+
+    def start(at: float) -> int:
+        return bisect_right(lefts, at + 1.5 * size) - bisect_left(lefts, at - .5 * size)
+
+    places = {round(p.left - .5 * size, 1) for p in pieces if p.left - lefts[0] > 10 * size}
+    at = max(places, key=lambda at: (start(at) - 3 * over(at), -at), default=None)
+    if at is None:
+        return None
+    left, right = [p for p in pieces if p.left + p.right < 2 * at], [p for p in pieces if p.left + p.right >= 2 * at]
+    if over(at) > 2 or not all(_is_column(side, size, 12, 24) for side in (left, right)):
+        return None
+    lines = _lines(right, size)
+    return at if sum(abs(line[0].left - at) <= 1.5 * size for line in lines) >= .45 * len(lines) else None
+
+
 def _blocks(pieces: list[_Piece], size: float) -> list[list[_Piece]]:
     for width, start, end in _gaps((p.left, p.right) for p in pieces):
         if width < size:
@@ -107,6 +129,17 @@ def _blocks(pieces: list[_Piece], size: float) -> list[list[_Piece]]:
                 return [*(_blocks(above, size) if above else []), band, *(_blocks(below, size) if below else [])]
             (left if after else right if before else alone).append(piece)
         return _blocks(left, size) + _blocks(right, size) + [[p] for p in alone]  # a stamp
+    if at := _gutter(pieces, size):
+        sides = [], []
+        over = [p for p in pieces if p.left < at - size and p.right > at + size]
+        if over:  # a title over both columns: what is above it, itself, what is below it
+            top, low = min(p.top for p in over[:1]), max(p.low for p in over[:1])
+            band = [p for p in pieces if top <= p.middle <= low]
+            above, below = [p for p in pieces if p.middle < top], [p for p in pieces if p.middle > low]
+            return [*(_blocks(above, size) if above else []), band, *(_blocks(below, size) if below else [])]
+        for piece in pieces:
+            sides[piece.left + piece.right >= 2 * at].append(piece)
+        return _blocks(sides[0], size) + _blocks(sides[1], size)
     white = _gaps((p.top, p.low) for p in pieces)
     for height, start, end in white[:1]:
         if height > max(.75 * size, 1.5 * _middle(gap[0] for gap in white) if len(white) > 2 else 0):
@@ -181,6 +214,28 @@ def is_torn(table, items, drawn=()) -> bool:
                   for b in beside]
         mixed += len(cell.text) * (sum(some > 40 for some in inside) > 1)
     return goes_on or mixed > .2 * letters
+
+
+def has_columns(items) -> bool:
+    """A table has a white that runs down through its rows. The lines of a paragraph have their gaps anywhere."""
+    pieces = _pieces(items)
+    size = max(1, _middle(p.low - p.top for p in pieces)) if pieces else 1
+    lines = _lines(pieces, size)
+    places = {piece.right + .1 for piece in pieces}
+    most = max((sum(line[0].right <= at and line[-1].left >= at + size and not any(p.right > at and p.left < at + size for p in line)
+                    for line in lines) for at in places), default=0)
+    return most > .6 * len(lines)
+
+
+def is_dense(items) -> bool:
+    """Two long columns with hardly any white between them: a line of one was easily joined to a line of the other."""
+    pieces = _pieces(items)
+    size = max(1, _middle(p.low - p.top for p in pieces)) if pieces else 1
+    if not pieces or _gutter(pieces := _straight(pieces, size), size) is None:
+        return False
+    wide = [(start, end) for width, start, end in _gaps((p.left, p.right) for p in pieces) if width >= size]
+    return not any(all(_is_column(side, size) for side in ([p for p in pieces if p.right <= start], [p for p in pieces if p.left >= end]))
+                   for start, end in wide)
 
 
 def read_scan(items) -> str:

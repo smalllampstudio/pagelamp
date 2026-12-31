@@ -87,9 +87,19 @@ async def sitemap_urls(reader: Reader, start: str) -> list[str]:
     origin = "{0.scheme}://{0.netloc}".format(urlsplit(start))
     found: list[str] = []
     todo = [origin + "/sitemap.xml"]
+    top = "/" + urlsplit(start).path.split("/")[1] + "/" if urlsplit(start).path.strip("/") else ""  # /docs/ of /docs or /docs/start/here
+    if "." in top:
+        top = ""
     seen = set(todo)
     fetched = 0
-    while todo and fetched < 6 and len(found) < MAX_SITEMAP_URLS:
+    while (todo or top) and fetched < 6 and len(found) < MAX_SITEMAP_URLS:
+        if fetched and top:  # after the first one: the docs may have their own
+            own, top = f"{origin}{top}", ""
+            if not any(u.startswith(own) for u in found + todo):
+                todo.insert(0, own + "sitemap.xml")
+                seen.add(todo[0])
+            if not todo:
+                break
         url = todo.pop(0)
         fetched += 1
         if reader.settings.respect_robots and not await reader.allowed_by_robots(url):
