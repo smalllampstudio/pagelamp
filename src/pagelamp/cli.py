@@ -456,7 +456,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--ask", metavar="QUESTION",
                    help="only the passages that answer this, in the page's own words (up to --max-chars, 4000 if not given)")
     r.add_argument("--words", metavar="A,B", default="",
-                   help="with --ask: other words the answer may use, e.g. refund,\"return policy\"; they help to find it")
+                   help="with --ask: other words the answer may use, e.g. refund,\"return policy\"; they help to find it (--words=--flag for a word that starts with a dash)")
     r.add_argument("--why", action="store_true",
                    help="list the parts of the page that were left out, with the reason (on stderr)")
     r.add_argument("--keep", metavar="WORD", action="append", default=[],
@@ -482,7 +482,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("url", help="where to start, e.g. https://docs.example.com/")
     a.add_argument("question", help='what you want to know, e.g. "How long do refunds take?"')
     a.add_argument("--words", metavar="A,B", default="",
-                   help="other words the answer may use, e.g. refund,\"return policy\"; they help to find the page")
+                   help="other words the answer may use, e.g. refund,\"return policy\"; they help to find the page (--words=--flag for a word that starts with a dash)")
     a.add_argument("--max-pages", type=_positive, default=12, help="pages to read at most besides the first (default 12, up to 20)")
     a.add_argument("--max-chars", type=_positive, default=None, help="length of the answer in characters (default 6000)")
     a.add_argument("--mode", choices=MODES, default="auto", help="as for read (default auto)")

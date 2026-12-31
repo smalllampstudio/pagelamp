@@ -312,7 +312,7 @@ def test_robots_txt_is_followed_at_the_other_place_too(monkeypatch):
 
     page = asyncio.run(go())
     assert not page.ok and page.mode == "robots" and "save it in your browser" in page.error
-    assert "api.stackexchange.com" in asked[0]
+    assert asked[0].startswith("https://api.stackexchange.com/")
 
 
 def test_the_parts_of_a_gitlab_page():

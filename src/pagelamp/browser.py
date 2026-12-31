@@ -122,7 +122,7 @@ def _platform() -> str:
 
 
 def download(tell=lambda text: None) -> str:
-    """Fetch Google's headless Chrome (about 110 MB, 210 to 280 MB on disk) and return its path."""
+    """Fetch Google's headless Chrome (about 110 MB, 160 to 245 MB on disk) and return its path."""
     import zipfile
 
     import httpx
@@ -152,6 +152,8 @@ def download(tell=lambda text: None) -> str:
                         tell(f"  {told * 10}% of {total // 1_000_000} MB")
             with zipfile.ZipFile(work / "browser.zip") as packed:
                 for item in packed.infolist():
+                    if "/locales/" in item.filename and not item.filename.endswith("en-US.pak"):
+                        continue  # 50 MB of words for menus that nobody sees
                     path = packed.extract(item, work / "files")
                     if item.external_attr >> 16 & 0o111 and not item.is_dir():
                         os.chmod(path, 0o755)

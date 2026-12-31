@@ -95,7 +95,7 @@ def _bare(word: str) -> str:
 
 def asked(question: str) -> list[str]:
     """The words of a question that say what it is about."""
-    kept = [w for w in re.split(r"\s+", question) if re.sub(r"^\W+|\W+$", "", w).casefold() not in _ASKING]
+    kept = [w for w in re.split(r"\s+", question) if (re.search(r"\w(?:.*\w)?", w) or [""])[0].casefold() not in _ASKING]
     return list(dict.fromkeys(terms(" ".join(kept)) or terms(question)))
 
 

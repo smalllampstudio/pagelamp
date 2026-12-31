@@ -333,3 +333,12 @@ def test_references_that_the_article_reader_found_too_stay():
     chances = np.array([.9 if "council" in p.text else .1 for p in look.pieces])
     regions._only_the_story(look, chances, set(tree.iter()), " ".join(p.text for p in look.pieces), set())
     assert all(c >= regions.SURE for p, c in zip(look.pieces, chances) if "Author" in p.text)
+
+
+def test_the_first_page_of_a_chapter_is_complete():
+    links = "".join(f"- [Guide {n}](https://a.test/uv/guides/{n}/)\n" for n in range(6))
+    assert core.is_overview(f"# Guides\n\n{links}\nOr read the [concepts](https://a.test/uv/concepts/).", "https://a.test/uv/guides/")
+    assert core.is_overview(f"# Guides\n\n{links}", "https://a.test/uv/guides/index.html")
+    assert not core.is_overview(f"# Item\n\n{links}", "https://a.test/uv/item-5")
+    assert not core.is_overview(f"# Home\n\n{links}", "https://a.test/")
+    assert not core.is_overview("# Guides\n\n[About](https://a.test/about) [Help](https://a.test/help)", "https://a.test/uv/guides/")

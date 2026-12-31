@@ -1232,6 +1232,19 @@ def short_page_kind(html: str, text: str, only_frame: bool = False) -> str:
     return "complete" if any(start and start in words for start in told) else "unsure"
 
 
+def is_overview(text: str, url: str) -> bool:
+    """Whether a text is mainly a list of the pages below its own address, as the first page of a chapter is.
+    Such a text is short and complete."""
+    own = urlsplit(url)
+    folder = re.sub(r"[^/]*\.\w+$", "", own.path).rstrip("/") + "/"
+    if folder == "/":
+        return False
+    linked = {(to.netloc, to.path.rstrip("/")) for to in map(urlsplit, re.findall(r"\]\((https?://[^()\s]+)", text))}
+    linked.discard((own.netloc, own.path.rstrip("/")))
+    below = sum(host == own.netloc and path.startswith(folder) for host, path in linked)
+    return below >= 3 and below > len(linked) / 2
+
+
 PLAIN = ("text", "json", "csv", "tsv")  # not Markdown: "handlers[name](event)" is no link
 
 
@@ -1710,12 +1723,13 @@ class Reader:
         )
         page.link_words, page.search_file, page.search_page = links, search_file(html, page_url), search_page(html, page_url)
         page.whole_document = bool(document)
-        more = _FOLDED.search(text) if "://github.com/" in page_url else None
+        more = _FOLDED.search(text) if urlsplit(page_url).hostname == "github.com" else None
         if more:
             page.note = f"{more[1]} more comments and events of this discussion are behind \"Load more\" and are not in the text"
         page.only_frame = only_frame
         page.no_price = no_price
-        page.doubt = bool(reading and reading.there < DOUBT and len(text) < DOUBTED and not _INDEX_ADDRESS.match(base))
+        page.doubt = bool(reading and reading.there < DOUBT and len(text) < DOUBTED and not _INDEX_ADDRESS.match(base)
+                          and not is_overview(text, base))
         if page.ok and not (raw or selector):
             says, page.only_frame = page_says(html, text, title, only_frame)
             page.note = page.note or says

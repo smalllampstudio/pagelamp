@@ -181,7 +181,7 @@ async def _stack(url: str, get: Get, images: bool) -> Found | None:
     if not count:
         out.append("No answers yet.")
     return Found("\n\n".join(filter(None, out)), title, who(q), _day(q.get("creation_date")), _day(q.get("last_edit_date")),
-                 site_name="Stack Overflow" if site.endswith("stackoverflow.com") else site, note=note)
+                 site_name="Stack Overflow" if f".{site}".endswith(".stackoverflow.com") else site, note=note)
 
 
 def _html_text(text: str) -> str:

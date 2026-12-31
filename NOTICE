@@ -8,7 +8,7 @@ licensed under the Apache License, Version 2.0, and pypdf (https://github.com/py
 licensed under the BSD 3-Clause License.
 It reads PDFs with LiteParse (https://github.com/run-llama/liteparse), licensed under the Apache License,
 Version 2.0, which contains PDFium (BSD 3-Clause) and Tesseract (Apache License, Version 2.0).
-It also uses mammoth (BSD 2-Clause), python-pptx (MIT) and openpyxl (MIT) to read Office files, and charset-normalizer (MIT) to guess page encodings.
+It also uses mammoth (BSD 2-Clause) and openpyxl (MIT) to read Office files, and charset-normalizer (MIT) to guess page encodings.
 
 The files in src/pagelamp/models are small models that run with NumPy (BSD 3-Clause).
 

@@ -30,7 +30,7 @@ uv tool install pagelamp      # or: pipx install pagelamp
 pagelamp setup                # is there a browser for pages that need JavaScript?
 ```
 
-The package and everything it needs take about 255 MB on Linux, and every release stays under 300 MB. For pages drawn by JavaScript, PageLamp uses the Chrome, Edge, Brave or Chromium you already have, in a window you do not see and with an empty profile of its own, so it has none of your logins, cookies or extensions. If there is none, `pagelamp setup` downloads a small headless Chrome once. `pagelamp setup --download` does that even when you have one, and `PAGELAMP_BROWSER=/path/to/browser` picks another. Pages that do not need JavaScript are read without any browser.
+The package and everything it needs take about 235 MB on Linux, and every release stays under 300 MB. For pages drawn by JavaScript, PageLamp uses the Chrome, Edge, Brave or Chromium you already have, in a window you do not see and with an empty profile of its own, so it has none of your logins, cookies or extensions. If there is none, `pagelamp setup` downloads a small headless Chrome once. `pagelamp setup --download` does that even when you have one, and `PAGELAMP_BROWSER=/path/to/browser` picks another. Pages that do not need JavaScript are read without any browser.
 
 Add it to Claude Code as an MCP server:
 
@@ -49,7 +49,8 @@ PageLamp is also [listed on Glama](https://glama.ai/mcp/servers/smalllampstudio/
 | Pages per month | No limit | 1,000 | Rate-limited, token quota |
 | Article text, PDF | Yes | Yes | Yes |
 | Word, PowerPoint, Excel, EPUB, feeds | Yes | Some | Some |
-| Ask a page or a docs site, get the passages word for word | Yes | No | No |
+| Ask a page, get the passages word for word | Yes | 5 credits a page | No |
+| Ask a whole docs site, get the passages word for word | Yes | No | No |
 | Whole site to llms.txt | Yes | Removed | No |
 | Change tracking with diff | Yes (`watch`) | Yes | No |
 | Screenshots | Yes | Yes | Yes |
