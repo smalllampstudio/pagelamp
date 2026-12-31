@@ -177,6 +177,8 @@ h2 { font-size: clamp(1.5rem, 2.6vw, 2rem); line-height: 1.15; letter-spacing: -
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-xxl); align-items: start; }
 .split .head { margin-bottom: 0; }
 .tools { margin: var(--space-xl) 0 0; display: grid; grid-template-columns: auto 1fr; gap: var(--space-sm) var(--space-l); }
+@media (min-width: 60.01rem) { .term-main .term-body pre { height: 34.6rem; } }
+@media (max-width: 40rem) { .tools.cmds { grid-template-columns: minmax(0, 1fr); gap: var(--space-xs) 0; } .tools.cmds dd + dt { margin-top: var(--space-m); } }
 .tools dt code { background: none; padding: 0; color: var(--accent-text); font-weight: 600; }
 .tools dd { margin: 0; color: var(--text-secondary); }
 .ctabs { display: flex; flex-wrap: wrap; gap: var(--space-xs); margin-bottom: var(--space-s); }

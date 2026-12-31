@@ -20,7 +20,7 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/docs-to-markdown/#page","url":"https://pagelamp.smalllampstudio.com/docs-to-markdown/","name":"Docs site to Markdown from the command line | PageLamp","description":"Read a whole documentation section into one Markdown file with one command, or take a single chapter. Free, open source, runs on your own computer.","inLanguage":"en","dateModified":"2026-12-28","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Turn a docs site into Markdown","item":"https://pagelamp.smalllampstudio.com/docs-to-markdown/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/docs-to-markdown/#faq","mainEntity":[{"@type":"Question","name":"How do I give the docs to Claude, ChatGPT or Cursor?","acceptedAnswer":{"@type":"Answer","text":"Attach llms-full.txt to the chat, or save it in your project folder and point the assistant to it. If your assistant supports MCP, it can also read the pages itself: see reading whole pages in Claude Code."}},{"@type":"Question","name":"How long does a large site take?","acceptedAnswer":{"@type":"Answer","text":"Requests to one site are about a second apart, so 26 pages took 27 seconds and 300 pages take at least five minutes."}},{"@type":"Question","name":"Do I get one Markdown file per page?","acceptedAnswer":{"@type":"Answer","text":"Not from site, which writes one combined file. For separate files, run pagelamp URL -o name.md for each address that pagelamp map lists."}},{"@type":"Question","name":"Some docs sites already have llms-full.txt. Do I need this?","acceptedAnswer":{"@type":"Answer","text":"No. Try /llms-full.txt at the root of the site first. PageLamp helps when there is no such file, or when it covers far more than the section you want."}}]}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://pagelamp.smalllampstudio.com/docs-to-markdown/#page","url":"https://pagelamp.smalllampstudio.com/docs-to-markdown/","name":"Docs site to Markdown from the command line | PageLamp","description":"Read a whole documentation section into one Markdown file with one command, or take a single chapter. Free, open source, runs on your own computer.","inLanguage":"en","dateModified":"2026-12-31","isPartOf":{"@id":"https://pagelamp.smalllampstudio.com/#site"},"about":{"@id":"https://pagelamp.smalllampstudio.com/#app"},"publisher":{"@id":"https://smalllampstudio.com/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"PageLamp","item":"https://pagelamp.smalllampstudio.com/"},{"@type":"ListItem","position":2,"name":"Turn a docs site into Markdown","item":"https://pagelamp.smalllampstudio.com/docs-to-markdown/"}]},{"@type":"FAQPage","@id":"https://pagelamp.smalllampstudio.com/docs-to-markdown/#faq","mainEntity":[{"@type":"Question","name":"How do I give the docs to Claude, ChatGPT or Cursor?","acceptedAnswer":{"@type":"Answer","text":"Attach llms-full.txt to the chat, or save it in your project folder and point the assistant to it. If your assistant supports MCP, it can also read the pages itself: see reading whole pages in Claude Code."}},{"@type":"Question","name":"How long does a large site take?","acceptedAnswer":{"@type":"Answer","text":"Requests to one site are about a second apart, so 26 pages took 28 seconds and 300 pages take at least five minutes."}},{"@type":"Question","name":"Do I get one Markdown file per page?","acceptedAnswer":{"@type":"Answer","text":"Not from site, which writes one combined file. For separate files, run pagelamp URL -o name.md for each address that pagelamp map lists."}},{"@type":"Question","name":"Some docs sites already have llms-full.txt. Do I need this?","acceptedAnswer":{"@type":"Answer","text":"No. Try /llms-full.txt at the root of the site first. PageLamp helps when there is no such file, or when it covers far more than the section you want."}}]}]}</script>
 <link rel="stylesheet" href="../style.css">
 </head>
 <body>
@@ -29,6 +29,7 @@
   <div class="wrap bar">
     <a class="brand" href="../"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="shade" d="M10.5 4h11l4.5 11H6z"/><rect class="stand" x="15" y="15" width="2" height="9"/><rect class="stand" x="9.5" y="24" width="13" height="3" rx="1.5"/></svg><span>PageLamp</span></a>
     <nav aria-label="Main">
+      <a class="wide-only" href="../#ask">Ask</a>
       <a class="wide-only" href="../#formats">Formats</a>
       <a href="../#assistants">MCP</a>
       <a class="wide-only" href="../#benchmark">Benchmark</a>
@@ -50,12 +51,12 @@
   <div class="term solo" aria-label="Terminal"><div class="term-top"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="term-title">Terminal</span></div><div class="term-body"><pre tabindex="0"><span class="p">$</span> <span class="cmd-line">pagelamp site https://docs.astral.sh/uv/guides/ --out uv</span>
 <span class="ok">ok</span> https://docs.astral.sh/uv/guides/
 <span class="ok">ok</span> https://docs.astral.sh/uv/guides/install-python/
+<span class="ok">ok</span> https://docs.astral.sh/uv/guides/package/
+<span class="ok">ok</span> https://docs.astral.sh/uv/guides/projects/
 <span class="ok">ok</span> https://docs.astral.sh/uv/guides/scripts/
 <span class="ok">ok</span> https://docs.astral.sh/uv/guides/tools/
-<span class="ok">ok</span> https://docs.astral.sh/uv/guides/projects/
-<span class="ok">ok</span> https://docs.astral.sh/uv/guides/package/
 [20 more pages]
-Read 26 pages (0 failed). Wrote uv/llms.txt and uv/llms-full.txt.</pre></div><p class="term-note">Real output from PageLamp 0.3.0. This run took 27 seconds.</p></div>
+Read 26 pages (0 failed). Wrote uv/llms.txt and uv/llms-full.txt.</pre></div><p class="term-note">Real output from PageLamp 0.4.0. This run took 28 seconds.</p></div>
 </section>
 
 <section class="sect wrap split" id="result">
@@ -97,7 +98,7 @@ $ uv tool run ruff
     <h2>Take only what you need</h2>
     <p>A whole section can be more than your assistant should read at once. Start with the list of pages or the headings.</p>
   </div>
-  <table class="formats"><tr><th scope=row>See the pages first</th><td><code class=nb>pagelamp map URL</code> lists them from the sitemap and the links on that page</td></tr><tr><th scope=row>One page</th><td><code>pagelamp URL -o page.md</code></td></tr><tr><th scope=row>The headings of a long page</th><td><code class=nb>pagelamp URL --outline</code> numbers them and gives each one's length</td></tr><tr><th scope=row>One chapter</th><td><code>pagelamp URL --section "Installation"</code></td></tr><tr><th scope=row>More than 50 pages</th><td><code>pagelamp site URL --max-pages 300</code>. It stops at 50 otherwise, and tells you that more were found</td></tr><tr><th scope=row>What changed on a page</th><td><code class=nb>pagelamp watch URL</code> saves a copy the first time and prints a diff on later runs</td></tr></table>
+  <table class="formats"><tr><th scope=row>See the pages first</th><td><code class=nb>pagelamp map URL</code> lists them from the sitemap and the links on that page</td></tr><tr><th scope=row>One page</th><td><code>pagelamp URL -o page.md</code></td></tr><tr><th scope=row>The headings of a long page</th><td><code class=nb>pagelamp URL --outline</code> numbers them and gives each one's length</td></tr><tr><th scope=row>One answer</th><td><code>pagelamp ask URL "How do I pin the version?"</code> finds the pages of the site that answer and prints those passages, word for word</td></tr><tr><th scope=row>One chapter</th><td><code>pagelamp URL --section "Installation"</code></td></tr><tr><th scope=row>More than 50 pages</th><td><code>pagelamp site URL --max-pages 300</code>. It stops at 50 otherwise, and tells you that more were found</td></tr><tr><th scope=row>What changed on a page</th><td><code class=nb>pagelamp watch URL</code> saves a copy the first time and prints a diff on later runs</td></tr></table>
 </section>
 
 <section class="sect wrap duo">
@@ -116,7 +117,7 @@ $ uv tool run ruff
   </div>
   <div class="faq">
     <details><summary><h3>How do I give the docs to Claude, ChatGPT or Cursor?</h3></summary><p>Attach <code>llms-full.txt</code> to the chat, or save it in your project folder and point the assistant to it. If your assistant supports MCP, it can also read the pages itself: see <a class="arrowless" href="../claude-code-web-pages/">reading whole pages in Claude Code</a>.</p></details>
-    <details><summary><h3>How long does a large site take?</h3></summary><p>Requests to one site are about a second apart, so 26 pages took 27 seconds and 300 pages take at least five minutes.</p></details>
+    <details><summary><h3>How long does a large site take?</h3></summary><p>Requests to one site are about a second apart, so 26 pages took 28 seconds and 300 pages take at least five minutes.</p></details>
     <details><summary><h3>Do I get one Markdown file per page?</h3></summary><p>Not from <code>site</code>, which writes one combined file. For separate files, run <code>pagelamp URL -o name.md</code> for each address that <code class=nb>pagelamp map</code> lists.</p></details>
     <details><summary><h3>Some docs sites already have llms-full.txt. Do I need this?</h3></summary><p>No. Try <code>/llms-full.txt</code> at the root of the site first. PageLamp helps when there is no such file, or when it covers far more than the section you want.</p></details>
   </div>
