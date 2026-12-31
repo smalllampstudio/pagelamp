@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.0
+
+Ask a page or a whole docs site a question and get the passages that answer it, instead of everything. The other half of this version is about links people paste every day that came back empty, messy or without a part: articles, videos, questions, shops and old scans.
+
+- **`pagelamp URL --ask "question"` prints only the passages that answer**, word for word and each under its heading, up to 4,000 characters. `read_page` and `read_pages` have `question` over MCP, `/read` has it over HTTP. `--words` (MCP `words`) takes other words the answer may use, which helps a lot; assistants fill it in by themselves.
+- **`pagelamp ask SITE "question"` finds the page as well.** It uses the site's own search file, `llms.txt`, sitemap, search box and links, reads up to 12 more pages about a second apart and names the address of every passage. MCP has the new tool `ask_site`, HTTP `/ask`.
+- The passages are found on your computer by small language models inside the package, with NumPy, a new dependency. They know about 100 languages, and the question may be in another language than the page. When it is not certain that a passage answers, a note says so, and `ask` names up to 40 other pages that may fit.
+- We tried this once on questions that others wrote. On 24 long pages, 65 of 72 were answered, in 2,500 characters instead of 22,700. On 18 sites, 27 of 36.
+- **PageLamp has its own model for telling the content of a page from the rest** (1.2 MB). On 1,615 pages kept out of its training, the mean score went from 0.810 to 0.846. Pages that came back with less than half of their content and no word about it went from 38 to 21; 7 of those 21 are articles whose readers' comments count as content in that collection and are left out here.
+- A note says when the main content of a page seems to be missing. On about 1 of 200 complete short pages it is wrong.
+- The install is now about 235 MB on Linux. On Linux and Windows the downloaded browser takes almost 50 MB less than before, because the words of its menus in 90 languages stay out.
+- PowerPoint files are read without python-pptx and Pillow. Text in grouped boxes used to be missing, and words on both sides of a line break ran together.
+- **Parts of an article that used to go missing are put back**: paragraphs, steps, ingredients, lines with a time, code in boxes for copying, and lists whose heading stood over nothing. We checked them on more than 700 links people had shared.
+- A note says when an address leads to another page, when the page is gone though the site answers as if it were there, when a site marks an article as one for subscribers, and when only the frame of a page was sent.
+- More pages that ask whether you are a person are reported as such. Their text used to come back as if it were the page.
+- When a site's network turns HTML into Markdown by itself and loses parts, PageLamp reads the HTML.
+
+- **YouTube links give the video's title, channel, date and full description**, also for Shorts, `youtu.be` and embedded players. The length is there when YouTube sends it. In Europe, 0.3.0 returned YouTube's cookie page as if it were the video. The transcript is not read: YouTube's robots.txt closes the addresses it comes from. A note says so and names the button that shows it on the page.
+- **Sites that keep the same content for programs are read there**: questions on Stack Overflow and the other Stack Exchange sites with their answers, votes and code, npm packages with their README, public Google Docs, Sheets and Slides, and posts on Bluesky and Mastodon with their replies. A long thread on Bluesky comes as one text. Files on GitHub were read this way before. The result has `mode` `api`, or that of the file for Google, and robots.txt is followed there too. With `--mode browser`, `--full-page` or `--selector` the page itself is read.
+- **Jupyter notebooks** (`.ipynb`), from disk, GitHub, Colab or nbviewer links: the text, the code and what it printed.
+- When a site puts a cookie question in front of the page, the browser answers "Reject all". If there is no such button, PageLamp says so instead of returning the question.
+- **Shops: cents that are set small count as cents.** A shop that writes them as a raised number without a point, `$29` and `99`, came out as `$2999`. It is now `$29.99`. A raised number that could be a footnote stays as it is. Words next to a price keep their space.
+- When a shop's page has no price in its text, the price the page publishes for search engines stands under the title, with a word about where it comes from. If there is none either, the browser reads the page, because its scripts may fill the price in.
+- Parts that a page contains twice in a row, for phones and for desktops, are written once. More boxes with other products are left out.
+- On 1,497 saved pages that we worked with, product pages went from 0.618 to 0.632 and no kind of page lost more than 0.001. News articles on the Zyte benchmark went from 0.959 to 0.951: the text is more complete (recall 0.985, was 0.972), with more around the article (precision 0.919, was 0.946). When the two pull against each other, PageLamp keeps the text.
+- **Old scans that carry text from an earlier recognition read in order.** Lines of an encyclopedia or a dictionary were cut into tables that are none, and two close columns were mixed. On the 38 files with dense small print that we worked with, 55% of the checks pass, against 45% before and 53% with 0.2.0. Of 164 pages from other old books, journals and newspapers, 29 came out in better order and 5 slightly worse. Headings of such a page come out as plain lines when its columns had to be put in order.
+- A link in a PDF that runs over several lines is one link, not one for each line.
+- A page that did not answer is no longer tried again after its time is used up.
+- When robots.txt forbids a page, the message says what you can do: save it in your browser and read the file.
+- When Amazon shows a page with only a "Continue shopping" button, PageLamp says that the site asks for a person. It used to return the text of that page.
+
 ## 0.3.0
 
 - **PDFs come out with their headings, paragraphs, lists and tables.** Until now a PDF was plain text, line by line. The layout is found by [LiteParse](https://github.com/run-llama/liteparse), which brings its own PDFium and needs nothing else. On the 200 PDFs of opendataloader-bench the score went from 0.575 to 0.866: tables from 0 to 0.780, headings from 0 to 0.773, reading order from 0.868 to 0.911. We looked at these files while working. On 280 PDFs of olmOCR-bench that were kept apart and scored once, 27.7% of the checks passed with 0.2.0, 43.3% now, and 46.8% with the files for scans. Dense small print (magazines, encyclopedias) came out worse there without those files, 28.2% against 41.2%; magazines were improved after that, encyclopedias were not. 200 pages take about two seconds. The install grows by about 37 MB.

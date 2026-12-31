@@ -26,6 +26,22 @@ def test_what_stands_under_a_page_stays_out():
     assert text == "## End\n\nTEXT"
 
 
+SHOP = "".join(f"<li><h3><a href='/p{n}'>Kettle {n}</a></h3><p>${n}9.00</p></li>" for n in range(1, 7))
+
+
+@pytest.mark.parametrize("title, stays", [
+    ("Popular products", True), ("Popular items", True), ("Best kettles", True), ("Others like you also bought", False),
+    ("Customers frequently viewed", False), ("Customers who bought this also bought", False)])
+def test_a_list_of_things_is_other_things_only_under_such_a_title(title, stays):
+    page = f"<html><body><main><h1>Shop</h1>{P}<h2>Hours</h2>{P}<section><h2>{title}</h2><ul>{SHOP}</ul></section></main></body></html>"
+    assert ("Kettle 3" in read_page(page, "https://x.test/" + ("menu" if stays else "s")).markdown) == stays
+
+
+@pytest.mark.parametrize("title", ["What customers should know before they buy", "Customers often buy the wrong size", "People also viewed it as art"])
+def test_advice_about_customers_is_text(title):
+    assert "TEXT" in read(f"<section><h2>{title}</h2>{P}{P}</section>").split(title)[-1]
+
+
 def test_a_link_to_the_next_step_is_text():
     assert read("<p><a href='/a'>Next steps</a></p>") == "[Next steps](https://x.test/a)"
 

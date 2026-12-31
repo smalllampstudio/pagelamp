@@ -124,7 +124,7 @@ async def _read(args) -> int:
         fetched = await reader.read_many(web, mode=args.mode, raw=args.full_page,
                                          max_chars=args.max_chars, timeout=args.timeout,
                                          start=args.start, selector=args.selector,
-                                         wait_for=args.wait_for, section=args.section, outline=args.outline,
+                                         wait_for=args.wait_for, section=args.section, outline=args.outline, question=args.ask, words=args.words,
                                          keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
                                          why=args.why, keep=args.keep, images=args.images) if web else []
         by_url = dict(zip(web, fetched))
@@ -140,7 +140,7 @@ async def _read(args) -> int:
             by_url[path] = await reader.read_bytes(data, os.path.abspath(path),
                                                    raw=args.full_page, max_chars=args.max_chars,
                                                    start=args.start, keep_hidden=args.keep_hidden, drop_hidden=args.drop_hidden,
-                                                   section=args.section, outline=args.outline,
+                                                   section=args.section, outline=args.outline, question=args.ask, words=args.words,
                                                    why=args.why, keep=args.keep, selector=args.selector, images=args.images)
             by_url[path].url = path
         for path in missing:
@@ -185,6 +185,12 @@ async def _read(args) -> int:
                     + (" The list is shortened; --section and --outline together show the headings inside one."
                        if " inside)" in p.markdown else "")
                     if count else "this page has no headings to list; read it without --outline"), file=sys.stderr)
+            if p.passages is not None:
+                length = f"passages, {p.chars} of {p.total_chars} chars" if p.passages else length
+                if p.answered is False:
+                    print(f"pagelamp: {p.url}: no passage fits that well, and the page may be about something else; these are the closest passages", file=sys.stderr)
+                elif p.answered is None and p.passages and p.chars < p.total_chars:
+                    print(f"pagelamp: {p.url}: not sure these passages answer it", file=sys.stderr)
             if p.section:
                 length += " · section: " + p.section.replace("--", "- -")
             # A file is named without its folder: that would put the name of the user into the output.
@@ -284,6 +290,35 @@ async def _site(args) -> int:
     if result.left:
         print(f"pagelamp: stopped at --max-pages {args.max_pages}; at least {result.left} more pages were found",
               file=sys.stderr)
+    return 0
+
+
+async def _ask(args) -> int:
+    from .ask import ask_site
+
+    url, question = args.url, args.question
+    if not _looks_like_url(url) and _looks_like_url(question):
+        url, question = question, url
+    async with Reader(_settings(args)) as reader:
+        try:
+            found = await ask_site(reader, url, question, args.words.split(","), max_pages=args.max_pages,
+                                   max_chars=args.max_chars, mode=args.mode)
+        except ValueError as e:
+            print(f"pagelamp: {e}", file=sys.stderr)
+            return 1
+    if args.json:
+        print(json.dumps(found.to_dict(), ensure_ascii=False))
+        return 0 if found.pages else 1
+    if found.error or not found.pages:
+        print(f"pagelamp: {found.start}: {found.error or 'no page has a word of the question'}", file=sys.stderr)
+        return 1
+    print("\n\n---\n\n".join(f"<!-- {p.url}{_hidden_note(p)} -->\n# {p.title or p.url}\n\n{p.markdown}" for p in found.pages))
+    print(f"pagelamp: read {len(found.read)} of {found.known} known pages", file=sys.stderr)
+    if not found.clear or not found.answered:
+        print("pagelamp: " + ("no passage fits that well, and the pages may be about something else; these are the closest passages" if found.answered is False
+                              else "not sure these passages answer it") + (". Pages that may fit as well:" if found.others else ""), file=sys.stderr)
+        for p in found.others:
+            print(f"  {p.url}" + (f"  {p.title}" if p.title else ""), file=sys.stderr)
     return 0
 
 
@@ -418,6 +453,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="print the page's headings, numbered and with the length of each section, instead of its text")
     r.add_argument("--section", metavar="NAME_OR_NUMBER",
                    help="only the text under this heading; with --outline, the headings inside it")
+    r.add_argument("--ask", metavar="QUESTION",
+                   help="only the passages that answer this, in the page's own words (up to --max-chars, 4000 if not given)")
+    r.add_argument("--words", metavar="A,B", default="",
+                   help="with --ask: other words the answer may use, e.g. refund,\"return policy\"; they help to find it (--words=--flag for a word that starts with a dash)")
     r.add_argument("--why", action="store_true",
                    help="list the parts of the page that were left out, with the reason (on stderr)")
     r.add_argument("--keep", metavar="WORD", action="append", default=[],
@@ -437,6 +476,17 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--max-pages", type=_positive, default=50, help="default 50")
     st.add_argument("--out", default=".", help="folder for llms.txt and llms-full.txt (default: here)")
     st.add_argument("--no-sitemap", action="store_true", help="only follow links, ignore sitemap.xml")
+
+    a = sub.add_parser("ask", parents=[common],
+                       help="find the pages of a docs or help site that answer a question and print the passages")
+    a.add_argument("url", help="where to start, e.g. https://docs.example.com/")
+    a.add_argument("question", help='what you want to know, e.g. "How long do refunds take?"')
+    a.add_argument("--words", metavar="A,B", default="",
+                   help="other words the answer may use, e.g. refund,\"return policy\"; they help to find the page (--words=--flag for a word that starts with a dash)")
+    a.add_argument("--max-pages", type=_positive, default=12, help="pages to read at most besides the first (default 12, up to 20)")
+    a.add_argument("--max-chars", type=_positive, default=None, help="length of the answer in characters (default 6000)")
+    a.add_argument("--mode", choices=MODES, default="auto", help="as for read (default auto)")
+    a.add_argument("--json", action="store_true", help="print one JSON object")
 
     w = sub.add_parser("watch", parents=[common],
                        help="report which pages changed since the last run, with a diff")
@@ -508,7 +558,7 @@ def _looks_like_url(arg: str) -> bool:
     return not arg.startswith("-") and ("://" in arg or "." in arg or arg.startswith("localhost"))
 
 
-COMMANDS = {"read", "site", "watch", "map", "shot", "mcp", "serve", "setup", "report"}
+COMMANDS = {"read", "site", "ask", "watch", "map", "shot", "mcp", "serve", "setup", "report"}
 
 
 def _command_at(parser: argparse.ArgumentParser, argv: list[str]) -> int | None:
@@ -546,11 +596,18 @@ def main(argv: list[str] | None = None) -> None:
         parser.error("--start must be 0 or more")
     if args.command == "read" and args.section is not None and not 0 < len(args.section.strip()) <= 500:
         parser.error("--section needs a heading or its number, at most 500 characters")
+    if args.command == "read" and args.ask is not None:
+        if not 0 < len(args.ask.strip()) <= 1000:
+            parser.error("--ask needs a question, at most 1,000 characters")
+        if args.outline or args.start:
+            parser.error("--ask looks at the whole page and cannot be used with --outline or --start")
     _be_nice()
     if args.command == "read":
         sys.exit(asyncio.run(_read(args)))
     if args.command == "site":
         sys.exit(asyncio.run(_site(args)))
+    if args.command == "ask":
+        sys.exit(asyncio.run(_ask(args)))
     if args.command == "report":
         sys.exit(asyncio.run(_report(args)))
     if args.command in ("watch", "map", "shot"):

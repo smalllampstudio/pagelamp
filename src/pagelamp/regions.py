@@ -7,11 +7,14 @@ end, the whole page is given instead. writer.py turns what is left into Markdown
 """
 from __future__ import annotations
 
+import copy
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import islice
 from urllib.parse import urljoin
 
+from . import learned
 from .hidden import looks_like_instruction
 from .tables import code_tables, square_tables
 from .writer import CONTROL as _CONTROL, HEADINGS, NEVER, SELF_LINKS, Writer, _MONEY, _READER_ONLY, _classes
@@ -71,10 +74,14 @@ _ROLES = {"navigation": "menu", "dialog": "pop-up", "alertdialog": "pop-up", "ba
 # Titles of parts that send a reader on to other things. The first kind says nothing else; the second is
 # also how a section of the text can begin ("Related work"), so there the part must not be sentences.
 _THINGS = r"(?:posts?|articles?|products?|items?|stories|content|topics?|links|news|videos?|searches|questions|threads|pages|books|games|jobs|recipes|resources)"
+SOLD_HERE = re.compile(r"^https?://[^?#]*/(?:products?|p|dp|itm)/[^/?#]", re.I)  # the address of one thing for sale
 _MORE = re.compile(
-    rf"\W*(?:(?:related|similar|recommended|popular|trending|latest|recent|most (?:popular|read|viewed)) {_THINGS}|more (?:posts|articles|products|items|stories|news|videos)|"
+    rf"\W*(?:(?:(?:explore|discover|browse|shop|see|view) (?:more |our |other )?)?(?:related|similar|recommended|popular|trending|latest|recent|most (?:popular|read|viewed)) {_THINGS}|more (?:posts|articles|products|items|stories|news|videos)|"
     r"you (?:may|might)(?: also)? (?:like|enjoy|be interested)\b.*|(?:discover |read |see |view |explore |shop )?more (?:from|like|to (?:read|explore|love|discover))\b.*|"
     r"read (?:more|next)|also (?:in|from)|recommended(?: for you| reading)?|recommendations(?: for you)?|customers (?:also|who)\b.*|people also\b.*|"
+    rf"(?:similar |sponsored )?{_THINGS} (?:related|similar) to this\b.*|similar {_THINGS} from\b.*|(?:this is )?what (?:other )?customers (?:who )?(?:also )?(?:buy|bought|viewed|looked at)\b.*|"
+    r"(?:other )?(?:people|customers|shoppers|guests|others) (?:who|that)\b.{0,30}\balso (?:view|bought|buy|like|shop|consider)\w*\b.*|"
+    r"(?:other )?(?:people|customers|shoppers|guests|others)(?: like you)? (?:also|frequently|often|usually) (?:view(?:ed)?|bought|buy|like[ds]?|shop(?:ped)?|consider(?:ed)?)(?: (?:this|these|with|together)\b.*)?|(?:.{0,30}\b)?often (?:bought|viewed) (?:together|with|by)\b.*|"
     r"(?:your )?recently viewed\b.*|frequently bought\b.*|trending(?: now)?|popular(?: now)?|most (?:popular|read|viewed)|about the author|leave a (?:comment|reply|review)|"
     r"was this (?:page|article|helpful)\b.*|(?:ähnliche|weitere|verwandte) (?:artikel|produkte|beiträge|themen)|das könnte (?:sie|dich|ihnen|dir)\b.*|kunden (?:kauften|die)\b.*|"
     r"zuletzt angesehen\w*|articles? (?:similaires|liés|connexes)|vous aimerez\b.*|à lire aussi|dans la même\b.*|produits (?:similaires|associés)|"
@@ -85,7 +92,7 @@ _MORE = re.compile(
 _MORE_LIKELY = re.compile(
     r"\W*(?:related|similar|recommended|recommendations|popular|trending|most (?:popular|read|viewed)|more (?:in|on|posts|articles|products|stories)|also in|"
     r"latest (?:news|posts|articles|stories)|recent posts|table of contents|on this page|in this article|quick links|auf dieser seite)\b", re.I)
-_ADVERTS = re.compile(r"\W*(?:more (?:from|like)\b|about the author|leave a |was this |.*\b(?:you|customers|people (?:also|who)|sponsored|promoted|partners?|web)\b|(?:popular|trending|most \w+|latest|recent) (?:stories|articles|posts|news|videos|products|items))", re.I)
+_ADVERTS = re.compile(r"\W*(?:more (?:from|like)\b|.*\bto this (?:item|product)\b|about the author|leave a |was this |.*\b(?:you|customers|people (?:also|who)|sponsored|promoted|partners?|web)\b|(?:popular|trending|most \w+|latest|recent) (?:stories|articles|posts|news|videos|products|items))", re.I)
 _BADGE = re.compile(r"\W*(?:our |most )?(?:recommend(?:ed|ations)|popular|trending|most (?:read|viewed)|best ?sellers?|best value)(?: (?:plan|choice|package|option|tier|pick|deal|bundle|offer))?\W*", re.I)
 _NEWEST = re.compile(r"\W*(?:more|latest|recent) (?:news|stories|articles|posts|videos)\W*", re.I)
 _ASKS = re.compile(
@@ -130,6 +137,8 @@ class Reading:
     listing: bool = False  # most titles lead to other pages: a blog's front page, a shop's category
     marked: bool = False  # the page says which part is its content
     kept: int = 0  # parts that are only here because the caller asked for them
+    learned: str = ""  # the content as the model in learned.py finds it
+    there: float = 1.0  # the chance that the page has its content at all, says that model
 
 
 class _Page:
@@ -146,6 +155,9 @@ class _Page:
         self.kept_parts: list = []
         self.code: set = set()  # code, names of functions, and all in them
         self.fields: dict = {}  # part -> the kinds of fields to fill in that it has
+        # The page of one product; on other pages of a shop "Popular products" are what the page is for
+        self.sells = bool(SOLD_HERE.match(self.url)) or any((m.get("content") or "").lower() in ("product", "og:product", "product.item")
+                                                            for m in doc.iter("meta") if m.get("property") == "og:type")
         self.front = bool(re.fullmatch(r"https?://[^/?#]+/?(?:[a-z]{2}(?:[-_][a-z]{2})?(?:/|$)){0,2}(?:(?:shop|store|blog|news|home|main|start|startseite|accueil|inicio|magazine|index|help|support)(?:\.\w+)?/?)?", self.url, re.I)
                           or re.fullmatch(r"https?://[^/?#]+/[a-z]{3,15}/?", self.url, re.I) and _lists_pages(self.body))  # or of a part of it
         self.index: set = set()  # lists of links that are the page, and all in them
@@ -525,6 +537,8 @@ class _Page:
             if reason and (self.size[el] <= share * self.size[whole] or reason == CONSENT
                            or reason == "pop-up" and self.size[whole] - self.size[el] > 4 * LEAST
                            and _LEGAL.search(f"{_names(el)} {' '.join(el.text_content()[:300].split())[:80]}")
+                           or reason.startswith("titled ") and self.heading is not None and self.size[whole] - self.size[el] >= LEAST
+                           and self.sells and len(_MONEY.findall(el.text_content())) > 2  # more goods beside this one than there is to say of it
                            or self._long_menu(el, reason) and self.prose[whole] - self.prose[el] >= LEAST):
                 gone.add(el)
                 above, below = el.getprevious(), el.getnext()
@@ -645,6 +659,10 @@ def _by_kind(page: _Page, hidden: bool = False):
         return None
 
     return judge
+
+
+def _pops_up(el) -> bool:
+    return el.tag == "dialog" or el.get("role") == "dialog" or bool(_POPUP.search(f"{el.tag} {_names(el)}"))
 
 
 def _covered(el) -> bool:
@@ -980,6 +998,11 @@ def _menus(page: _Page):
     return judge
 
 
+def is_offer(title: str) -> bool:
+    """Whether a title announces other things to buy or read."""
+    return bool(_MORE.fullmatch(title))
+
+
 def _no_things(el) -> bool:
     """The recommendations of a report, a card with a badge: other things to read have a link each."""
     links = list(el.iter("a"))
@@ -1047,6 +1070,7 @@ def _by_title(page: _Page, story: bool = False):
     return judge
 
 
+_LINK_ADDRESS = re.compile(r"\]\([^)]*\)")
 _COMMENTS = re.compile(r"(?!(?:no|has|with|hide|show|is|allow)-)(?:[a-z]+[-_]+){0,3}comments?(?:[-_]*(?:list|section|area|thread|wrapper|wrap|container|"
                        r"block|box|content|feed|root|app|holder))?|respond|disqus\w*|livefyre\w*|viafoura\w*|fb-comments", re.I)
 
@@ -1134,17 +1158,26 @@ def read_all(doc, url: str | None = None, menus: bool = True) -> str:
     return Writer(url, base).write(page.body)
 
 
-def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...] = (), story: bool = False) -> Reading:
+def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...] = (), story: bool = False,
+         article: str | None = None) -> Reading:
     """The content of a parsed page as Markdown. Changes the document.
 
     hidden=True keeps the parts that the page itself does not show. keep=("footer",) keeps the
-    parts that would be left out with that word in the reason or in the tag, see Reading.dropped."""
+    parts that would be left out with that word in the reason or in the tag, see Reading.dropped.
+    article is the text that the article reader found; with it, the model is asked too, see
+    Reading.learned."""
     base = doc.find(".//base[@href]")
     base = base.get("href") if base is not None else None
     page = _Page(doc, url or "", keep)
+    look = twin = None
+    if article is not None and learned.model() is not None:
+        small = .3 * page.size[page.body]
+        look = learned.Look(page.body, doc.findtext(".//title") or "", lambda el: _covered(el) or page.size[el] < small and _pops_up(el))
+        twin = copy.deepcopy(page.body)  # the rules take the page apart
+        twin = twin, dict(zip(page.order, twin.iter()))
     told: set = set()
     for el in page.order:  # with all that is in them
-        if el not in page.about and (el.tag == "dialog" or el.get("role") == "dialog" or _POPUP.search(f"{el.tag} {_names(el)}")) and _about_the_thing(page, el):
+        if el not in page.about and _pops_up(el) and _about_the_thing(page, el):
             words = "".join(el.text_content().split())
             if words not in told:  # once: phones have a copy
                 page.about.update(el.iter())
@@ -1152,8 +1185,12 @@ def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...
                 told.add(words)
     for judge in (_by_kind(page, hidden), _by_name(page), _by_title(page, story)):
         page.sweep(judge)
+    comments: set = set()
     if story:
-        page.sweep(_after_the_story(page), share=1)
+        judge = _after_the_story(page)
+        if twin is not None:
+            comments = {inner for el in page.order if judge(el) == "comments" for inner in twin[1][el].iter()}
+        page.sweep(judge, share=1)
     region = page.body if any(word in "outside the main part" for word in page.keep) else _region(page)
     parts = [region, *(_more_of_the_front(page, region) if page.front and region is not page.body else [])]
     for part in parts:
@@ -1168,10 +1205,162 @@ def read(doc, url: str | None = None, hidden: bool = False, keep: tuple[str, ...
     beside = [el for el in page.kept_parts if el not in inside]
     for part in (region, *beside):
         code_tables(part)
+        _no_frames(part)
         square_tables(part)
     text = Writer(url, base).write(region)
     if region is not page.body and page.heading is not None and page.heading not in set(region.iter()):
         text = f"# {' '.join(page.heading.text_content().split())}\n\n{text}"
     text = "\n\n".join(filter(None, [text, *(Writer(url, base).write(el) for el in beside)]))
-    return Reading(text, page.dropped, page.manual, _lists_pages(region), region is not page.body and page.heading is not None,
-                   len(page.kept_parts))
+    reading = Reading(text, page.dropped, page.manual, _lists_pages(region), region is not page.body and page.heading is not None,
+                      len(page.kept_parts))
+    if look is not None and look.numbers:
+        kept = inside.union(*(el.iter() for el in beside))
+        chances = learned.model().chances(look, kept, article)
+        if chances is not None:
+            reading.there = learned.model().there(look, chances, kept, article)
+            if story:
+                _only_the_story(look, chances, kept, article, {i for i, p in enumerate(look.pieces) if twin[1].get(p.el) in comments})
+            chosen = _whole_parts(look, chances, kept, page.heading)
+            reading.learned = _only(look, chosen, kept, *twin, Writer(url, base))
+    return reading
+
+
+STORY = 100  # words of running text that the article reader found; with less, it may have missed the story
+SURE = .75  # the chance from which a piece above or behind the story stays
+FAIR = .35  # and one that the rules kept too, such as a FAQ or a list of references
+
+_APPENDIX = re.compile(  # what closes an article and belongs to it as a whole
+    r"[\W\d]*(?:(?:(?:and|und|et|y|e)[\W_]+)?(?:references?|bibliography|works cited|literature(?: cited)?|(?:foot|end)?notes|sources?|appendix|faqs?|frequently asked questions|"
+    r"literatur(?:verzeichnis)?|quellen(?:angaben)?|einzelnachweise|häufige fragen|häufig gestellte fragen|références?|bibliographie|foire aux questions|"
+    r"questions fréquentes|referencias|bibliografía|bibliografia|preguntas frecuentes|referências|perguntas frequentes|riferimenti|domande frequenti|"
+    r"参考文献|参考资料|參考文獻|參考資料|常见问题|常見問題|よくある質問|参照|脚注|注释|註釋|참고 ?문헌|자주 묻는 질문|литература|источники|список литературы|примечания)[\W\d]*)+", re.I)
+
+
+def _only_the_story(look, chances, kept: set, article: str, comments: set[int]) -> None:
+    """Takes the chance from what stands around a story: the captions of pictures above it, what readers wrote, and
+    other stories. They read like content, and on other pages they are. The story goes from the first to the last
+    running text that the article reader found; its title comes back in _whole_parts()."""
+    pieces = look.pieces
+    flat = "".join(learned.words(_LINK_ADDRESS.sub(" ", article)))
+    places: dict[str, int] = {}  # of each text the likeliest: the ticker and the copy for phones say it too
+    by_rules = [all(holder in kept for _, _, holder in p.places) for p in pieces]
+    for i, p in enumerate(pieces):
+        if p.size > 40 and p.linked < .5 * p.size and (by_rules[i] or chances[i] >= FAIR) and learned.sentences(p.text):
+            start = "".join(learned.words(p.text))[:80]
+            if start in flat and (start not in places or chances[i] > chances[places[start]]):
+                places[start] = i
+    first, last = min(places.values(), default=0), max(places.values(), default=0)
+    if sum(len(learned.words(pieces[i].text)) for i in places.values()) < STORY:
+        first, last = 0, len(pieces)
+    while last + 1 < len(pieces) and pieces[last + 1].el.getparent() is pieces[last].el.getparent():
+        last += 1  # a list of dates under the last sentence
+    closing = False  # under the heading of such a part, up to the next heading that is no question
+    end = last  # of such a part, if the article reader found it too
+    for i, p in enumerate(pieces):
+        if i > first and p.tag in HEADINGS and not (closing and p.text.endswith(("?", "？"))):
+            closing = by_rules[i] and p.size < 80 and bool(_APPENDIX.fullmatch(p.text))
+            end = last if i <= last else len(pieces)
+        if closing and i <= end and by_rules[i] and i not in comments:
+            chances[i] = max(chances[i], SURE)
+        if not first <= i <= last and chances[i] < (FAIR if by_rules[i] else SURE) or i in comments and not by_rules[i]:
+            chances[i] = 0
+
+
+SENTENCES = .15  # the chance from which running text that the rules kept stays
+
+
+def _whole_parts(look, chances, kept: set, heading) -> set[int]:
+    """The numbers of the pieces that make up the content. Lists and tables stay whole, texts keep their titles, a post
+    its author and a product its price, and what the page does not show stays out unless the rules found it to be shown."""
+    import numpy as np
+
+    pieces, title_words = look.pieces, _plain(look.title)
+    unseen = {i for i, p in enumerate(pieces) if all(holder in look.unseen and holder not in kept for _, _, holder in p.places)}
+    by_rules = {i for i, p in enumerate(pieces) if i not in unseen and all(holder in kept or holder in look.unseen for _, _, holder in p.places)}
+    sizes = np.array([len(learned.words(p.text)) for p in pieces], np.float64)
+    chances = np.array(chances, np.float64)
+    chances[list(unseen)] = 0
+    chosen = set(np.flatnonzero(learned.choose(np, chances, sizes)).tolist()) - unseen
+    title = next((i for i, p in enumerate(pieces) if p.el is heading), 0)
+    chosen |= {i for i in by_rules if chances[i] >= SENTENCES and pieces[i].size >= 60 and pieces[i].linked < .3 * pieces[i].size
+               and learned.sentences(pieces[i].text)}
+    chosen -= {i for i in range(title) if i not in by_rules and pieces[i].linked > .5 * pieces[i].size}  # a menu above the title
+    for first, last in look.lists:
+        inside = [i for i in range(first, last) if i not in unseen]
+        have = sum(i in chosen for i in inside)
+        if len(inside) > 2 and have >= .7 * len(inside):
+            chosen.update(inside)
+    told = {pieces[i].text for i in chosen & by_rules}
+    for i in sorted(chosen - by_rules):  # a copy for phones
+        if pieces[i].size >= 25 and pieces[i].text in told:
+            chosen.discard(i)
+        told.add(pieces[i].text)
+    chosen |= {i for first, last in _posts(look, chosen) for i in range(first, last) if i in by_rules}
+    chosen |= {i + 1 for i in chosen if pieces[i].text.endswith((":", "：")) and i + 1 in by_rules}  # what is behind "Release date:"
+    for i, p in enumerate(pieces):
+        if p.tag in HEADINGS and i not in chosen and i not in unseen and i + 1 in chosen and pieces[i + 1].tag not in HEADINGS:
+            chosen.add(i)
+        elif p.el is heading and chosen or i in by_rules and p.tag in HEADINGS and p.size > 7 and _plain(p.text) in title_words:
+            chosen.add(i)
+    return chosen
+
+
+def _posts(look, chosen: set[int]) -> set[tuple[int, int]]:
+    """The boxes that stand in a row and look the same, as posts, products or questions do, when the content is in most of them."""
+    found = set()
+    for spans in look.rows:
+        have = [n for n, span in enumerate(spans) if any(i in chosen for i in range(*span))]
+        if len(have) > 1 and len(have) >= .5 * len(spans):
+            found.update(spans[have[0]:have[-1] + 1])  # with the short ones between
+    return found
+
+
+def _no_frames(part) -> None:
+    """A table that only holds the text of the page in its place is no table: most of it stands in cells with headings,
+    several paragraphs or tables of their own, and its rows are not alike as those of data are."""
+    for table in list(part.iter("table")):
+        cells = [cell for cell in table.iter("td", "th") if next(cell.iterancestors("table")) is table]
+        filled = {cell: size for cell in cells if (size := _letters(cell.text_content()))}
+        in_row = Counter(cell.getparent() for cell in filled)
+        if any(many > 1 and all(cell.tag == "th" for cell in filled if cell.getparent() is row) for row, many in in_row.items()):
+            continue  # it names its columns
+        alike = max(Counter(many for many in in_row.values() if many > 1).values(), default=0)
+        if len(filled) == 1 or (alike < 3 or alike < .5 * len(in_row)) and sum(size for cell, size in filled.items() if size > 2000 or _holds_blocks(cell)) >= .6 * sum(filled.values()) > 0:
+            for el in (table, *cells, *(el for el in table.iter("tr", "tbody", "thead", "tfoot") if next(el.iterancestors("table")) is table)):
+                el.tag = "div"
+
+
+def _holds_blocks(cell) -> bool:
+    blocks = 0
+    for el in cell.iter("p", "li", "pre", "blockquote", "dd", "div", "br", "table", *HEADINGS):
+        if el.tag in HEADINGS or el.tag == "table":
+            blocks += 2
+        elif el.tag == "br":
+            blocks += .5
+        elif _letters(el.text) or el.tag != "div" and _letters(el.text_content()):
+            blocks += 1
+    return blocks >= 3
+
+
+def _only(look, chosen: set[int], kept: set, body, same: dict, writer) -> str:
+    """The chosen pieces as Markdown. body is a copy of the page, same leads from its elements to the ones of the copy."""
+    stay = set()
+    for i, piece in enumerate(look.pieces):
+        for el, after, holder in piece.places:
+            if i not in chosen or holder in look.unseen and holder not in kept:
+                setattr(same[el], "tail" if after else "text", None)
+                continue
+            up = same[holder]
+            while up is not None and up not in stay:
+                stay.add(up)
+                up = up.getparent() if up is not body else None
+    for el in [el for el in body.iter() if el not in stay and el.getparent() in stay]:
+        if el.tag not in ("br", "hr", "td", "th", "col", "colgroup"):
+            _remove(el)
+    for item in list(body.iter("li")):  # of a menu with one chosen page: a list in a list, and nothing else
+        if len(item) == 1 and item[0].tag in ("ul", "ol") and not _letters(item.text) + _letters(item[0].tail):
+            item.drop_tag()
+    code_tables(body)
+    _no_frames(body)
+    square_tables(body)
+    return writer.write(body)

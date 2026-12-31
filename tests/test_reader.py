@@ -296,7 +296,7 @@ async def test_duplicates_read_once(site):
 def test_same_site_links_normalise_host_and_cap():
     from pagelamp.core import MAX_LINKS, same_site_links
     html = '<a href="http://EXAMPLE.com:80/a">a</a><a href="https://other.example/b">b</a>'
-    assert same_site_links(html, "http://example.com/") == ["http://EXAMPLE.com:80/a"]
+    assert list(same_site_links(html, "http://example.com/")) == ["http://EXAMPLE.com:80/a"]
     many = "".join(f'<a href="/p{i}">x</a>' for i in range(MAX_LINKS + 50))
     assert len(same_site_links(many, "http://example.com/")) == MAX_LINKS
 

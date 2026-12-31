@@ -30,6 +30,11 @@ def needed(name: str = "pagelamp") -> dict[str, int]:
             continue
         files = {found.locate_file(f) for f in found.files or ()}
         sizes[key] = sum(Path(f).stat().st_size for f in files if Path(f).is_file())
+        if key == "pagelamp":  # installed with -e, its list names a single file
+            import pagelamp
+
+            sizes[key] = max(sizes[key], sum(f.stat().st_size for f in Path(pagelamp.__file__).parent.rglob("*")
+                                             if f.is_file() and f.suffix != ".pyc"))
         for line in found.requires or ():
             part = Requirement(line)
             if part.marker is None or any(part.marker.evaluate({"extra": extra}) for extra in wanted.extras or {""}):

@@ -45,6 +45,7 @@ async def test_reader_uses_the_wide_reading_only_where_the_extract_was_chosen(si
 
     monkeypatch.setattr(trafilatura, "extract", fake)
     monkeypatch.setattr("pagelamp.core.looks_like_article", lambda html: True)
+    monkeypatch.setattr("pagelamp.learned.model", lambda: None)  # it would see that the posts are not on the page
     async with Reader(Settings(allow_private_hosts=True)) as r:
         page = await r.read(f"{site}/article", mode="http")
         assert "Reply from Fay." in page.markdown and calls == ["strict", "wide"]

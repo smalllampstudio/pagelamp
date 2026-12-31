@@ -219,6 +219,8 @@ def test_setup_downloads_a_browser(monkeypatch, tmp_path):
         item = zipfile.ZipInfo(f"chrome-headless-shell-x/chrome-headless-shell{END}")
         item.external_attr = 0o755 << 16
         z.writestr(item, "program")
+        z.writestr("chrome-headless-shell-x/locales/en-US.pak", "words")
+        z.writestr("chrome-headless-shell-x/locales/de.pak", "words")
     (tmp_path / "pagelamp" / "chrome-headless-shell-1.0" / "x").mkdir(parents=True)
 
     def answer(request):
@@ -233,6 +235,7 @@ def test_setup_downloads_a_browser(monkeypatch, tmp_path):
     program = b.download()
     assert os.path.isfile(program) and os.access(program, os.X_OK) and "159.0.1" in program
     assert [p.name for p in (tmp_path / "pagelamp").iterdir()] == ["chrome-headless-shell-159.0.1"]
+    assert [p.name for p in (tmp_path / "pagelamp").rglob("*.pak")] == ["en-US.pak"]
 
 
 @pytest.mark.browser

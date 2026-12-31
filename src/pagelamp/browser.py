@@ -122,7 +122,7 @@ def _platform() -> str:
 
 
 def download(tell=lambda text: None) -> str:
-    """Fetch Google's headless Chrome (about 110 MB, 210 to 280 MB on disk) and return its path."""
+    """Fetch Google's headless Chrome (about 110 MB, 215 to 260 MB on disk) and return its path."""
     import zipfile
 
     import httpx
@@ -152,6 +152,8 @@ def download(tell=lambda text: None) -> str:
                         tell(f"  {told * 10}% of {total // 1_000_000} MB")
             with zipfile.ZipFile(work / "browser.zip") as packed:
                 for item in packed.infolist():
+                    if "/locales/" in item.filename and not item.filename.endswith("en-US.pak"):
+                        continue  # 50 MB of words for menus that nobody sees
                     path = packed.extract(item, work / "files")
                     if item.external_attr >> 16 & 0o111 and not item.is_dir():
                         os.chmod(path, 0o755)
@@ -511,6 +513,15 @@ class Browser:
                     pass
 
 
+_REJECT = r"""(() => {
+  const no = /^(?:(?:reject|decline|refuse) all|alle ablehnen|tout refuser|rechazar todo|rifiuta tutto|rejeitar tudo|recusar tudo|alles afwijzen|odrzuć wszystko|すべて拒否|全部拒绝|全部拒絕)$/i;
+  const button = [...document.querySelectorAll('button, input[type=submit], [role=button]')]
+    .find(b => no.test((b.innerText || b.value || b.getAttribute('aria-label') || '').trim()));
+  if (button) button.click();
+  return !!button;
+})()"""
+
+
 class Tab:
     def __init__(self, browser: Browser, session: str) -> None:
         self._browser, self._session = browser, session
@@ -569,6 +580,23 @@ class Tab:
             raise self._trouble(went["errorText"], url)
         if went.get("isDownload"):
             raise BrowserError("this address is a file")
+        return await self._come_to_rest(url, end)
+
+    async def decline(self, timeout: float) -> bool:
+        """Press "Reject all" on a page that asks about cookies before it lets the reader through.
+        True when the site then went on to another page."""
+        end = time.monotonic() + timeout
+        before = await self.run("location.host")
+        if not await self.run(_REJECT):
+            return False
+        while await self.run("location.host") == before:
+            if time.monotonic() >= end:
+                return False
+            await asyncio.sleep(0.1)
+        await self._come_to_rest(self._at, end)
+        return True
+
+    async def _come_to_rest(self, url: str, end: float) -> Answer:
         try:
             await asyncio.wait_for(self._loaded.wait(), max(1, end - time.monotonic()))
         except asyncio.TimeoutError:

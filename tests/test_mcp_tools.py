@@ -10,7 +10,7 @@ async def _tools():
 
 async def test_every_parameter_has_a_description():
     tools = await _tools()
-    assert set(tools) == {"read_page", "read_pages", "list_site_pages"}
+    assert set(tools) == {"read_page", "read_pages", "ask_site", "list_site_pages"}
     for tool in tools.values():
         assert tool.title and tool.description
         for name, prop in tool.input_schema["properties"].items():

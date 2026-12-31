@@ -379,7 +379,7 @@ def test_columns_of_a_magazine_are_no_table():
                      for at, text in enumerate(row)] for n, row in enumerate(cells)]
         markdown = "Before\n\n" + "\n".join("| " + " | ".join(row) + " |" for row in cells) + "\n\nAfter"
         table = Some(kind="table", header=None, rows=rows, text_item_indices=list(range(len(items))))
-        return Some(markdown=markdown, vector_graphics=None, blocks=[Some(kind="paragraph"), table], text_items=items)
+        return Some(markdown=markdown, vector_graphics=None, complexity=None, blocks=[Some(kind="paragraph"), table], text_items=items)
 
     tale = ("the keeper wrote to the office", "every month and every month the", "office sent the same answer to",
             "him with no money for a second", "lamp and none for a new stair", "so he carried the oil alone up")
@@ -394,6 +394,56 @@ def test_columns_of_a_magazine_are_no_table():
     unsure = page(torn)
     unsure.blocks = unsure.blocks * 2  # which block is this table?
     assert P._untorn(unsure) == unsure.markdown
+
+
+def test_an_old_scan_with_the_text_behind_it():
+    """The gaps between the words are guesses there: lines of a paragraph look like rows of a table."""
+    from types import SimpleNamespace as Some
+
+    from pagelamp.scans import has_columns, is_dense
+
+    def page(items, markdown, table):
+        blocks = [Some(kind="table", header=None, rows=[], text_item_indices=table)] if table else []
+        return Some(markdown=markdown, vector_graphics=None, complexity=Some(reasons=["invisible-text-layer"]), blocks=blocks, text_items=items)
+
+    piece = lambda x, y, text, width: Some(x=x, y=y, width=width, height=8, text=text)
+    some = (" ".join(WORDS) + " ").lower().split()
+    lines = [" ".join((some * 9)[n * 7:n * 7 + 7]) for n in range(40)]
+    left, right = lines[:20], lines[20:]
+    column = lambda x, side: [piece(x, 100 + 10 * n, text, 176) for n, text in enumerate(side)]
+    dense = column(40, left) + column(220, right)  # 4 points of white between them
+    title = [piece(180, 80, "LAMPS OF THE COAST", 90)]
+    whole = "\n\n".join(["LAMPS OF THE COAST", "\n".join(left), "\n".join(right)])
+    assert is_dense(dense) and is_dense(title + dense) and not is_dense(column(40, left)) and not is_dense([])
+    assert P._untorn(page(title + dense, "# LAMPS OF\n\nthe lamp", None)) == whole
+    wide = column(40, left) + column(260, right)
+    assert not is_dense(wide)
+    assert P._untorn(page(wide, "# Lamps\n\nas it was", None)) == "# Lamps\n\nas it was"
+
+    gaps = [(9, 21, 30), (14, 26, 33), (6, 18, 29), (11, 24, 31), (8, 16, 27)]  # the letters before each gap
+    rows = [piece(40 + 5 * a, 100 + 10 * n, text[a:b].strip(), 5 * (b - a) - 9)
+            for n, (text, at) in enumerate(zip(lines, gaps)) for a, b in zip((0, *at), (*at, 38))]
+    false = "Before\n\n| the | lamp |\n|---|---|\n| a | b |\n\nAfter"
+    assert not has_columns(rows)
+    assert "|" not in P._untorn(page(rows, false, list(range(len(rows)))))
+    table = [piece(x, 300 + 10 * n, cell, 5 * len(cell)) for n, row in enumerate(("Season Lamps", "Spring 40", "Autumn 25", "Winter 31"))
+             for x, cell in zip((40, 200), row.split())]
+    assert has_columns(table) and not has_columns([])
+    assert P._untorn(page(table, false, list(range(len(table))))) == false
+
+
+def test_a_link_over_several_lines_is_one():
+    long = "Coyne, J.A., Orr, H.A., 2004. On the origin of species by means of natural selection, or the"
+    for text, wanted in (
+        ("[one](x) [two](x) [three](x) end", "[one two three](x) end"),
+        ("[Boundary-](<a(1)>) [layer](<a(1)>)\n[of air](<a(1)>)", "[Boundarylayer\nof air](<a(1)>)"),
+        (f"[{long}](x)\n\n[Preservation of races](x) [next](y)", f"[{long} Preservation of races](x) [next](y)"),
+        ("[Buy](x)\n\n[Read more](x)", "[Buy](x)\n\n[Read more](x)"),
+        ("![a](x) [b](x), [c](x)", "![a](x) [b](x), [c](x)"),
+        ("[a \\[b\\]](x) [c](x)", "[a \\[b\\] c](x)"),
+        ("no link [here] (x)", "no link [here] (x)"),
+    ):
+        assert P._whole_links(text) == wanted
 
 
 def test_a_ruled_table_in_lower_case_stays_one():

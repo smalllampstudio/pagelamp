@@ -50,7 +50,7 @@ async def reader(monkeypatch):
 def test_markdown_links():
     text = ("[a](/a) [b](b.md \"Title\") <https://docs.example.test/c> ![logo](/logo.png) [d][ref] [mail](mailto:x@y.z)\n\n"
             "[ref]: https://docs.example.test/d\n\n[q](/q?a=1&amp;b=2) [u](/snake\\_case)\n\n`[no](/inline)`\n\n```\n[no](/fenced)\n```\n[out](https://other.test/x)\n")
-    links = core.markdown_links(text, HOST + "/guide/")
+    links = list(core.markdown_links(text, HOST + "/guide/"))
     assert {HOST + path for path in ("/a", "/guide/b.md", "/c", "/d", "/q?a=1&b=2", "/snake_case")} <= set(links)
     assert not [u for u in links if "inline" in u or "fenced" in u or "logo" in u or "other.test" in u or "mailto" in u]
 

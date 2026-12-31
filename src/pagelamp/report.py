@@ -16,7 +16,7 @@ MAX_URL = 7000  # GitHub refuses much longer addresses
 
 
 # Failures on the user's side: a report would not help.
-_LOCAL_CAUSES = ("pagelamp setup", "private network", "could not find the host", "could not find the site", "no such file",
+_LOCAL_CAUSES = ("robots.txt", "human check", "setup` once", "no such", "it opens again", "npm has no", "no public video", "not shared with everyone", "Google has no", "signed in to Bluesky", "pagelamp setup", "private network", "could not find the host", "could not find the site", "no such file",
                  "could not open the file")
 
 

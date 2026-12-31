@@ -33,13 +33,13 @@ dependencies = [
   "liteparse>=2.26,<3",
   "pypdf>=5",
   "mammoth>=1.6",
-  "python-pptx>=1.0",
   "openpyxl>=3.1",
   "charset-normalizer>=3",
+  "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "pytest-asyncio>=0.24"]
+test = ["pytest>=8", "pytest-asyncio>=0.24", "python-pptx>=1.0"]
 
 [project.scripts]
 pagelamp = "pagelamp.cli:main"

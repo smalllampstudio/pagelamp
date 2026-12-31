@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import posixpath
 import re
 import zipfile
 from urllib.parse import urlsplit
@@ -19,7 +20,7 @@ _EXT = {
     ".pdf": "pdf", ".docx": "docx", ".pptx": "pptx", ".xlsx": "xlsx", ".xlsm": "xlsx",
     ".epub": "epub", ".json": "json", ".csv": "csv", ".tsv": "tsv", ".md": "markdown",
     ".markdown": "markdown", ".txt": "text", ".rss": "feed", ".atom": "feed", ".xml": "xml",
-    ".html": "html", ".htm": "html", ".xhtml": "html",
+    ".html": "html", ".htm": "html", ".xhtml": "html", ".ipynb": "notebook",
 }
 _UNSUPPORTED = {".doc": "old Word (.doc)", ".ppt": "old PowerPoint (.ppt)", ".xls": "old Excel (.xls)"}
 
@@ -48,6 +49,8 @@ def kind_of(body: bytes, ctype: str, url: str) -> str:
         return _zip_kind(body) or "binary"
     if ext in _UNSUPPORTED:
         return "unsupported:" + _UNSUPPORTED[ext]
+    if "ipynb" in ctype or ext == ".ipynb" and head[:1] == b"{":
+        return "notebook"
     if ctype in ("application/json", "text/json") or ctype.endswith("+json"):
         return "json"
     if ctype in ("application/rss+xml", "application/atom+xml", "application/feed+json"):
@@ -184,6 +187,8 @@ def convert(kind: str, body: bytes, text_charset: str | None = None) -> tuple[st
     text = decode(body, text_charset)
     if kind == "json":
         return _json(text), ""
+    if kind == "notebook":
+        return _notebook(text)
     if kind in ("csv", "tsv"):
         return _csv(text, "\t" if kind == "tsv" else None), ""
     if kind == "feed":
@@ -216,6 +221,64 @@ def _json(text: str) -> str:
     out = json.dumps(data, indent=2, ensure_ascii=False)
     fence = "`" * max(3, max((len(m) for m in re.findall(r"`+", out)), default=0) + 1)
     return f"{fence}json\n{out}\n{fence}"
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+MAX_OUTPUT = 5_000  # characters of one output in a notebook
+
+
+def _notebook(text: str) -> tuple[str, str]:
+    """A Jupyter notebook: the text, the code and what the code printed. Pictures are named, not shown."""
+    try:
+        book = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"the notebook could not be parsed: {e}") from None
+    cells = book.get("cells") if isinstance(book, dict) else None
+    if cells is None and isinstance(book, dict) and book.get("worksheets"):  # before version 4
+        cells = [c for sheet in book.get("worksheets") or [] for c in sheet.get("cells") or []]
+    if not isinstance(cells, list):
+        raise ValueError("it has no cells")
+    about = book.get("metadata") or {}
+    language = str((about.get("language_info") or {}).get("name") or (about.get("kernelspec") or {}).get("language") or "python").lower()
+
+    def joined(value) -> str:
+        return "".join(map(str, value)) if isinstance(value, list) else str(value or "")
+
+    def block(code: str, name: str = "") -> str:
+        fence = "`" * max(3, max((len(m) for m in re.findall(r"`+", code)), default=0) + 1)
+        return f"{fence}{name}\n{code.rstrip()}\n{fence}"
+
+    out = []
+    for cell in cells:
+        kind = cell.get("cell_type")
+        source = joined(cell.get("source", cell.get("input")))
+        if kind == "heading":
+            source = "#" * int(cell.get("level") or 1) + " " + source
+        if kind in ("markdown", "heading"):
+            # A picture kept inside the notebook is a long run of letters
+            out.append(re.sub(r"!\[([^\]]*)\]\((?:attachment|data):[^)]*\)", r"(picture: \1)", source).strip())
+            continue
+        if source.strip():
+            out.append(block(source, language if kind == "code" else ""))
+        for result in cell.get("outputs") or []:
+            data = result.get("data") or result  # before version 4 the kinds stood beside the rest
+            if result.get("output_type") in ("error", "pyerr"):
+                said = joined(["\n".join(map(str, result.get("traceback") or []))]) or f"{result.get('ename')}: {result.get('evalue')}"
+            elif "text/markdown" in data:
+                out.append(joined(data["text/markdown"]).strip())
+                continue
+            else:
+                said = joined(result.get("text") or data.get("text/plain") or data.get("text"))
+            said = _ANSI.sub("", said).strip("\n")
+            if any(k.startswith("image/") or k in ("png", "jpeg", "svg") for k in data) and not re.search(r"\n", said):
+                said = f"(picture) {said}".strip()
+            if len(said) > MAX_OUTPUT:
+                said = said[:MAX_OUTPUT] + f"\n[{len(said) - MAX_OUTPUT} more characters of this output are left out]"
+            if said.strip():
+                out += ["Output:", block(said, "text")]
+    text = "\n\n".join(filter(None, out))
+    first = re.search(r"(?m)^#{1,2} +(.+?)\s*#*$", next((o for o in out if o.startswith("#")), ""))
+    return text, str(about.get("title") or (first.group(1) if first else ""))
 
 
 def _csv(text: str, delimiter: str | None) -> str:
@@ -326,46 +389,93 @@ def _docx(body: bytes) -> tuple[str, str]:
 
 
 def _pptx(body: bytes) -> tuple[str, str]:
-    from pptx import Presentation
-
-    deck = Presentation(io.BytesIO(body))
-    parts, first_title = [], ""
-    for n, slide in enumerate(deck.slides, 1):
-        if n > MAX_SLIDES:
-            parts.append(f"[only the first {MAX_SLIDES} slides are shown]")
-            break
-        title = slide.shapes.title.text_frame.text.strip() if slide.shapes.title is not None \
-            and slide.shapes.title.has_text_frame else ""
-        first_title = first_title or title
-        lines = [f"## Slide {n}" + (f": {title}" if title else "")]
-        for shape in slide.shapes:
-            if shape == slide.shapes.title or _is_footer(shape):
-                continue
-            if getattr(shape, "has_table", False) and shape.has_table:
-                lines.append("\n" + table([[c.text for c in row.cells] for row in shape.table.rows]) + "\n")
-            elif shape.has_text_frame:
+    with zipfile.ZipFile(io.BytesIO(body)) as pack:
+        start = next((part for kind, part in _parts_of(pack, "").values() if kind == "officeDocument"), "ppt/presentation.xml")
+        order, links = _xml(pack, start), _parts_of(pack, start)
+        slides = [links[key][1] for el in order.iterfind("{*}sldIdLst/{*}sldId") for name, key in el.items()
+                  if name.endswith("}id") and key in links]
+        parts, first_title = [], ""
+        for n, path in enumerate(slides, 1):
+            if n > MAX_SLIDES:
+                parts.append(f"[only the first {MAX_SLIDES} slides are shown]")
+                break
+            boxes = [box for box in _boxes(_xml(pack, path)) if _placeholder(box)[0] not in ("sldNum", "ftr", "dt")]
+            head = next((box for box in boxes if _placeholder(box)[1] == "0"), None)
+            title = " ".join(_box_text(head).split()) if head is not None else ""
+            first_title = first_title or title
+            lines = [f"## Slide {n}" + (f": {title}" if title else "")]
+            for box in boxes:
+                if box is head:
+                    continue
+                for grid in box.iterfind("{*}graphic/{*}graphicData/{*}tbl"):
+                    lines.append("\n" + table([[_box_text(cell, "\n") for cell in row.iterfind("{*}tc")] for row in grid.iterfind("{*}tr")]) + "\n")
                 open_levels: list[int] = []  # levels of the items this one sits under
-                for para in shape.text_frame.paragraphs:
-                    t = "".join(r.text for r in para.runs).strip()
+                for para in box.iterfind("{*}txBody/{*}p"):
+                    t = _para_text(para).strip()
                     if t:
-                        while open_levels and open_levels[-1] >= para.level:
+                        props = para.find("{*}pPr")
+                        level = int(props.get("lvl", 0)) if props is not None else 0
+                        while open_levels and open_levels[-1] >= level:
                             open_levels.pop()
                         lines.append("  " * len(open_levels) + "- " + t)
-                        open_levels.append(para.level)
-        if slide.has_notes_slide:
-            notes = slide.notes_slide.notes_text_frame.text.strip()
-            if notes:
-                lines.append(f"\nNotes: {notes}")
-        parts.append(re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip())
+                        open_levels.append(level)
+            for kind, note in _parts_of(pack, path).values():
+                if kind == "notesSlide" and note in pack.namelist():
+                    said = "\n".join(_box_text(box) for box in _boxes(_xml(pack, note)) if _placeholder(box)[0] == "body").strip()
+                    if said:
+                        lines.append(f"\nNotes: {said}")
+            parts.append(re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip())
     return "\n\n".join(parts), first_title
 
 
-def _is_footer(shape) -> bool:
-    """Footer, slide number and date placeholders repeat on every slide; leave them out."""
-    try:
-        return shape.is_placeholder and shape.placeholder_format.type in (13, 15, 16)  # SLIDE_NUMBER, FOOTER, DATE
-    except Exception:
-        return False
+def _xml(pack: zipfile.ZipFile, path: str):
+    import lxml.etree as ET
+
+    return ET.fromstring(pack.read(path), parser=ET.XMLParser(resolve_entities=False, no_network=True, huge_tree=False))
+
+
+def _parts_of(pack: zipfile.ZipFile, path: str) -> dict[str, tuple[str, str]]:
+    """The parts that a part of an Office file refers to: {id: (kind, path)}."""
+    folder, name = posixpath.split(path)
+    listed = posixpath.join(folder, "_rels", f"{name}.rels")
+    if listed not in pack.namelist():
+        return {}
+    return {link.get("Id"): (link.get("Type", "").rpartition("/")[2],
+                             posixpath.normpath(posixpath.join("/", folder, link.get("Target", ""))).lstrip("/"))
+            for link in _xml(pack, listed).iterfind("{*}Relationship") if link.get("TargetMode") != "External"}
+
+
+def _boxes(slide):
+    """The boxes with text and the tables of a slide, also those in groups."""
+    def inside(el):
+        for child in el:
+            kind = child.tag.rpartition("}")[2] if isinstance(child.tag, str) else ""
+            if kind in ("sp", "graphicFrame"):
+                yield child
+            elif kind in ("grpSp", "AlternateContent", "Choice"):  # what stands in Fallback is a picture of the same
+                yield from inside(child)
+
+    tree = slide.find("{*}cSld/{*}spTree")
+    return list(inside(tree)) if tree is not None else []
+
+
+def _placeholder(box) -> tuple[str, str]:
+    """The kind and number of the place in the layout that a box fills; the title has number 0."""
+    for part in ("nvSpPr", "nvGraphicFramePr"):
+        place = box.find(f"{{*}}{part}/{{*}}nvPr/{{*}}ph")
+        if place is not None:
+            return place.get("type", "obj"), place.get("idx", "0")
+    return "", ""
+
+
+def _para_text(para, *more: str, line_break: str = " ") -> str:
+    return "".join(line_break if el.tag.endswith("}br") else "".join(el.itertext("{*}t", with_tail=False))
+                   for el in para.iterchildren("{*}r", "{*}br", *more))
+
+
+def _box_text(box, line_break: str = " ") -> str:
+    """The text of a title, a cell or a note, with what PowerPoint fills in, such as a date."""
+    return "\n".join(_para_text(para, "{*}fld", line_break=line_break) for para in box.iterfind("{*}txBody/{*}p")).strip()
 
 
 def _cell(v) -> str:

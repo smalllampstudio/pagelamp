@@ -143,3 +143,44 @@ def test_a_table_after_the_points_of_a_slide():
 
 def test_old_word_files_say_what_to_do():
     assert kind_of(b"\xd0\xcf\x11\xe0", "application/msword", "https://x.test/a.doc").startswith("unsupported:")
+
+
+def test_slides_with_groups_breaks_and_notes():
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[5])
+    slide.shapes.title.text = "Two\nlines"
+    text = slide.shapes.add_textbox(0, 0, Inches(1), Inches(1)).text_frame.paragraphs[0]
+    text.add_run().text = "be"
+    text.add_run().text = "fore"
+    text.add_line_break()
+    text.add_run().text = "after"
+    slide.shapes.add_group_shape().shapes.add_textbox(0, 0, 1, 1).text_frame.text = "in a group"
+    slide.notes_slide.notes_text_frame.text = "Say this."
+    grid = slide.shapes.add_table(2, 1, 0, 0, 1, 1).table
+    grid.cell(0, 0).text = "Address"
+    line = grid.cell(1, 0).text_frame.paragraphs[0]
+    line.add_run().text = "Mill Lane 5"
+    line.add_line_break()
+    line.add_run().text = "Bath"
+    second = deck.slides.add_slide(deck.slide_layouts[6])
+    second.shapes.add_textbox(0, 0, 1, 1).text_frame.text = "last"
+    buf = io.BytesIO()
+    deck.save(buf)
+    md, title = convert("pptx", buf.getvalue())
+    assert title == "Two lines"
+    assert md == "## Slide 1: Two lines\n- before after\n- in a group\n\n| Address |\n|---|\n| Mill Lane 5<br>Bath |\n\nNotes: Say this.\n\n## Slide 2\n- last"
+    # the same deck with indented XML and a note that is gone
+    from lxml import etree
+
+    again = io.BytesIO()
+    with zipfile.ZipFile(buf) as old, zipfile.ZipFile(again, "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name.startswith("ppt/slides/slide"):
+                data = etree.tostring(etree.fromstring(data, etree.XMLParser(remove_blank_text=True)), pretty_print=True)
+            if name != "ppt/notesSlides/notesSlide1.xml":
+                new.writestr(name, data)
+    assert convert("pptx", again.getvalue())[0] == md.replace("\n\nNotes: Say this.", "")

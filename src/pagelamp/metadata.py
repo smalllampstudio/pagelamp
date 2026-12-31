@@ -120,7 +120,7 @@ def _seen(value, shown: set[str]) -> str:
     return day
 
 
-def _json_ld(doc) -> list[dict]:
+def json_ld(doc) -> list[dict]:
     """The objects of the page's JSON-LD, graphs taken apart, at most 200."""
     out: list[dict] = []
     for script in doc.xpath("//script[@type='application/ld+json']")[:20]:
@@ -254,7 +254,7 @@ def stated(html: str, url: str | None, author: str, published: str) -> dict:
     import lxml.html
 
     doc = lxml.html.fromstring(html)
-    items = _json_ld(doc)
+    items = json_ld(doc)
     metas = [((m.get("property") or m.get("name") or m.get("itemprop") or "").strip(), m.get("content") or "")
              for m in doc.iter("meta")]
     out = {"author": _authors(items), "published": "", "updated": ""}
