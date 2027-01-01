@@ -21,7 +21,7 @@ Hidden text (0.1.4 and later): when hidden HTML matches AI-instruction wording, 
 - Source and full docs: https://github.com/smalllampstudio/pagelamp
 - PyPI: https://pypi.org/project/pagelamp/
 - MCP Registry: io.github.smalllampstudio/pagelamp
-- Hosted version (Apify, paid per page, still 0.1.8): https://apify.com/smalllampstudio/pagelamp
+- Hosted version (Apify, paid per page, 0.4.0 without the question functions and YouTube pages): https://apify.com/smalllampstudio/pagelamp
 - Benchmark method: https://github.com/smalllampstudio/pagelamp/blob/main/benchmarks/RESULTS.md
 - Changelog: https://github.com/smalllampstudio/pagelamp/blob/main/CHANGELOG.md
 
